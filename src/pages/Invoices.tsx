@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
-import { Table, Button, Input, Select, Tag, Dialog, MessagePlugin, Pagination } from 'tdesign-react';
+import { Table, Button, Input, Select, Tag, Dialog, MessagePlugin, Pagination, Textarea } from 'tdesign-react';
 import { Search, RotateCcw, Plus, Eye, Download, Upload, X, ChevronRight, ChevronLeft, Check } from 'lucide-react';
 import { InvoiceRecord, InvoiceFilters, CompanyTemplate, InvoiceFile, InvoicePhoneProduct, dictToOptions, getDictLabel } from '../types';
 import InvoiceOrderFields, { InvoiceOrderSummary, type InvoiceConflict } from '../components/InvoiceOrderFields';
 import { validateLinkedInvoice } from '../utils/invoiceOrders';
+import { InvoiceAttachmentPaste } from '../components/InvoiceAttachmentPaste';
 import { useInvoices } from '../hooks/useInvoices';
 import { callFunction, getCurrentOperatorName, uploadToCloudStorage, getCloudFileURLs } from '../lib/cloudbase';
 import { formatDate } from '../utils/format';
@@ -126,6 +127,7 @@ const EMPTY_INVOICE: InvoiceForm = {
   bankCode: '',
   invoiceCategory: '',
   invoiceAmount: 0,
+  remark: '',
   phoneProducts: [],
   phoneModel: '',
   phoneQuantity: 0,
@@ -487,6 +489,7 @@ export function Invoices() {
       bankCode: record.bankCode,
       invoiceCategory: record.invoiceCategory,
       invoiceAmount: record.invoiceAmount,
+      remark: record.remark || '',
       entryMode: record.entryMode || 'manual',
       linkedOrders: record.linkedOrders || [],
       linkedOrderTotal: record.linkedOrderTotal,
@@ -701,6 +704,7 @@ export function Invoices() {
     },
     { colKey: 'linkedOrders', title: '关联订单', width: 110, cell: ({ row }: { row: InvoiceRecord }) => row.entryMode === 'linkedOrders' ? `${row.linkedOrders?.length || 0} 张订单` : '手工填写' },
     { colKey: 'applicant', title: '开票申请人', width: 90 },
+    { colKey: 'remark', title: '备注', width: 180, ellipsis: true, cell: ({ row }: { row: InvoiceRecord }) => row.remark || '-' },
     {
       colKey: 'status', title: '开票状态', width: 90,
       cell: ({ row }: { row: InvoiceRecord }) => {
@@ -902,6 +906,7 @@ export function Invoices() {
               } />
             )}
             <InvoiceOrderSummary form={currentRecord} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} />
+            <DetailRow label="备注" value={<span className="whitespace-pre-wrap break-words">{currentRecord.remark || '-'}</span>} />
             <DetailRow label="开票金额" value={currentRecord.invoiceAmount ? `¥${currentRecord.invoiceAmount}` : '-'} />
             {currentRecord.attachments && currentRecord.attachments.length > 0 && (
               <div className="py-2 border-b border-gray-50">
@@ -1140,6 +1145,7 @@ export function Invoices() {
                 </Button>
                 <span className="text-xs text-gray-400 ml-2">支持图片、PDF、Word、Excel等文件</span>
               </div>
+              <InvoiceAttachmentPaste onFiles={files => setAddAttachFiles(prev => [...prev, ...files])} />
               {addAttachFiles.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {addAttachFiles.map((file, index) => (
@@ -1160,6 +1166,11 @@ export function Invoices() {
                   ))}
                 </div>
               )}
+              <div className="mt-4">
+                <label className="block text-xs text-gray-500 mb-1">备注（选填）</label>
+                <Textarea aria-label="发票备注" placeholder="填写本次开票的补充说明" value={addForm.remark || ''} maxlength={2000} autosize={{ minRows: 3, maxRows: 6 }} onChange={value => setAddForm(prev => ({ ...prev, remark: String(value) }))} />
+                <p className="mt-1 text-xs text-gray-400">最多 2000 字</p>
+              </div>
               {/* 完整信息确认 */}
               <div className="mt-6 p-3 bg-gray-50 rounded-lg">
                 <h5 className="text-xs font-medium text-gray-500 mb-2">提交信息确认</h5>
@@ -1213,7 +1224,7 @@ export function Invoices() {
       </Dialog>
 
       <Dialog header="关联发票详情" visible={!!relatedInvoice} onClose={() => setRelatedInvoice(null)} width="680px" footer={null}>
-        {relatedInvoice && <div className="space-y-3"><DetailRow label="公司名称" value={relatedInvoice.companyName} /><DetailRow label="申请日期" value={relatedInvoice.applyDate} /><DetailRow label="开票类目" value={relatedInvoice.invoiceCategory} /><DetailRow label="开票状态" value={getDictLabel(INVOICE_STATUS_MAP, relatedInvoice.status)} /><DetailRow label="开票金额" value={`¥${relatedInvoice.invoiceAmount}`} /><InvoiceOrderSummary form={relatedInvoice} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} /></div>}
+        {relatedInvoice && <div className="space-y-3"><DetailRow label="公司名称" value={relatedInvoice.companyName} /><DetailRow label="申请日期" value={relatedInvoice.applyDate} /><DetailRow label="开票类目" value={relatedInvoice.invoiceCategory} /><DetailRow label="开票状态" value={getDictLabel(INVOICE_STATUS_MAP, relatedInvoice.status)} /><DetailRow label="开票金额" value={`¥${relatedInvoice.invoiceAmount}`} /><DetailRow label="备注" value={<span className="whitespace-pre-wrap break-words">{relatedInvoice.remark || '-'}</span>} /><InvoiceOrderSummary form={relatedInvoice} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} /></div>}
       </Dialog>
       {/* 删除确认弹窗 */}
       <Dialog
@@ -1283,6 +1294,7 @@ export function Invoices() {
               选择图片
             </Button>
           </div>
+          {invoiceUploadVisible && <InvoiceAttachmentPaste onFiles={files => setUploadFiles(prev => [...prev, ...files])} acceptFile={isSupportedInvoiceImageFile} rejectionMessage="电子发票仅支持 BMP、PNG、JPEG 图片" />}
           {uploadFiles.length > 0 && (
             <div className="grid grid-cols-3 gap-3">
               {uploadFiles.map((file, index) => (
@@ -1614,6 +1626,11 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
         </div>
       )}
 
+      <div>
+        <label className="block text-xs text-gray-500 mb-1">备注（选填）</label>
+        <Textarea aria-label="发票备注" placeholder="填写本次开票的补充说明" value={form.remark || ''} maxlength={2000} autosize={{ minRows: 3, maxRows: 6 }} onChange={value => onChange(prev => ({ ...prev, remark: String(value) }))} />
+        <p className="mt-1 text-xs text-gray-400">最多 2000 字</p>
+      </div>
       {/* 编辑时支持修改附件 */}
       {isEdit && editExistingAttachments !== undefined && (
         <div>
@@ -1651,6 +1668,7 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
             </Button>
             <span className="text-xs text-gray-400 ml-2">支持图片、PDF、Word、Excel等文件</span>
           </div>
+          <InvoiceAttachmentPaste onFiles={files => onEditAttachFilesChange?.(prev => [...prev, ...files])} />
           {(editAttachFiles && editAttachFiles.length > 0) && (
             <div className="mt-3 space-y-2">
               {editAttachFiles.map((file, index) => (

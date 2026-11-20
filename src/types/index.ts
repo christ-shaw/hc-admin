@@ -745,6 +745,7 @@ export interface InvoiceRecord {
   bankAccount: string;            // 账号
   bankCode: string;               // 开户行行号
   invoiceCategory: string;        // 开票类目
+  remark?: string;                // 发票备注（选填，最多 2000 字）
   invoiceAmount: number;          // 最终开票金额；关联模式允许与订单合计不同
   entryMode?: InvoiceEntryMode;   // 缺失时按手工填写处理，兼容历史记录
   linkedOrders?: InvoiceLinkedOrder[]; // 缺失时视为无关联订单；手工模式不保存关联

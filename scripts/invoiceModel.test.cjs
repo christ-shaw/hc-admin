@@ -124,3 +124,20 @@ test('渠道由来源订单生成快照，旧快照补渠道但不改变历史�
   const saved = await execute(fresh, 'save', { invoice: linked(['a']) });
   assert.equal(fresh.read().invoices[saved._id].linkedOrders[0].salesChannel, 'channel-a');
 });
+
+test('发票备注支持新增、多行编辑和清空，更新历史备注不重算金额', async () => {
+  const db = database({ invoices: { old: { _id: 'old', companyName: '公司', invoiceCategory: '二手手机', phoneModel: '型号', phoneQuantity: 2, unitPrice: 100, invoiceAmount: 180 } } });
+  const created = await execute(db, 'save', { invoice: { companyName: '公司', invoiceCategory: '租赁服务费', invoiceAmount: 100, remark: '  第一行\n第二行  ' } });
+  assert.equal(created.success, true); assert.equal(db.read().invoices[created._id].remark, '第一行\n第二行');
+  assert.equal((await execute(db, 'update', { _id: 'old', updateData: { remark: '补充说明' } })).success, true);
+  assert.equal(db.read().invoices.old.invoiceAmount, 180); assert.equal(db.read().invoices.old.remark, '补充说明');
+  assert.equal((await execute(db, 'update', { _id: 'old', updateData: { remark: '' } })).success, true);
+  assert.equal(db.read().invoices.old.remark, '');
+});
+test('无效或超长发票备注不会保存', async () => {
+  for (const remark of [123, { text: '不合法' }, '长'.repeat(2001)]) {
+    const db = database();
+    const result = await execute(db, 'save', { invoice: { companyName: '公司', invoiceCategory: '租赁服务费', invoiceAmount: 100, remark } });
+    assert.equal(result.success, false); assert.deepEqual(db.read().invoices, {});
+  }
+});

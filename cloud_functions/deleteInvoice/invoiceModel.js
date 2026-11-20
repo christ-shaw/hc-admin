@@ -68,6 +68,10 @@ function clean(input) {
   return result;
 }
 async function normalize(tx, data, existing, patch) {
+  if (data.remark !== undefined) {
+    if (typeof data.remark !== 'string' || data.remark.length > 2000) throw new Error('发票备注必须为文字且最多 2000 字');
+    data = { ...data, remark: data.remark.trim() };
+  }
   const mode = data.entryMode || 'manual';
   if (!['manual', 'linkedOrders'].includes(mode)) throw new Error('开票方式无效');
   if (!String(data.companyName || '').trim()) throw new Error('请填写公司名称');
