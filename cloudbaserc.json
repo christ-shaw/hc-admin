@@ -201,7 +201,11 @@
     {
       "name": "manageAfterSaleOrders",
       "handler": "index.main",
-      "runtime": "Nodejs18.15"
+      "runtime": "Nodejs18.15",
+      "timeout": 60,
+      "triggers": [
+        { "name": "saleReturnReconciliation", "type": "timer", "config": "0 */1 * * * * *" }
+      ]
     },
     {
       "name": "saveOrders",

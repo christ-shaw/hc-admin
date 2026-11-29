@@ -999,6 +999,14 @@ async function createRenewalOrder(payload) {
       });
     }
 
+    // Older Assist clients identify the source by channel and platform order number.
+    const sourceKey = { onlineOrderNumber: sourceOrderNo, salesChannel, orderType: _.in(['newBusiness', '新增业务']) };
+    const salesSource = await queryFirst(ORDERS_COLLECTION, { ...sourceKey, orderAttribute: _.in(['rental2', '租赁2']) });
+    if (['rental2', '租赁2'].includes(order.orderAttribute)
+      || (salesSource && !await queryFirst(ORDERS_COLLECTION, { ...sourceKey, orderAttribute: _.in(['rental1', '租赁1']) }))) {
+      await cleanupRenewalAttachments(uploadedAttachments);
+      return fail(422, 'RENEWAL_NOT_SUPPORTED', '租赁2不支持续租');
+    }
     const currentOrder = {
       onlineOrderNumber: sourceOrderNo,
       customerName,

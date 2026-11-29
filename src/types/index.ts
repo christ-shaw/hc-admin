@@ -37,6 +37,8 @@ export interface PhoneModelItem {
 
 /** 入库记录 */
 export interface InboundRecord {
+  afterSaleAllocated?: Record<string, number>;
+  afterSaleCaseId?: string;
   _id: string;
   customerName: string;
   inboundDate: string;
@@ -294,8 +296,47 @@ export interface SfExpressWorkbenchRow {
   exportSummary: SfExportSummary;
 }
 
+export interface SaleReturnLine {
+  key: string;
+  model: string;
+  quantity: number;
+  received: number;
+}
+
+export interface SaleReturnException {
+  inboundId: string;
+  trackingNumber: string;
+  date: string;
+  token: string;
+  reason: string;
+  items: { model: string; quantity: number; maximum: number; confirmed: number; issue: string }[];
+}
+
+export interface SaleReturnCheck {
+  method?: 'auto' | 'user';
+  reason?: string;
+  checkedBy?: string;
+  inboundId: string;
+  trackingNumber: string;
+  date: string;
+  items: { model: string; quantity: number; confirmed: number; issue: string }[];
+}
+
+export interface SaleReturn {
+  id: string;
+  createdAt: string;
+  status: '待核对' | '部分入库' | '已全部入库';
+  lines: SaleReturnLine[];
+  trackingNumbers: string[];
+  checks: SaleReturnCheck[];
+  exceptions?: SaleReturnException[];
+  shortage?: { detail: string; token: string; confirmedAt?: string };
+  pastShortages?: { detail: string; token: string; confirmedAt: string }[];
+}
+
 /** 订单记录 —— 对齐 Excel「订单明细」工作表 25 列 */
 export interface OrderRecord {
+  cancellationState?: 'active' | 'cancelling' | 'cancelled';
   _id: string;
   serialNumber: number;             // 序号
   date: string;                     // 日期
@@ -353,6 +394,8 @@ export interface OrderRecord {
   paidRent: number;                 // 已交租金
   transferItems?: string;            // 转租赁2多组货品JSON（兼容多组）
   importSource?: string;            // 订单来源标记（hc-order-assist=赞晨租导入）
+  afterSaleCaseId?: string;
+  afterSaleReturns?: SaleReturn[];
   afterSaleSourceOrderId?: string;  // 手工售后订单关联的原订单 ID
   afterSaleSourceSerialNumber?: number; // 原订单序号快照（原订单删除后仍可追溯）
   afterSaleRequestId?: string;      // 售后创建请求 ID（提交重试幂等）

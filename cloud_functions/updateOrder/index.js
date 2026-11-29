@@ -8,7 +8,7 @@
 const cloud = require('wx-server-sdk');
 const { getCurrentUser } = require('./permissionAuth');
 const { requireOrderPermission } = require('./customer/orderPermission');
-const { stripLinkFields } = require('./customer/orderIngestion');
+const { stripLinkFields, isRental2Renewal } = require('./customer/orderIngestion');
 const { applyCustomerSelection } = require('./customerSelection');
 const {
   aggregateOutboundModels,
@@ -61,6 +61,7 @@ exports.main = async (event, context) => {
       delete cleanData[field];
     }
     for (const field of Object.keys(cleanData)) {
+      if (field.startsWith('afterSale')) delete cleanData[field];
       if (field.startsWith('customerLinkExpected.')) delete cleanData[field];
     }
 
@@ -70,6 +71,18 @@ exports.main = async (event, context) => {
       if (!existingOrder) {
         await transaction.rollback();
         return { success: false, errMsg: '订单不存在' };
+      }
+
+      if (isRental2Renewal({ ...existingOrder, ...cleanData }) && !isRental2Renewal(existingOrder)) throw new Error('租赁2不支持续租');
+      if (existingOrder.afterSaleReturns?.length) {
+        const next = { ...existingOrder, ...cleanData };
+        const goods = order => (order.products?.length ? order.products : [order])
+          .map(p => [p.brand, p.productName, p.specification, Number(p.quantity)]);
+        if (['orderType', 'orderAttribute', 'renewalSourceOrderId'].some(key => next[key] !== existingOrder[key])
+          || Object.keys(cleanData).some(key => key.startsWith('products.'))
+          || JSON.stringify(goods(existingOrder)) !== JSON.stringify(goods(next))) {
+          throw new Error('该原单已有退货登记，请保留原订单类型、货品和数量');
+        }
       }
 
       // 添加更新时间。先保留纯数据用于重新聚合，避免服务端时间占位符进入快照。

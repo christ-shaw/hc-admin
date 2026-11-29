@@ -8,7 +8,7 @@
 const cloud = require('wx-server-sdk');
 const { getCurrentUser } = require('./permissionAuth');
 const { requireOrderPermission } = require('./customer/orderPermission');
-const { createOrderIngestion } = require('./customer/orderIngestion');
+const { createOrderIngestion, isRental2Renewal } = require('./customer/orderIngestion');
 const { createOrderArchive } = require('./customer/orderArchive');
 
 cloud.init({
@@ -16,6 +16,14 @@ cloud.init({
 });
 
 const db = cloud.database();
+async function getDocument(store, collection, id) {
+  if (!id) return null;
+  try { const result = await store.collection(collection).doc(id).get(); return result.data || null; }
+  catch (error) {
+    if (/document.*(not exist|does not exist|not found)|DATABASE_DOCUMENT_NOT_EXIST/i.test(error.message || '')) return null;
+    throw error;
+  }
+}
 const customerOrders = createOrderIngestion(db);
 const archiveOrder = createOrderArchive(db);
 
@@ -46,7 +54,13 @@ exports.main = async (event, context) => {
         let addRes;
         let archiveRequested = false;
         try {
-          const orderData = await customerOrders.prepareOrder(order, actor, transaction);
+          const input = Object.fromEntries(Object.entries(order).filter(([key]) => !key.startsWith('afterSale') || ['afterSaleSourceOrderId', 'afterSaleSourceSerialNumber'].includes(key)));
+          if (isRental2Renewal(input)) throw new Error('租赁2不支持续租');
+          if (input.renewalSourceOrderId) {
+            const source = await getDocument(transaction, 'orders', input.renewalSourceOrderId);
+            if (['rental2', '租赁2'].includes(source?.orderAttribute)) throw new Error('租赁2不支持续租');
+          }
+          const orderData = await customerOrders.prepareOrder(input, actor, transaction);
           // Only new rental orders can request deferred archive creation. The caller
           // cannot inject the persisted marker or use it for derived orders.
           archiveRequested = order.createCustomerArchive === true && !orderData.customerId

@@ -223,6 +223,29 @@ test('Assist续租真实入口从唯一来源继承；无来源/多来源保持p
     if (scenario === 'unique') { assert.equal(order.renewalSourceOrderId, 'source'); assert.equal(order.customerLinkedBy, 'service:hc-order-assist'); }
   }
 });
+test('租赁2不可发起续租，也不能以续期租金新建或改成租赁2订单', async () => {
+  for (const orderAttribute of ['rental2', '租赁2']) {
+    const s = setup({ orders: [{ ...basic, _id: 'sale', orderAttribute }, { ...basic, _id: 'rent' }],
+      dict_items: [{ _id: 'pay', groupCode: 'payment_account', enabled: true, value: '测试账户', sort: 1 }] });
+    const save = order => entry('saveOrders', s).main({ data: { orders: [order] } });
+    const renewal = derived('rent', 'renewal');
+    for (const invalid of [{ ...renewal, renewalSourceOrderId: 'sale' }, { ...renewal, orderAttribute },
+      { ...basic, orderAttribute, products: renewal.products }]) {
+      const result = await save(invalid);
+      assert.match(result.errors[0].error, /租赁2不支持续租/);
+    }
+    const valid = await save(renewal);
+    assert.equal(valid.savedCount, 1);
+    const edit = await entry('updateOrder', s).main({ data: { _id: valid.savedIds[0], updateData: { orderAttribute } } });
+    assert.match(edit.errMsg, /租赁2不支持续租/);
+    const plugin = order => entry('importOrderFromAssist', s).main({ apiToken: 'test-token', action: 'createRenewalOrder',
+      order: { ...assistOrder, renewalRequestId: 'sale-attempt', paymentAccount: '测试账户', renewalAmount: 100, ...order } });
+    assert.equal(JSON.parse((await plugin({ orderAttribute })).body).code, 'RENEWAL_NOT_SUPPORTED');
+    s.data.orders.find(o => o._id === 'sale').onlineOrderNumber = 'SALES-ONLY';
+    assert.equal(JSON.parse((await plugin({ sourceOrderNo: 'SALES-ONLY' })).body).code, 'RENEWAL_NOT_SUPPORTED');
+    assert.equal(s.data.orders.length, 3);
+  }
+});
 test('saveOrders明确选择的审计失败会回滚未保存订单，批量其它有效订单仍成功', async () => {
   const s = setup({}, { failWriteCollection: 'customer_operation_audits' });
   const result = await entry('saveOrders', s).main({ data: { orders: [{ ...basic, customerId: 'c' }, { ...basic, customerName: '无匹配客户' }] } });

@@ -13,6 +13,12 @@ const LINK_FIELDS = [...REF_FIELDS, 'customerLinkStatus', 'customerLinkedAt', 'c
   'customerLinkIgnoreReason', 'customerLinkMethod', 'customerIngestState', 'customerIngestActor',
   'customerIngestVersion', 'customerSelectionMode', 'createCustomerArchive', 'customerArchiveRequested', 'customerArchiveCheckId'];
 const rental = value => ['rental1', 'rental2', '租赁1', '租赁2'].includes(value);
+function isRental2Renewal(order) {
+  if (!['rental2', '租赁2'].includes(order.orderAttribute)) return false;
+  const products = order.products?.length ? order.products : [order];
+  return !!order.renewalSourceOrderId || order.importSource === 'hc-order-assist-renewal'
+    || products.some(product => product?.productName === '续期租金');
+}
 function stripLinkFields(input, editing = false) {
   return Object.fromEntries(Object.entries(input).filter(([key]) => !LINK_FIELDS.includes(key.split('.')[0])
     && !(editing && SOURCE_FIELDS.includes(key.split('.')[0])) && key !== '_id'));
@@ -42,7 +48,8 @@ function verifySource(order, source, kind) {
     && ['shipped', '已发货'].includes(source.status) && order.orderSource === 'service' && order.orderType === 'postRentalShip';
   if (!['newBusiness', '新增业务'].includes(source.orderType) || order.orderType !== 'newBusiness') return false;
   const products = Array.isArray(order.products) ? order.products : [];
-  if (kind === 'renewal') return order.orderAttribute === source.orderAttribute && products.length === 1
+  if (kind === 'renewal') return ['rental1', '租赁1'].includes(source.orderAttribute)
+    && ['rental1', '租赁1'].includes(order.orderAttribute) && products.length === 1
     && products[0].brand === '虚拟产品' && products[0].productName === '续期租金';
   const physical = (Array.isArray(source.products) && source.products.length ? source.products : [source])
     .some(item => item.brand && item.brand !== '虚拟产品');
@@ -180,4 +187,4 @@ function createOrderIngestion(db) {
   }
   return { prepareOrder, recordPreparedLink, ingestOrder };
 }
-module.exports = { createOrderIngestion, stripLinkFields, verifySource };
+module.exports = { createOrderIngestion, stripLinkFields, verifySource, isRental2Renewal };

@@ -26,7 +26,10 @@
     "test:sku-mapping-backfill": "node --test scripts/skuMappingBackfill.test.cjs",
     "sku-mapping:backfill": "node scripts/backfill-source-sku-mappings.cjs",
     "customers:sync-order-modules": "node scripts/sync-customer-order-modules.cjs",
-    "test:phone-detection": "node --test cloud_functions/recognizeRecordPhones/*.test.cjs"
+    "test:phone-detection": "node --test cloud_functions/recognizeRecordPhones/*.test.cjs",
+    "test:after-sale": "node --test scripts/after-sale-local/sale-returns.test.cjs",
+    "dev:after-sale": "node scripts/after-sale-local/full-server.cjs",
+    "dev:local": "node scripts/after-sale-local/full-server.cjs"
   },
   "dependencies": {
     "@cloudbase/js-sdk": "^2.28.5",

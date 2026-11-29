@@ -232,6 +232,8 @@ exports.main = async (event, context) => {
     // 根据类型选择集合
     const collectionName = type === 'inbound' ? 'inbound_records' : 'outbound_records';
 
+    if (Object.keys(updateData).some(key => key.startsWith('afterSale'))) throw new Error('售后关联字段不能直接修改');
+
     // 检查记录是否存在
     const existingRecord = await db.collection(collectionName).doc(recordId).get();
 
@@ -278,9 +280,22 @@ exports.main = async (event, context) => {
     }
 
     // 更新记录
-    const result = await db.collection(collectionName).doc(recordId).update({
-      data: dataToUpdate
-    });
+    let result;
+    if (type === 'inbound') {
+      const tx = await db.startTransaction();
+      try {
+        const current = (await tx.collection(collectionName).doc(recordId).get()).data;
+        if (!current) throw new Error('入库记录不存在');
+        if (current.afterSaleCaseId || current.afterSaleLinked || Object.keys(current.afterSaleAllocated || {}).length) {
+          const fields = ['phoneModels', 'customerName', 'inboundDate', 'trackingNumber', 'type'];
+          if (Object.keys(updateData).some(key => fields.includes(key.split('.')[0]) && JSON.stringify(updateData[key]) !== JSON.stringify(current[key]))) throw new Error('已关联售后的入库事实不能直接修改，请先核实售后收货');
+        }
+        result = await tx.collection(collectionName).doc(recordId).update({ data: dataToUpdate });
+        await tx.commit();
+      } catch (error) { await tx.rollback().catch(() => {}); throw error; }
+    } else {
+      result = await db.collection(collectionName).doc(recordId).update({ data: dataToUpdate });
+    }
 
     // 写入修改历史
     if (changes.length > 0) {
