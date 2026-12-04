@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Dialog, MessagePlugin, Select } from 'tdesign-react';
 import { Eye, FileText, Printer, RefreshCw } from 'lucide-react';
 import { callFunction } from '../lib/cloudbase';
-import { detectSfPrintPlatform, executeSfPluginPrint, getSfPrintPlugin, getSfPrinters, isTrustedSfDownloadUrl, setSfPrinter,
+import { executeSfPluginPrint, getSfPrintPlugin, getSfPrinters, isTrustedSfDownloadUrl, setSfPrinter,
   type SfPluginPrintData, type SfPrintEnv, type SfPrinter, type SfSdkResult } from '../utils/sfPrintPlugin';
 
 type Shipment = { _id: string; waybillNo: string };
@@ -29,12 +29,10 @@ function pluginMessage(result: SfSdkResult) {
 export function DirectSfPrintDialog({ record, onClose, onPrinted, onPdfPrint }: {
   record: Shipment; onClose: () => void; onPrinted: () => void; onPdfPrint: () => Promise<void>;
 }) {
-  const platform = detectSfPrintPlatform();
   const [config, setConfig] = useState<Config | null>(null), [printers, setPrinters] = useState<SfPrinter[]>([]);
   const [printer, setPrinter] = useState(''), [error, setError] = useState(''), [downloadUrl, setDownloadUrl] = useState('');
   const [working, setWorking] = useState(''), [refresh, setRefresh] = useState(0), [ready, setReady] = useState(false);
   useEffect(() => {
-    if (platform !== 'windows') return;
     let active = true;
     setWorking('init'); setError(''); setReady(false); setDownloadUrl('');
     (async () => {
@@ -56,7 +54,7 @@ export function DirectSfPrintDialog({ record, onClose, onPrinted, onPdfPrint }: 
       if (!name) setError('未找到打印机，请连接打印机后刷新');
     })().catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setWorking(''); });
     return () => { active = false; };
-  }, [record._id, platform, refresh]);
+  }, [record._id, refresh]);
   async function execute(operation: 'print' | 'preview', retryOfRequestID = ''): Promise<string> {
     const prepared = await api<Prepared>('pluginPrepare', record._id, { operation, retryOfRequestID });
     let callback: SfSdkResult;
@@ -100,7 +98,7 @@ export function DirectSfPrintDialog({ record, onClose, onPrinted, onPdfPrint }: 
   return <Dialog header="直接寄件 · 插件打印" visible width="620px" footer={false} onClose={() => !working && onClose()}>
     <div className="space-y-4 text-sm">
       <p>运单号：{record.waybillNo}</p>
-      {platform === 'windows' ? <div className="space-y-3">
+      <div className="space-y-3">
         <p>使用顺丰云打印插件，直接将面单发送到所选打印机。</p>
         <div className="flex gap-2"><Select aria-label="插件打印机" className="flex-1" value={printer} placeholder="请选择打印机" disabled={!!working || !ready}
           options={printers.map(p => ({ label: p.name, value: p.name }))} onChange={value => setPrinter(String(value))} />
@@ -110,7 +108,7 @@ export function DirectSfPrintDialog({ record, onClose, onPrinted, onPdfPrint }: 
         {downloadUrl && <a href={downloadUrl} target="_blank" rel="noreferrer" className="text-blue-600 underline">下载顺丰打印插件</a>}
         <div className="flex gap-2"><Button icon={<Printer size={16} />} disabled={!ready || !printer || !!working} loading={working === 'print'} onClick={() => print('print')}>直接打印</Button>
           <Button variant="outline" icon={<Eye size={16} />} disabled={!ready || !printer || !!working} loading={working === 'preview'} onClick={() => print('preview')}>插件预览</Button></div>
-      </div> : <p className="rounded bg-amber-50 p-3 text-amber-800">现有顺丰云打印插件入口仅支持 Windows。当前为 {platform === 'macos' ? 'macOS' : '其他系统'}，请在安装插件的 Windows 电脑上直接打印，或使用下方 PDF 备用方式。</p>}
+      </div>
       <div className="border-t pt-3"><Button variant="outline" icon={<FileText size={16} />} disabled={!!working} loading={working === 'pdf'}
         onClick={async () => { setWorking('pdf'); try { await onPdfPrint(); } finally { setWorking(''); } }}>PDF 打印（备用）</Button></div>
     </div>
