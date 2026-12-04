@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Input, MessagePlugin, Select, Table, Tag, Textarea } from 'tdesign-react';
 import { Download, Plus, Printer, RefreshCw, Search, Truck } from 'lucide-react';
-import { callFunction, getCurrentPermissionUserPayload } from '../lib/cloudbase';
+import { callFunction, getCurrentPermissionUserPayload, parseConsigneeInfo } from '../lib/cloudbase';
 import { DirectSfPrintDialog } from '../components/DirectSfPrintDialog';
 import { printSfPdf } from '../utils/sfPdfPrint';
 import { usePermission } from '../hooks/usePermission';
@@ -31,6 +31,8 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
   const [detail, setDetail] = useState<Shipment | null>(null), [cancel, setCancel] = useState<Shipment | null>(null);
   const [pluginRecord, setPluginRecord] = useState<Shipment | null>(null);
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
+  const [pasteText, setPasteText] = useState(''), [parsing, setParsing] = useState(false);
+  const parseVersion = useRef(0);
   const lock = useRef(false), loadVersion = useRef(0);
   const filters = useRef({ status: '', keyword: '', searchField: 'name' });
   async function load(nextPage = page) {
@@ -59,9 +61,43 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
     if (storageKey) sessionStorage.removeItem(storageKey);
     setPending(null);
   }
+  function resetRecognition() {
+    ++parseVersion.current;
+    setPasteText(''); setParsing(false);
+  }
+  function closeCreate() {
+    if (busy) return;
+    resetRecognition(); setOpen(false);
+  }
+  useEffect(() => () => { ++parseVersion.current; }, []);
+  async function recognizeReceiver() {
+    if (parsing) return;
+    if (!pasteText.trim()) { MessagePlugin.warning('请先粘贴收件人信息'); return; }
+    const version = ++parseVersion.current;
+    setParsing(true);
+    try {
+      const result = await parseConsigneeInfo(pasteText.trim());
+      if (version !== parseVersion.current) return;
+      if (!result || ![result.name, result.phone, result.address].some(value => value.trim())) {
+        MessagePlugin.warning('未能识别出收件人信息，请手动填写'); return;
+      }
+      setDraft(current => ({ ...current, receiver: {
+        contact: result.name.trim() || current.receiver.contact,
+        tel: result.phone.trim() || current.receiver.tel,
+        address: result.address.trim() || current.receiver.address,
+      } }));
+      setPasteText('');
+      MessagePlugin.success('识别成功，请核对收件人信息');
+    } catch (err) {
+      if (version === parseVersion.current) MessagePlugin.error((err as Error).message || String(err));
+    } finally {
+      if (version === parseVersion.current) setParsing(false);
+    }
+  }
   async function newShipment() {
     await run(async () => {
       const config = await api<Options>('options'); setOptions(config);
+      resetRecognition();
       setDraft({ ...empty(), requestId: crypto.randomUUID(), optionsFingerprint: config.optionsFingerprint, senderKey: Object.keys(config.senderMap)[0] || '' });
       setConfirm(false); setOpen(true);
     });
@@ -146,16 +182,23 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
       ]} />
       <div className="mt-4 flex items-center justify-end gap-3"><Button variant="outline" disabled={page === 1 || loading} onClick={() => load(page - 1)}>上一页</Button><span>第 {page} 页</span><Button variant="outline" disabled={!hasMore || loading} onClick={() => load(page + 1)}>下一页</Button></div>
     </div>
-    <Dialog header={confirm ? '确认寄件信息' : '新建直接寄件'} visible={open} width="680px" closeOnOverlayClick={false} onClose={() => { if (!busy) setOpen(false); }}
-      confirmBtn={{ content: confirm ? '确认生成单号' : '下一步：核对信息', loading: busy, disabled: !!pending }} onConfirm={() => confirm ? submit() : review()}
-      cancelBtn={{ content: confirm ? '返回修改' : '取消', disabled: busy }} onCancel={() => confirm ? setConfirm(false) : setOpen(false)}>
+    <Dialog header={confirm ? '确认寄件信息' : '新建直接寄件'} visible={open} width="680px" closeOnOverlayClick={false} onClose={closeCreate}
+      confirmBtn={{ content: confirm ? '确认生成单号' : '下一步：核对信息', loading: busy, disabled: !!pending || parsing }} onConfirm={() => confirm ? submit() : review()}
+      cancelBtn={{ content: confirm ? '返回修改' : '取消', disabled: busy }} onCancel={() => confirm ? setConfirm(false) : closeCreate()}>
       <div className="space-y-4 text-sm">
         {options && <div className="rounded-lg bg-blue-50 p-3 text-blue-800">{routeLabel(options)}{options.env === 'production' && ' · 将生成真实顺丰运单'}</div>}
         {confirm ? <div className="space-y-3"><p><b>寄件：</b>{sender?.contact} / {sender?.tel}<br />{sender?.address}</p><p><b>收件：</b>{draft.receiver.contact} / {draft.receiver.tel}<br />{draft.receiver.address}</p><p><b>物品：</b>{draft.parcel.cargoName} × {draft.parcel.cargoCount}，{draft.parcel.weight ? `${draft.parcel.weight} 千克` : '重量待快递员核定'}</p><p><b>运费：</b>{draft.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}</p><p><b>备注：</b>{draft.parcel.remark || '无'}</p></div> : <>
           <label className="block space-y-1"><span>寄件人 *</span><Select value={draft.senderKey} onChange={value => setDraft({ ...draft, senderKey: String(value) })} options={Object.entries(options?.senderMap || {}).map(([value, person]) => ({ value, label: `${value} · ${person.contact} ${person.tel}` }))} /></label>
           <p className="text-gray-500">{sender?.address}</p>
-          <div className="grid grid-cols-2 gap-4">{(['contact', 'tel'] as const).map(field => <label key={field} className="block space-y-1"><span>{field === 'contact' ? '收件人姓名' : '收件电话'} *</span><Input aria-label={field === 'contact' ? '收件人姓名' : '收件电话'} maxlength={field === 'contact' ? 60 : 20} value={draft.receiver[field]} onChange={value => setDraft({ ...draft, receiver: { ...draft.receiver, [field]: value } })} /></label>)}</div>
-          <label className="block space-y-1"><span>完整收件地址 *</span><Textarea aria-label="完整收件地址" placeholder="省、市、区、街道及门牌号" maxlength={250} value={draft.receiver.address} onChange={value => setDraft({ ...draft, receiver: { ...draft.receiver, address: value } })} /></label>
+          <div className="rounded-lg border border-blue-100 bg-blue-50/50 p-3">
+            <div className="mb-2 flex flex-wrap items-center gap-2"><span className="font-medium text-blue-600">粘贴识别</span><span className="text-xs text-gray-500">粘贴包含姓名、电话、地址的文本，AI 自动识别填入</span></div>
+            <div className="flex items-start gap-2">
+              <Textarea aria-label="待识别收件人信息" placeholder="例：张三 13800138000 北京市朝阳区建国路88号" value={pasteText} onChange={setPasteText} disabled={parsing} autosize={{ minRows: 2, maxRows: 4 }} className="flex-1" />
+              <Button theme="primary" loading={parsing} onClick={recognizeReceiver}>识别</Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4">{(['contact', 'tel'] as const).map(field => <label key={field} className="block space-y-1"><span>{field === 'contact' ? '收件人姓名' : '收件电话'} *</span><Input aria-label={field === 'contact' ? '收件人姓名' : '收件电话'} disabled={parsing} maxlength={field === 'contact' ? 60 : 20} value={draft.receiver[field]} onChange={value => setDraft({ ...draft, receiver: { ...draft.receiver, [field]: value } })} /></label>)}</div>
+          <label className="block space-y-1"><span>完整收件地址 *</span><Textarea aria-label="完整收件地址" disabled={parsing} placeholder="省、市、区、街道及门牌号" maxlength={250} value={draft.receiver.address} onChange={value => setDraft({ ...draft, receiver: { ...draft.receiver, address: value } })} /></label>
           <div className="grid grid-cols-2 gap-4"><label className="block space-y-1"><span>物品名称 *</span><Input aria-label="物品名称" maxlength={60} value={draft.parcel.cargoName} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, cargoName: value } })} /></label>
             <label className="block space-y-1"><span>物品数量 *（同一包裹内）</span><Input aria-label="物品数量" type="number" value={String(draft.parcel.cargoCount)} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, cargoCount: Number(value) } })} /></label>
             <label className="block space-y-1"><span>预估重量（千克，0 表示不填）</span><Input aria-label="预估重量" type="number" value={String(draft.parcel.weight)} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, weight: Number(value) } })} /></label>
