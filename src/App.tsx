@@ -34,6 +34,7 @@ export default function App() {
             <Route element={<AuthGuard />}>
               <Route path="/forbidden" element={<Suspense fallback={<PageLoader />}><Forbidden /></Suspense>} />
               <Route element={<PermissionGuard />}>
+                <Route path="/direct-shipping" element={<Navigate to="/sf-express" state={{ shippingTab: 'direct' }} replace />} />
                 <Route element={<Suspense fallback={<PageLoader />}><TabWorkspace /></Suspense>}>
                   {appRoutes.map(route => <Route key={route.path} path={route.path} element={null} />)}
                 </Route>

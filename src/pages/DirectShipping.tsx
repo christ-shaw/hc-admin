@@ -21,7 +21,7 @@ async function api<T>(action: string, data: object = {}): Promise<T> {
   if (!result.success) throw Object.assign(new Error(result.errMsg || '直接寄件操作失败'), { code: result.code });
   return result.data;
 }
-export function DirectShipping() {
+export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}) {
   const { can } = usePermission();
   const [rows, setRows] = useState<Shipment[]>([]), [page, setPage] = useState(1), [hasMore, setHasMore] = useState(false);
   const [status, setStatus] = useState(''), [keyword, setKeyword] = useState(''), [searchField, setSearchField] = useState('name');
@@ -112,9 +112,9 @@ export function DirectShipping() {
     });
   }
   const sender = options?.senderMap[draft.senderKey];
-  return <div className="space-y-5 p-6">
+  return <div className={embedded ? "space-y-5" : "space-y-5 p-6"}>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h1 className="flex items-center gap-2 text-xl font-semibold"><Truck size={22} />直接寄件</h1><p className="mt-1 text-sm text-gray-500">填写寄收件信息，生成顺丰单号与面单。</p></div>
+      <div>{!embedded && <h1 className="flex items-center gap-2 text-xl font-semibold"><Truck size={22} />直接寄件</h1>}<p className="mt-1 text-sm text-gray-500">填写寄收件信息，生成顺丰单号与面单。</p></div>
       {can('directSf:create') && <Button icon={<Plus size={16} />} disabled={busy || !!pending} onClick={newShipment}>新建寄件</Button>}
     </div>
     {pending && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">

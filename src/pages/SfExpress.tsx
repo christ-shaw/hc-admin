@@ -231,7 +231,7 @@ function createAppliedPrintRow(row: TableRow, result: SfActionResult): TableRow 
   };
 }
 
-export function SfExpress() {
+export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   const dictionaries = useDictionaries();
   const location = useLocation();
   const { can } = usePermission();
@@ -1049,9 +1049,9 @@ export function SfExpress() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold text-gray-800">
+          {!embedded && <h1 className="flex items-center gap-2 text-2xl font-semibold text-gray-800">
             <Truck size={24} />顺丰快递
-          </h1>
+          </h1>}
           <p className="mt-1 text-gray-500">勾选 2–20 条未出单、未打印的顺丰订单可合并出单；已打印面单可在操作栏追加订单。</p>
         </div>
         <div className="flex items-center gap-2">

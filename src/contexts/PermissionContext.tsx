@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { getSfWorkspaceAccess } from '../utils/sfWorkspace';
 import { canAccessCustomerPage } from '../utils/customerPermissions';
 import {
   callFunction,
@@ -148,7 +149,8 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
       return actionPermissions.includes('*') || (pagePermissions.includes('/direct-shipping') && actionPermissions.includes('directSf:read'));
     }
     if (normalizedPath === '/sf-express') {
-      return pagePermissions.includes('/orders');
+      const access = getSfWorkspaceAccess(pagePermissions, actionPermissions);
+      return access.orders || access.direct;
     }
     if (normalizedPath === '/customers') {
       return canAccessCustomerPage(pagePermissions, actionPermissions);
