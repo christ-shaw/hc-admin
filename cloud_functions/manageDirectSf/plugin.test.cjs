@@ -48,6 +48,7 @@ test('preview codes 1 and 15 and failed print never increase print count', async
 test('pending plugin session excludes PDF, cancel and other plugin prepare; callback releases it', async () => {
   const s = setup(), p = await s.prepare();
   assert.equal((await s.prepare()).success, false);
+  assert.match((await s.call('cancel')).errMsg, /10 分钟/);
   for (const action of ['print', 'cancel']) assert.equal((await s.call(action)).success, false);
   await s.callback(p); assert.equal((await s.call('cancel')).data.status, 'cancelled');
   for (const action of ['pluginBootstrap', 'pluginPrepare']) assert.equal((await s.call(action, { operation: 'print' })).success, false);

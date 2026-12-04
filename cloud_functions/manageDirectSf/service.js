@@ -121,7 +121,9 @@ function createService({ db, provider, getUser, now = () => Date.now() }) {
     const reserved = await transaction(db, async tx => {
       const record = await read(tx, id);
       if (!record) fail('直接寄件记录不存在');
-      if (record.leaseUntil > now()) fail('该寄件正在处理中，请稍后刷新；请求中断后约 3 分钟可查询恢复');
+      if (record.leaseUntil > now()) fail(String(record.lease || '').startsWith('direct_plugin_')
+        ? '插件打印结果尚未确认，请先核对打印机；会话最多 10 分钟后解锁'
+        : '该寄件正在处理中，请稍后刷新；请求中断后约 3 分钟可查询恢复');
       if (action === 'query' && !['pending', 'unknown'].includes(record.status)) return { skip: record };
       if (action === 'cancel' && record.status === 'cancelled') return { skip: record };
       if (action === 'cancel' && !['applied', 'cancel_unknown'].includes(record.status)) fail('请先查询确认运单号，再取消寄件');
