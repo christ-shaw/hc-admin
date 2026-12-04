@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "vite --configLoader runner",
     "build": "tsc -b && vite build --configLoader runner",
+    "dev:direct-sf": "node scripts/direct-sf-local/server.cjs",
+    "test:direct-sf": "node scripts/sync-direct-sf-modules.cjs --check && node --test cloud_functions/manageDirectSf/*.test.cjs",
+    "direct-sf:sync": "node scripts/sync-direct-sf-modules.cjs",
+    "direct-sf:schema": "node scripts/initialize-direct-sf-schema.cjs",
     "dev:sf": "node scripts/sync-sf-profile.cjs && node scripts/sf-local/server.cjs",
     "dev:sf-ui": "node scripts/sf-local/ui-server.cjs",
     "test:sf-profiles": "node scripts/sync-sf-profile.cjs --check && node --test scripts/sf-local/profiles.test.cjs",

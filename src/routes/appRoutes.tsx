@@ -41,6 +41,7 @@ const Logs = lazyNamed(() => import('../pages/Logs'), 'Logs');
 const PhoneModels = lazyNamed(() => import('../pages/PhoneModels'), 'PhoneModels');
 const Orders = lazyNamed(() => import('../pages/Orders'), 'Orders');
 const Customers = lazyNamed(() => import('../pages/Customers'), 'Customers');
+const DirectShipping = lazyNamed(() => import('../pages/DirectShipping'), 'DirectShipping');
 const SfExpress = lazyNamed(() => import('../pages/SfExpress'), 'SfExpress');
 const Purchases = lazyNamed(() => import('../pages/Purchases'), 'Purchases');
 const Invoices = lazyNamed(() => import('../pages/Invoices'), 'Invoices');
@@ -57,6 +58,7 @@ export const appRoutes: AppRouteMeta[] = [
   { path: '/models', label: '型号管理', Icon: Smartphone, Component: PhoneModels, closable: true },
   { path: '/orders', label: '订单管理', Icon: ShoppingCart, Component: Orders, closable: true },
   { path: '/customers', label: '客户管理', Icon: UsersRound, Component: Customers, closable: true },
+  { path: '/direct-shipping', label: '直接寄件', Icon: Truck, Component: DirectShipping, closable: true },
   { path: '/sf-express', label: '顺丰快递', Icon: Truck, Component: SfExpress, closable: true },
   { path: '/purchases', label: '采购管理', Icon: ClipboardList, Component: Purchases, closable: true },
   { path: '/invoices', label: '开票管理', Icon: FileText, Component: Invoices, closable: true },
@@ -94,6 +96,7 @@ export const appNavigation: AppNavItem[] = [
   route('/orders'),
   route('/customers'),
   route('/sf-express'),
+  route('/direct-shipping'),
   route('/purchases'),
   { label: '发票', Icon: Receipt, children: [route('/invoices'), route('/companies')] },
   route('/settings'),

@@ -96,8 +96,11 @@ function createRuntime({ legacyToken = false } = {}) {
       command: { in: values => ({ $op: 'in', values }), inc: value => ({ $op: 'inc', value }), neq: value => ({ $op: 'neq', value }), gte: value => ({ $op: 'gte', value }), lte: value => ({ $op: 'lte', value }) },
       async createCollection(name) { table(store, name); },
       async startTransaction() {
-        const snapshot = clone(tables), changed = new Map();
+        const before = clone(tables), snapshot = clone(before), changed = new Map();
         return { ...database(snapshot, changed), async rollback() {}, async commit() {
+          for (const [name, id] of changed.values()) {
+            if (JSON.stringify(table(before, name).get(id)) !== JSON.stringify(table(tables, name).get(id))) throw new Error('transaction write conflict');
+          }
           for (const [name, id] of changed.values()) table(tables, name).set(id, clone(table(snapshot, name).get(id)));
         } };
       },

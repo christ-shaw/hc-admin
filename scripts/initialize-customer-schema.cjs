@@ -16,7 +16,7 @@ function parseArgs(argv) {
   if (args.apply && (!args.env || args.confirm !== args.env)) throw new Error('写入要求 --confirm 与 --env 相同');
   return args;
 }
-function liveAdapter(args, execute = execFileSync) {
+function liveAdapter(args, execute = execFileSync, definitions = manifest) {
   function call(service, action, body, version) {
     const stdout = execute('cloudbase', ['-e', args.env, '-r', args.region, 'api', service, action, '--api-version', version, '--body', JSON.stringify(body), '--json'], {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 10 * 1024 * 1024,
@@ -42,7 +42,7 @@ function liveAdapter(args, execute = execFileSync) {
         if (!tables || tables.length < 100) break;
       }
       const structure = {};
-      for (const collection of Object.keys(manifest)) if (names.has(collection)) {
+      for (const collection of Object.keys(definitions)) if (names.has(collection)) {
         const indexes = flex('DescribeTable', { TableName: collection }).Indexes;
         if (!Array.isArray(indexes)) throw new Error('索引列表格式无效');
         structure[collection] = indexes;

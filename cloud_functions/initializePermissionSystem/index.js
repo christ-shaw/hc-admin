@@ -29,6 +29,7 @@ const ALL_PAGE_PERMISSIONS = [
   '/models',
   '/orders',
   '/customers',
+  '/direct-shipping',
   '/purchases',
   '/invoices',
   '/companies',

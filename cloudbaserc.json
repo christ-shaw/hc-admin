@@ -3,6 +3,7 @@
   "version": "2.0",
   "functionRoot": "cloud_functions",
   "functions": [
+    { "name": "manageDirectSf", "handler": "index.main", "runtime": "Nodejs18.15", "timeout": 120, "memorySize": 512 },
     {
       "name": "getAndIncrementCounter",
       "handler": "index.main",

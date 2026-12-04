@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from 'react';
+import { Button, Dialog, Input, MessagePlugin, Select, Table, Tag, Textarea } from 'tdesign-react';
+import { Download, Plus, RefreshCw, Search, Truck } from 'lucide-react';
+import { callFunction, getCurrentPermissionUserPayload } from '../lib/cloudbase';
+import { usePermission } from '../hooks/usePermission';
+
+type Status = 'pending' | 'unknown' | 'applied' | 'failed' | 'cancel_unknown' | 'cancelled';
+type Contact = { contact: string; tel: string; address: string };
+type Parcel = { cargoName: string; cargoCount: number; weight: number; payMethod: string; remark: string };
+type Options = { sfConfigProfile: string; env: string; label: string; senderMap: Record<string, Contact>; prepaidEnabled: boolean; optionsFingerprint: string };
+type Draft = { requestId: string; optionsFingerprint: string; senderKey: string; receiver: Contact; parcel: Parcel };
+type Shipment = { _id: string; sfOrderId: string; sender: Contact; senderKey: string; receiver: Contact; parcel: Parcel;
+  sfConfigProfile: string; env: string; status: Status; waybillNo: string; createdAt: string; createdBy: string; pdfCount: number; lastError: string };
+const labels: Record<Status, string> = { pending: '生成中', unknown: '待确认', applied: '已出单', failed: '生成失败', cancel_unknown: '取消待确认', cancelled: '已取消' };
+const empty = (): Draft => ({ requestId: '', optionsFingerprint: '', senderKey: '', receiver: { contact: '', tel: '', address: '' }, parcel: { cargoName: '手机', cargoCount: 1, weight: 0, payMethod: 'cod', remark: '' } });
+const routeLabel = (r: { sfConfigProfile: string; env: string }) => `${r.sfConfigProfile === 'huichuan' ? '汇川' : '鸿城'} · ${r.env === 'production' ? '生产' : '沙箱'}`;
+async function api<T>(action: string, data: object = {}): Promise<T> {
+  const result = await callFunction<{ success: boolean; data: T; code?: string; errMsg?: string }>('manageDirectSf', { data: { action, ...data } });
+  if (!result.success) throw Object.assign(new Error(result.errMsg || '直接寄件操作失败'), { code: result.code });
+  return result.data;
+}
+export function DirectShipping() {
+  const { can } = usePermission();
+  const [rows, setRows] = useState<Shipment[]>([]), [page, setPage] = useState(1), [hasMore, setHasMore] = useState(false);
+  const [status, setStatus] = useState(''), [keyword, setKeyword] = useState(''), [searchField, setSearchField] = useState('name');
+  const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [options, setOptions] = useState<Options | null>(null), [draft, setDraft] = useState<Draft>(empty), [open, setOpen] = useState(false), [confirm, setConfirm] = useState(false);
+  const [pending, setPending] = useState<Draft | null>(null), [storageKey, setStorageKey] = useState('');
+  const [detail, setDetail] = useState<Shipment | null>(null), [cancel, setCancel] = useState<Shipment | null>(null);
+  const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
+  const lock = useRef(false), loadVersion = useRef(0);
+  const filters = useRef({ status: '', keyword: '', searchField: 'name' });
+  async function load(nextPage = page) {
+    const version = ++loadVersion.current;
+    setLoading(true);
+    try {
+      const data = await api<{ items: Shipment[]; hasMore: boolean }>('list', { ...filters.current, page: nextPage });
+      if (version !== loadVersion.current) return;
+      setRows(data.items); setPage(nextPage); setHasMore(data.hasMore); setError('');
+    } catch (e) { if (version === loadVersion.current) setError((e as Error).message); }
+    finally { if (version === loadVersion.current) setLoading(false); }
+  }
+  useEffect(() => { void load(1); void getCurrentPermissionUserPayload().then(user => {
+    if (!user?.id) return;
+    const key = `hc-direct-sf-pending:${user.id}`; setStorageKey(key);
+    try { const saved = sessionStorage.getItem(key); if (saved) setPending(JSON.parse(saved)); } catch { /* Keep the list usable if session storage is blocked. */ }
+  }).catch(() => {}); }, []);
+  useEffect(() => () => { if (pdf) URL.revokeObjectURL(pdf.url); }, [pdf]);
+  async function run(fn: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true; setBusy(true);
+    try { await fn(); } catch (e) { MessagePlugin.error((e as Error).message); }
+    finally { lock.current = false; setBusy(false); }
+  }
+  function clearPending() {
+    if (storageKey) sessionStorage.removeItem(storageKey);
+    setPending(null);
+  }
+  async function newShipment() {
+    await run(async () => {
+      const config = await api<Options>('options'); setOptions(config);
+      setDraft({ ...empty(), requestId: crypto.randomUUID(), optionsFingerprint: config.optionsFingerprint, senderKey: Object.keys(config.senderMap)[0] || '' });
+      setConfirm(false); setOpen(true);
+    });
+  }
+  function review() {
+    if (!draft.senderKey || !draft.receiver.contact.trim() || !/^\d{6,20}$/.test(draft.receiver.tel.replace(/[\s-]/g, '')) || !draft.receiver.address.trim() || !draft.parcel.cargoName.trim()) {
+      MessagePlugin.warning('请填写寄件人、收件人、有效电话、完整地址和物品名称'); return;
+    }
+    if (!Number.isInteger(draft.parcel.cargoCount) || draft.parcel.cargoCount < 1 || draft.parcel.cargoCount > 999 || !Number.isFinite(draft.parcel.weight) || draft.parcel.weight < 0 || draft.parcel.weight > 999) {
+      MessagePlugin.warning('请核对物品数量和重量'); return;
+    }
+    setConfirm(true);
+  }
+  async function submit(payload = draft) {
+    await run(async () => {
+      if (!storageKey) throw new Error('尚未确认登录用户，请刷新页面后重试');
+      // Save before the request so a lost response/reload can resume with the SAME key.
+      sessionStorage.setItem(storageKey, JSON.stringify(payload)); setPending(payload);
+      let record: Shipment;
+      try { record = await api<Shipment>('create', payload); }
+      catch (error) {
+        if ((error as { code?: string }).code === 'DIRECT_SF_NOT_SUBMITTED') { clearPending(); setOpen(false); }
+        throw error;
+      }
+      clearPending(); setOpen(false); setConfirm(false); setDetail(record);
+      if (record.status === 'applied') MessagePlugin.success(`已生成运单 ${record.waybillNo}`);
+      else MessagePlugin.warning(record.lastError || '寄件正在处理中，请在列表查询结果');
+      await load(1);
+    });
+  }
+  async function print(record: Shipment) {
+    await run(async () => {
+      const result = await api<{ pdfBase64: string; fileName: string; record: Shipment }>('print', { id: record._id });
+      const bytes = Uint8Array.from(atob(result.pdfBase64), char => char.charCodeAt(0));
+      setDetail(current => current?._id === record._id ? result.record : current);
+      setPdf({ url: URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })), fileName: result.fileName });
+      await load();
+    });
+  }
+  async function query(record: Shipment) {
+    await run(async () => {
+      const next = await api<Shipment>('query', { id: record._id }); setDetail(next);
+      if (next.status !== 'applied') MessagePlugin.warning(next.lastError || '结果仍待确认，请稍后再查，勿重复新建');
+      await load();
+    });
+  }
+  const sender = options?.senderMap[draft.senderKey];
+  return <div className="space-y-5 p-6">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h1 className="flex items-center gap-2 text-xl font-semibold"><Truck size={22} />直接寄件</h1><p className="mt-1 text-sm text-gray-500">填写寄收件信息，生成顺丰单号与面单。</p></div>
+      {can('directSf:create') && <Button icon={<Plus size={16} />} disabled={busy || !!pending} onClick={newShipment}>新建寄件</Button>}
+    </div>
+    {pending && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+      上一次提交的响应尚未确认（{pending.receiver.contact}）。请先恢复该请求，避免重复寄件。
+      <Button className="ml-3" variant="outline" loading={busy} onClick={() => submit(pending)}>恢复上次请求</Button>
+      <p className="mt-2 text-xs">恢复会沿用上次请求，不重复生成单号。状态为“待确认”的记录请使用“查询结果”。</p>
+    </div>}
+    <form className="flex flex-wrap items-center gap-3 rounded-xl bg-white p-4" onSubmit={e => { e.preventDefault(); filters.current = { status, keyword, searchField }; void load(1); }}>
+      <Select aria-label="查询字段" value={searchField} onChange={value => setSearchField(String(value))} style={{ width: 130 }} options={[{ label: '收件人姓名', value: 'name' }, { label: '收件电话', value: 'phone' }, { label: '快递单号', value: 'waybill' }]} />
+      <Input aria-label="查询内容" placeholder="输入查询内容" value={keyword} onChange={setKeyword} clearable style={{ width: 220 }} />
+      <Select aria-label="寄件状态" value={status} onChange={value => setStatus(String(value))} style={{ width: 150 }} options={[{ label: '全部状态', value: '' }, ...Object.entries(labels).map(([value, label]) => ({ value, label }))]} />
+      <Button type="submit" icon={<Search size={16} />} loading={loading}>查询</Button><Button variant="outline" icon={<RefreshCw size={16} />} onClick={() => load()}>刷新</Button>
+    </form>
+    {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-red-700">{error}</div>}
+    <div className="rounded-xl bg-white p-4">
+      <Table rowKey="_id" data={rows} loading={loading} empty="暂无直接寄件记录" columns={[
+        { colKey: 'receiver', title: '收件人', width: 180, cell: ({ row }) => <div><div>{row.receiver.contact}</div><div className="text-xs text-gray-500">{row.receiver.tel}</div></div> },
+        { colKey: 'address', title: '收件地址', width: 260, cell: ({ row }) => row.receiver.address },
+        { colKey: 'waybillNo', title: '快递单号', width: 180, cell: ({ row }) => row.waybillNo || '—' },
+        { colKey: 'status', title: '状态', width: 130, cell: ({ row }) => <Tag theme={row.status === 'applied' ? 'success' : row.status === 'cancelled' ? 'default' : 'warning'} variant="light">{labels[row.status as Status]}</Tag> },
+        { colKey: 'payment', title: '运费 / 账号', width: 160, cell: ({ row }) => <div>{row.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}<div className="text-xs text-gray-500">{routeLabel(row)}</div></div> },
+        { colKey: 'createdAt', title: '创建时间', width: 170, cell: ({ row }) => new Date(row.createdAt).toLocaleString('zh-CN') },
+        { colKey: 'actions', title: '操作', width: 250, fixed: 'right', cell: ({ row }) => <div className="flex flex-wrap gap-1">
+          <Button variant="text" size="small" onClick={() => setDetail(row)}>详情</Button>
+          {['pending', 'unknown'].includes(row.status) && <Button variant="text" size="small" disabled={busy} onClick={() => query(row)}>查询结果</Button>}
+          {row.status === 'applied' && can('directSf:print') && <Button variant="text" size="small" disabled={busy} onClick={() => print(row)}>{row.pdfCount ? '再次下载面单' : '下载面单'}</Button>}
+          {['applied', 'cancel_unknown'].includes(row.status) && can('directSf:cancel') && <Button variant="text" theme="danger" size="small" disabled={busy} onClick={() => setCancel(row)}>{row.status === 'cancel_unknown' ? '重试取消' : '取消寄件'}</Button>}
+        </div> },
+      ]} />
+      <div className="mt-4 flex items-center justify-end gap-3"><Button variant="outline" disabled={page === 1 || loading} onClick={() => load(page - 1)}>上一页</Button><span>第 {page} 页</span><Button variant="outline" disabled={!hasMore || loading} onClick={() => load(page + 1)}>下一页</Button></div>
+    </div>
+    <Dialog header={confirm ? '确认寄件信息' : '新建直接寄件'} visible={open} width="680px" closeOnOverlayClick={false} onClose={() => { if (!busy) setOpen(false); }}
+      confirmBtn={{ content: confirm ? '确认生成单号' : '下一步：核对信息', loading: busy, disabled: !!pending }} onConfirm={() => confirm ? submit() : review()}
+      cancelBtn={{ content: confirm ? '返回修改' : '取消', disabled: busy }} onCancel={() => confirm ? setConfirm(false) : setOpen(false)}>
+      <div className="space-y-4 text-sm">
+        {options && <div className="rounded-lg bg-blue-50 p-3 text-blue-800">{routeLabel(options)}{options.env === 'production' && ' · 将生成真实顺丰运单'}</div>}
+        {confirm ? <div className="space-y-3"><p><b>寄件：</b>{sender?.contact} / {sender?.tel}<br />{sender?.address}</p><p><b>收件：</b>{draft.receiver.contact} / {draft.receiver.tel}<br />{draft.receiver.address}</p><p><b>物品：</b>{draft.parcel.cargoName} × {draft.parcel.cargoCount}，{draft.parcel.weight ? `${draft.parcel.weight} 千克` : '重量待快递员核定'}</p><p><b>运费：</b>{draft.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}</p><p><b>备注：</b>{draft.parcel.remark || '无'}</p></div> : <>
+          <label className="block space-y-1"><span>寄件人 *</span><Select value={draft.senderKey} onChange={value => setDraft({ ...draft, senderKey: String(value) })} options={Object.entries(options?.senderMap || {}).map(([value, person]) => ({ value, label: `${value} · ${person.contact} ${person.tel}` }))} /></label>
+          <p className="text-gray-500">{sender?.address}</p>
+          <div className="grid grid-cols-2 gap-4">{(['contact', 'tel'] as const).map(field => <label key={field} className="block space-y-1"><span>{field === 'contact' ? '收件人姓名' : '收件电话'} *</span><Input aria-label={field === 'contact' ? '收件人姓名' : '收件电话'} maxlength={field === 'contact' ? 60 : 20} value={draft.receiver[field]} onChange={value => setDraft({ ...draft, receiver: { ...draft.receiver, [field]: value } })} /></label>)}</div>
+          <label className="block space-y-1"><span>完整收件地址 *</span><Textarea aria-label="完整收件地址" placeholder="省、市、区、街道及门牌号" maxlength={250} value={draft.receiver.address} onChange={value => setDraft({ ...draft, receiver: { ...draft.receiver, address: value } })} /></label>
+          <div className="grid grid-cols-2 gap-4"><label className="block space-y-1"><span>物品名称 *</span><Input aria-label="物品名称" maxlength={60} value={draft.parcel.cargoName} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, cargoName: value } })} /></label>
+            <label className="block space-y-1"><span>物品数量 *（同一包裹内）</span><Input aria-label="物品数量" type="number" value={String(draft.parcel.cargoCount)} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, cargoCount: Number(value) } })} /></label>
+            <label className="block space-y-1"><span>预估重量（千克，0 表示不填）</span><Input aria-label="预估重量" type="number" value={String(draft.parcel.weight)} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, weight: Number(value) } })} /></label>
+            <label className="block space-y-1"><span>运费方式 *</span><Select value={draft.parcel.payMethod} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, payMethod: String(value) } })} options={[{ label: '到付', value: 'cod' }, { label: '寄付月结', value: 'prepaid', disabled: !options?.prepaidEnabled }]} /></label></div>
+          <label className="block space-y-1"><span>面单备注</span><Textarea aria-label="面单备注" maxlength={100} value={draft.parcel.remark} onChange={value => setDraft({ ...draft, parcel: { ...draft.parcel, remark: value } })} /></label>
+        </>}
+      </div>
+    </Dialog>
+    <Dialog header="寄件详情" visible={!!detail} width="620px" footer={false} onClose={() => setDetail(null)}>
+      {detail && <div className="space-y-3 text-sm"><Tag>{labels[detail.status]}</Tag><p>{routeLabel(detail)}</p><p><b>运单号：</b>{detail.waybillNo || '待确认'}</p><p><b>寄件人：</b>{detail.sender.contact} / {detail.sender.tel}<br />{detail.sender.address}</p><p><b>收件人：</b>{detail.receiver.contact} / {detail.receiver.tel}<br />{detail.receiver.address}</p><p><b>物品：</b>{detail.parcel.cargoName} × {detail.parcel.cargoCount}</p><p><b>运费：</b>{detail.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}</p><p><b>备注：</b>{detail.parcel.remark || '无'}</p><p>面单已下载 {detail.pdfCount} 次。{detail.status === 'applied' ? '可打开 PDF 打印。' : '未确认或已取消的运单请勿使用面单。'}</p>{detail.lastError && <p className="rounded bg-amber-50 p-3 text-amber-800">{detail.lastError}</p>}<p className="text-xs text-gray-400">创建人：{detail.createdBy}<br />寄件编号：{detail.sfOrderId}</p>
+        {detail.status === 'applied' && can('directSf:print') && <Button icon={<Download size={16} />} disabled={busy} onClick={() => print(detail)}>下载面单 PDF</Button>}</div>}
+    </Dialog>
+    <Dialog header="取消直接寄件" visible={!!cancel} onClose={() => !busy && setCancel(null)} confirmBtn={{ content: '确认取消', theme: 'danger', loading: busy }} onConfirm={() => run(async () => {
+      const record = await api<Shipment>('cancel', { id: cancel!._id }); setCancel(null); setDetail(record); await load();
+      if (record.status === 'cancelled') MessagePlugin.success('顺丰已确认取消'); else MessagePlugin.warning(record.lastError);
+    })}><p>取消 {cancel?.receiver.contact} 的运单 {cancel?.waybillNo}？结果以顺丰确认为准；已揽收的包裹可能无法取消。</p></Dialog>
+    <Dialog header="面单已准备好" visible={!!pdf} footer={false} onClose={() => setPdf(null)}><div className="space-y-4 text-sm"><p>打开 PDF 后，使用浏览器或 PDF 阅读器打印。</p><div className="flex gap-4"><a className="text-blue-600" href={pdf?.url} target="_blank" rel="noreferrer">打开面单并打印</a><a className="text-blue-600" href={pdf?.url} download={pdf?.fileName}>保存 PDF</a></div></div></Dialog>
+  </div>;
+}
