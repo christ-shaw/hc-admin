@@ -1,6 +1,6 @@
 # 独立直接寄件
 
-2026-12-04：实现完成，本地模拟验证；尚未部署线上或向顺丰创建真实运单。
+2026-12-04：已提交代码并部署 CloudBase 云函数、CloudBase 静态托管及 Cloudflare Pages；未创建真实运单。
 
 ## 使用
 
@@ -36,7 +36,7 @@
 3. 新函数必须配置与现有顺丰函数一致的账号环境变量。数据库配置共用，但云函数私有环境变量不会自动从旧函数继承。按现有约定设置 `SF_[HONGCHENG_|HUICHUAN_][SANDBOX_|PROD_]CLIENT_CODE`、`MONTHLY_CARD`、`PRINT_TEMPLATE_CODE`（可选 `CUSTOM_TEMPLATE_CODE`/`SERVICE_URL`）；鸿城兼容原 `SF_PROD_*` / `SF_SANDBOX_*` 变量。不要改变现有凭据或在仓库写入密钥。`getSfAccessToken` 使用现有凭据和账号路由能力。
 4. 寄件人优先读取 `system_config/sf_senders_<profile>_<env>`。尚未使用数据库寄件人配置时，新函数需补齐旧 `SENDER_MAP_BASE64` / `SENDER_MAP` / `SENDER_*` 环境变量。无有效寄件人时不允许出单。
 5. 部署 `manageDirectSf`（Nodejs18.15、120 秒、512 MiB），再发布前端；在角色管理中为需要使用的普通角色分配权限。现有管理员无需角色迁移。
-6. 线上验收应先用顺丰沙箱确认账号、模板、地址和实际 PDF 输出。此次本地验证替代了顺丰网络调用，没有产生真实运单；集合初始化脚本的云端执行也尚未进行。
+6. 线上验收应先用顺丰沙箱确认账号、模板、地址和实际 PDF 输出。本地验证替代了顺丰网络调用，没有产生真实运单。本次发布已完成集合初始化及云端鉴权验证；真实下单和打印需使用已授权账号验收。
 
 Cloudflare 访问地址只使用 https://hc-admin-4s3.pages.dev 。CloudBase 静态托管地址为 https://cloud1-8gvbotkt966e5e19-1405003451.tcloudbaseapp.com 。
 
@@ -47,3 +47,13 @@ Cloudflare 访问地址只使用 https://hc-admin-4s3.pages.dev 。CloudBase 静
 - 新建寄件，核对信息后生成，下载面单，按姓名/电话/单号筛选，再取消。
 - 在备注填写“模拟超时”：顺丰替身已创建，但接口模拟超时；列表应显示待确认，点查询结果后恢复原单号。
 - `npm run test:direct-sf` 覆盖并发防重、异常恢复、配置快照、权限、字段校验、PDF/取消互斥、列表查询以及禁止访问旧业务集合。
+
+## 2026-12-04 发布记录
+
+- 功能提交：`07700422058124145abd4640aa2089832d761c39`，已推送 `christ-shaw/hc-admin` 的 `feature/order-outbound` 分支。
+- 发布基线为线上 `customer-reconciliation`。先复现基线首页 SHA-256 `e64bb62bc926e980921b3ad0f4c807aae4bc229e719e167735851b2e52bf95fe`，仅叠加直接寄件页面、路由及权限配置，保留其他已上线功能。工作区中的其他未提交业务改动没有随本次发布。
+- 新函数 `manageDirectSf` 状态 `Active`，Nodejs18.15 / 120 秒 / 512 MiB；既有账号、寄件及面单配置已安全复制并逐项比较一致。未更新旧顺丰业务函数。
+- 两个直接寄件集合及三个索引已创建，权限读回确认为 `ADMINONLY`。匿名调用返回“请先登录”。
+- 发布标识 `direct-sf-shipping`；新首页 SHA-256 `2d3e9bad2a4afc499edbdf8eea8be4a448ee38d07450243dff14dbf011830cc7`。两个固定生产域名各 40 项首页、版本标识及静态文件校验通过。
+- 独立提交副本的 17 项测试及构建通过；功能实现阶段另有 89 项现有顺丰回归通过。生产浏览器验证登录与权限隔离正常，普通账号未获新权限时拒绝进入；没有自动扩展既有角色权限，未创建真实运单。
+- 发布补丁和核验结果保存于 `output/releases/direct-sf-shipping-20261204/`；发布源码、构建和回滚文件位于本机 `/private/tmp/hc-direct-shipping-20261204/`。Cloudflare 上一生产部署 ID 为 `991757b1-a92f-485d-a934-6dd625810088`。
