@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const { createPluginService } = require('./pluginService');
 const COLLECTION = 'sf_direct_shipments';
 const EVENTS = 'sf_direct_events';
 const hash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -44,7 +45,7 @@ function createService({ db, provider, getUser, now = () => Date.now() }) {
     }
     const role = mapping && (await db.collection('roles').doc(mapping.roleId).get()).data;
     const actions = role?.actionPermissions || [], pages = role?.pagePermissions || [];
-    const required = { options: 'create', create: 'create', list: 'read', get: 'read', query: 'read', print: 'print', cancel: 'cancel' }[action];
+    const required = { options: 'create', create: 'create', list: 'read', get: 'read', query: 'read', print: 'print', cancel: 'cancel', pluginBootstrap: 'print', pluginPrepare: 'print', pluginRecord: 'print' }[action];
     if (!required) fail('不支持的直接寄件操作');
     if (!actions.includes('*') && !(pages.includes('/direct-shipping') && actions.includes('directSf:read') && actions.includes(`directSf:${required}`))) fail('无权执行此直接寄件操作');
     return user;
@@ -147,11 +148,13 @@ function createService({ db, provider, getUser, now = () => Date.now() }) {
     const data = (await db.collection(COLLECTION).where(where).orderBy('createdAt', 'desc').orderBy('_id', 'desc').skip((page - 1) * 20).limit(21).get()).data || [];
     return { items: data.slice(0, 20), hasMore: data.length > 20, page };
   }
+  const plugin = createPluginService({ db, provider, now, iso, read, transaction, COLLECTION, EVENTS });
   return async (event = {}) => {
     try {
       const input = event.data || event, action = input.action || 'list', user = await authorize(action);
       let data;
-      if (action === 'options') data = await options();
+      if (['pluginBootstrap', 'pluginPrepare', 'pluginRecord'].includes(action)) data = await plugin(input, user);
+      else if (action === 'options') data = await options();
       else if (action === 'create') data = await create(input, user);
       else if (action === 'list') data = await list(input);
       else if (action === 'get') {

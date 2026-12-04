@@ -291,5 +291,5 @@ function buildFileName(waybillNo) {
   return `SF_${safeWaybillNo || 'waybill'}.pdf`;
 }
 
-return { getSfConfig, getAccessToken, requestPrintFile, downloadPdf, buildFileName };
+return { getSfConfig, getAccessToken, requestPrintFile, downloadPdf, buildFileName, buildPrintDocument };
 };

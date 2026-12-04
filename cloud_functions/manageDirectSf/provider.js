@@ -83,6 +83,31 @@ function createProvider({ db, cloud, fetch: network = globalThis.fetch }) {
       return { fileName: pdf.buildFileName(record.waybillNo), mimeType: 'application/pdf', pdfBase64: bytes.toString('base64') };
     });
   }
-  return { options, request, print };
+  async function pluginConfig(record) {
+    return sfProfile.context.run(sfProfile.storedRoute(record), async () => {
+      const settings = (await db.collection('system_config').doc('sf_express').get()).data || {};
+      const cfg = config(record.env);
+      const prefix = record.env === 'production' ? 'SF_PROD_' : 'SF_SANDBOX_';
+      return { sfConfigProfile: record.sfConfigProfile, env: record.env, partnerID: cfg.partnerID,
+        pluginPrintEnabled: sfProfile.pluginFlags(settings, record.sfConfigProfile)[record.env] === true,
+        templateCode: value(prefix + 'PRINT_TEMPLATE_CODE'), customTemplateCode: value(prefix + 'CUSTOM_TEMPLATE_CODE') };
+    });
+  }
+  async function pluginPrepare(record, forceRefresh) {
+    const cfg = await pluginConfig(record);
+    if (!cfg.pluginPrintEnabled) throw new Error('该运单所属账号和环境未开启顺丰插件打印');
+    if (!cfg.templateCode) throw new Error('该运单所属账号未配置顺丰打印模板');
+    return sfProfile.context.run(sfProfile.storedRoute(record), async () => {
+      const response = await cloud.callFunction({ name: 'getSfAccessToken', data: {
+        forceRefresh: !!forceRefresh, sfEnv: record.env, sfConfigProfile: record.sfConfigProfile,
+      } });
+      if (!response.result?.success) throw new Error('获取顺丰打印凭证失败');
+      const token = (await db.collection('sf_tokens').doc(sfProfile.tokenId(record.env)).get()).data;
+      if (!token?.accessToken || Number(token.expiresAt) <= Date.now() + 30000) throw new Error('顺丰打印凭证已过期');
+      return { ...cfg, accessToken: token.accessToken, expiresAt: Number(token.expiresAt), version: '2.0',
+        documents: [pdf.buildPrintDocument(record.waybillNo, record.parcel.remark.slice(0, 100))] };
+    });
+  }
+  return { options, request, print, pluginConfig, pluginPrepare };
 }
 module.exports = { createProvider, parseResult };

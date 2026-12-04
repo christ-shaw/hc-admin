@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Input, MessagePlugin, Select, Table, Tag, Textarea } from 'tdesign-react';
 import { Download, Plus, Printer, RefreshCw, Search, Truck } from 'lucide-react';
 import { callFunction, getCurrentPermissionUserPayload } from '../lib/cloudbase';
+import { DirectSfPrintDialog } from '../components/DirectSfPrintDialog';
 import { printSfPdf } from '../utils/sfPdfPrint';
 import { usePermission } from '../hooks/usePermission';
 
@@ -11,7 +12,7 @@ type Parcel = { cargoName: string; cargoCount: number; weight: number; payMethod
 type Options = { sfConfigProfile: string; env: string; label: string; senderMap: Record<string, Contact>; prepaidEnabled: boolean; optionsFingerprint: string };
 type Draft = { requestId: string; optionsFingerprint: string; senderKey: string; receiver: Contact; parcel: Parcel };
 type Shipment = { _id: string; sfOrderId: string; sender: Contact; senderKey: string; receiver: Contact; parcel: Parcel;
-  sfConfigProfile: string; env: string; status: Status; waybillNo: string; createdAt: string; createdBy: string; pdfCount: number; lastError: string };
+  sfConfigProfile: string; env: string; status: Status; waybillNo: string; createdAt: string; createdBy: string; pdfCount: number; pluginPrintCount?: number; lastError: string };
 const labels: Record<Status, string> = { pending: '生成中', unknown: '待确认', applied: '已出单', failed: '生成失败', cancel_unknown: '取消待确认', cancelled: '已取消' };
 const empty = (): Draft => ({ requestId: '', optionsFingerprint: '', senderKey: '', receiver: { contact: '', tel: '', address: '' }, parcel: { cargoName: '手机', cargoCount: 1, weight: 0, payMethod: 'cod', remark: '' } });
 const routeLabel = (r: { sfConfigProfile: string; env: string }) => `${r.sfConfigProfile === 'huichuan' ? '汇川' : '鸿城'} · ${r.env === 'production' ? '生产' : '沙箱'}`;
@@ -28,6 +29,7 @@ export function DirectShipping() {
   const [options, setOptions] = useState<Options | null>(null), [draft, setDraft] = useState<Draft>(empty), [open, setOpen] = useState(false), [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState<Draft | null>(null), [storageKey, setStorageKey] = useState('');
   const [detail, setDetail] = useState<Shipment | null>(null), [cancel, setCancel] = useState<Shipment | null>(null);
+  const [pluginRecord, setPluginRecord] = useState<Shipment | null>(null);
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
   const lock = useRef(false), loadVersion = useRef(0);
   const filters = useRef({ status: '', keyword: '', searchField: 'name' });
@@ -138,7 +140,7 @@ export function DirectShipping() {
         { colKey: 'actions', title: '操作', width: 250, fixed: 'right', cell: ({ row }) => <div className="flex flex-wrap gap-1">
           <Button variant="text" size="small" onClick={() => setDetail(row)}>详情</Button>
           {['pending', 'unknown'].includes(row.status) && <Button variant="text" size="small" disabled={busy} onClick={() => query(row)}>查询结果</Button>}
-          {row.status === 'applied' && can('directSf:print') && <Button variant="text" size="small" disabled={busy} onClick={() => print(row)}>{row.pdfCount ? '再次打印' : '打印'}</Button>}
+          {row.status === 'applied' && can('directSf:print') && <Button variant="text" size="small" disabled={busy} onClick={() => setPluginRecord(row)}>{row.pluginPrintCount ? '再次插件打印' : '插件打印'}</Button>}
           {['applied', 'cancel_unknown'].includes(row.status) && can('directSf:cancel') && <Button variant="text" theme="danger" size="small" disabled={busy} onClick={() => setCancel(row)}>{row.status === 'cancel_unknown' ? '重试取消' : '取消寄件'}</Button>}
         </div> },
       ]} />
@@ -163,9 +165,10 @@ export function DirectShipping() {
       </div>
     </Dialog>
     <Dialog header="寄件详情" visible={!!detail} width="620px" footer={false} onClose={() => setDetail(null)}>
-      {detail && <div className="space-y-3 text-sm"><Tag>{labels[detail.status]}</Tag><p>{routeLabel(detail)}</p><p><b>运单号：</b>{detail.waybillNo || '待确认'}</p><p><b>寄件人：</b>{detail.sender.contact} / {detail.sender.tel}<br />{detail.sender.address}</p><p><b>收件人：</b>{detail.receiver.contact} / {detail.receiver.tel}<br />{detail.receiver.address}</p><p><b>物品：</b>{detail.parcel.cargoName} × {detail.parcel.cargoCount}</p><p><b>运费：</b>{detail.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}</p><p><b>备注：</b>{detail.parcel.remark || '无'}</p><p>面单已生成 {detail.pdfCount} 次。{detail.status === 'applied' ? '可打开 PDF 打印。' : '未确认或已取消的运单请勿使用面单。'}</p>{detail.lastError && <p className="rounded bg-amber-50 p-3 text-amber-800">{detail.lastError}</p>}<p className="text-xs text-gray-400">创建人：{detail.createdBy}<br />寄件编号：{detail.sfOrderId}</p>
-        {detail.status === 'applied' && can('directSf:print') && <div className="flex gap-3"><Button icon={<Printer size={16} />} disabled={busy} onClick={() => print(detail)}>打印面单</Button><Button variant="outline" icon={<Download size={16} />} disabled={busy} onClick={() => print(detail, true)}>下载 PDF</Button></div>}</div>}
+      {detail && <div className="space-y-3 text-sm"><Tag>{labels[detail.status]}</Tag><p>{routeLabel(detail)}</p><p><b>运单号：</b>{detail.waybillNo || '待确认'}</p><p><b>寄件人：</b>{detail.sender.contact} / {detail.sender.tel}<br />{detail.sender.address}</p><p><b>收件人：</b>{detail.receiver.contact} / {detail.receiver.tel}<br />{detail.receiver.address}</p><p><b>物品：</b>{detail.parcel.cargoName} × {detail.parcel.cargoCount}</p><p><b>运费：</b>{detail.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}</p><p><b>备注：</b>{detail.parcel.remark || '无'}</p><p>插件已发送 {detail.pluginPrintCount || 0} 次；PDF 已生成 {detail.pdfCount} 次。{detail.status === 'applied' ? '可打开 PDF 打印。' : '未确认或已取消的运单请勿使用面单。'}</p>{detail.lastError && <p className="rounded bg-amber-50 p-3 text-amber-800">{detail.lastError}</p>}<p className="text-xs text-gray-400">创建人：{detail.createdBy}<br />寄件编号：{detail.sfOrderId}</p>
+        {detail.status === 'applied' && can('directSf:print') && <div className="flex gap-3"><Button icon={<Printer size={16} />} disabled={busy} onClick={() => { setPluginRecord(detail); setDetail(null); }}>插件打印</Button><Button variant="outline" icon={<Download size={16} />} disabled={busy} onClick={() => print(detail, true)}>下载 PDF</Button></div>}</div>}
     </Dialog>
+    {pluginRecord && <DirectSfPrintDialog record={pluginRecord} onClose={() => setPluginRecord(null)} onPrinted={() => { void load(); }} onPdfPrint={() => print(pluginRecord)} />}
     <Dialog header="取消直接寄件" visible={!!cancel} onClose={() => !busy && setCancel(null)} confirmBtn={{ content: '确认取消', theme: 'danger', loading: busy }} onConfirm={() => run(async () => {
       const record = await api<Shipment>('cancel', { id: cancel!._id }); setCancel(null); setDetail(record); await load();
       if (record.status === 'cancelled') MessagePlugin.success('顺丰已确认取消'); else MessagePlugin.warning(record.lastError);

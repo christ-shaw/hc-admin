@@ -12,7 +12,7 @@ function testPdf(waybill) {
   pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
   return Buffer.from(pdf).toString('base64');
 }
-function createDirectRuntime() {
+function createDirectRuntime({ mockPlugin = false } = {}) {
   const runtime = createRuntime(), carrier = new Map();
   const provider = {
     options: async () => ({ sfConfigProfile: 'hongcheng', env: 'sandbox', label: '鸿城', expressTypeId: 2, prepaidEnabled: true,
@@ -21,6 +21,13 @@ function createDirectRuntime() {
       if (action === 'create') carrier.set(record.sfOrderId, { waybillNo: `LOCAL-DIRECT-${String(carrier.size + 1).padStart(4, '0')}` });
       if (action === 'create' && record.parcel.remark === '模拟超时') throw new Error('模拟顺丰侧已创建后的网络超时');
       return carrier.has(record.sfOrderId) ? { success: true, ...carrier.get(record.sfOrderId) } : { success: false, errMsg: '模拟运单不存在' };
+    },
+    pluginConfig: async record => ({ partnerID: 'LOCAL-MOCK', sfConfigProfile: record.sfConfigProfile, env: record.env, pluginPrintEnabled: mockPlugin }),
+    pluginPrepare: async record => {
+      if (!mockPlugin) throw new Error('本地未开启插件模拟');
+      return { partnerID: 'LOCAL-MOCK', sfConfigProfile: record.sfConfigProfile, env: record.env, pluginPrintEnabled: true,
+        accessToken: 'LOCAL-MOCK-NOT-A-TOKEN', expiresAt: Date.now() + 600000, templateCode: 'LOCAL-MOCK', version: '2.0',
+        documents: [{ masterWaybillNo: record.waybillNo, remark: record.parcel.remark }] };
     },
     print: async record => ({ pdfBase64: testPdf(record.waybillNo), fileName: `LOCAL-TEST-${record.waybillNo}.pdf`, mimeType: 'application/pdf' }),
   };
