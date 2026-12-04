@@ -10,6 +10,7 @@ import type {
   SfWorkbenchStatus,
 } from '../types';
 import { callFunction } from '../lib/cloudbase';
+import { printSfPdf } from '../utils/sfPdfPrint';
 import { useDictionaries, DICT_CODES } from '../contexts/DictionaryContext';
 import { formatDate } from '../utils/format';
 import { getOrderProducts } from '../utils/orderProducts';
@@ -228,13 +229,6 @@ function createAppliedPrintRow(row: TableRow, result: SfActionResult): TableRow 
       waybillNo: result.waybillNo,
     } as SfExpressOrderRecord,
   };
-}
-
-function createPdfBlob(base64: string, mimeType = 'application/pdf') {
-  const binary = window.atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return new Blob([bytes], { type: mimeType });
 }
 
 export function SfExpress() {
@@ -773,34 +767,21 @@ export function SfExpress() {
       MessagePlugin.warning('子订单不单独打印面单，请在主顺丰单上打印');
       return false;
     }
-    const printWindow = preparedWindow || window.open('', '_blank');
-    if (!printWindow) {
-      MessagePlugin.warning('浏览器已拦截打印窗口，请允许本站弹出窗口后重试');
-      return false;
-    }
-    printWindow.document.title = '正在生成顺丰丰密面单';
-    printWindow.document.body.innerHTML = '<p style="font:14px sans-serif;padding:24px;color:#4b5563">正在生成顺丰丰密面单，请稍候…</p>';
     setPrintingId(row.order._id);
     try {
-      const result = await callFunction<SfPrintResult>('printSfWaybill', {
-        data: { sfExpressOrderId: row.currentSfOrder._id },
-      });
-      if (!result.success || !result.pdfBase64) throw new Error(result.errMsg || '顺丰未返回面单 PDF');
-      const pdfUrl = URL.createObjectURL(createPdfBlob(result.pdfBase64, result.mimeType));
-      printWindow.location.replace(pdfUrl);
-      printWindow.addEventListener('load', () => {
-        window.setTimeout(() => {
-          try { printWindow.focus(); printWindow.print(); } catch { /* PDF 仍可手工打印 */ }
-        }, 500);
-      }, { once: true });
-      window.setTimeout(() => URL.revokeObjectURL(pdfUrl), 5 * 60 * 1000);
+      const result = await printSfPdf(async () => {
+        const response = await callFunction<SfPrintResult>('printSfWaybill', {
+          data: { sfExpressOrderId: row.currentSfOrder!._id },
+        });
+        if (!response.success || !response.pdfBase64) throw new Error(response.errMsg || '顺丰未返回面单 PDF');
+        return response;
+      }, preparedWindow);
       if (!preparedWindow) {
         MessagePlugin.success(`丰密面单已生成：${result.waybillNo || row.currentSfOrder.waybillNo}`);
         await reloadCurrentPage();
       }
       return true;
     } catch (error) {
-      printWindow.close();
       MessagePlugin.error('丰密面单打印失败：' + (error instanceof Error ? error.message : String(error)));
       return false;
     } finally {
