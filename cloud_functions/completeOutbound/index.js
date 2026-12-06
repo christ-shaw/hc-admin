@@ -200,6 +200,7 @@ exports.main = async (event) => {
       await transaction.rollback();
       return { success: false, code: 'ALREADY_COMPLETED', errMsg: '该出库单已完成发货' };
     }
+    if (outbound.outboundStatus !== 'pending') throw new Error('仅待出库单可完成发货');
     const trackingPlan = planOutboundCompletionTracking(outbound, submittedTrackingNumber);
     if (trackingPlan.action === 'conflict') {
       await transaction.rollback();
@@ -218,6 +219,7 @@ exports.main = async (event) => {
     // 2. 置已出库
     const outboundUpdate = {
       outboundStatus: 'completed',
+      completedAt: db.serverDate(),
       trackingNumber,
       outboundDate: todayInBeijing(),
     };
@@ -227,14 +229,16 @@ exports.main = async (event) => {
     await transaction.collection(OUTBOUND).doc(outboundId).update({ data: outboundUpdate });
 
     // 3. 回填订单：已有相同顺丰单号时确认发货；不同单号时整单回滚。
-    const orderIds = Array.isArray(outbound.orderIds) ? outbound.orderIds : [];
+    const orderIds = uniqueStrings([...(outbound.orderIds || []), outbound.linkedOrderId, outbound.orderId]);
+    if (!orderIds.length && outbound.source === 'order') throw new Error('出库单缺少订单关联，请核实');
     const shippingMethod = String(outbound.shippingMethod || '').trim();
     const backfilled = [];
     const skipped = [];
     for (const oid of orderIds) {
       let oRes = null;
       try { oRes = await transaction.collection(ORDERS).doc(oid).get(); } catch (_) { oRes = null; }
-      if (!oRes || !oRes.data) { skipped.push(oid); continue; }
+      if (!oRes?.data) throw new Error('关联订单不存在，请核实：' + oid);
+      if (oRes.data?.cancellationState && oRes.data.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
       const o = oRes.data;
       const plan = planOrderShipmentUpdate(o, trackingNumber, shippingMethod);
       if (plan.action === 'skip') { skipped.push(oid); continue; }

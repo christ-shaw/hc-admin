@@ -12,6 +12,7 @@ const { getCurrentUser } = require('./permissionAuth');
 const ROLE_COLLECTION = 'roles';
 const USER_ROLE_COLLECTION = 'user_roles';
 const PAGE_PERMISSION_FALLBACKS = {
+  'orders:read': ['/orders'],
   'inbound:read': ['/inbound', '/stats'],
   'outbound:read': ['/outbound', '/stats'],
 };
@@ -28,7 +29,7 @@ function hasPermission(actions, permission) {
 function hasPagePermission(pages, permission) {
   const list = unique(pages);
   const allowedPages = PAGE_PERMISSION_FALLBACKS[permission] || [];
-  return list.includes('*') || allowedPages.some(page => list.includes(page));
+  return allowedPages.length > 0 && (list.includes('*') || allowedPages.some(page => list.includes(page)));
 }
 
 async function findOne(collectionName, condition) {
@@ -92,18 +93,18 @@ async function requireWebPermission(currentUser, permissions = []) {
     return { allowed: false, code: 'PERMISSION_DENIED', errMsg: '当前用户无权执行该操作' };
   }
 
-  return { allowed: true, role, actionPermissions };
+  return { allowed: true, role, actionPermissions, operator: userRole.nickName || userRole.username || userIds[0] };
 }
 
-async function requireRecordPermission(payload, requiredPermission) {
+async function requireRecordPermission(permissions) {
   // 小程序调用带平台注入的可信 OPENID，走小程序鉴权
   const wxContext = (typeof cloud.getWXContext === 'function' && cloud.getWXContext()) || {};
   if (wxContext.OPENID) {
-    return await requireMiniappPermission(cloud, db, [requiredPermission]);
+    return await requireMiniappPermission(cloud, db, permissions);
   }
   // 网页端：身份从服务端登录态解析，绝不信任 payload.currentUser（否则可伪造身份越权）
   const currentUser = await getCurrentUser();
-  return await requireWebPermission(currentUser, [requiredPermission]);
+  return await requireWebPermission(currentUser, permissions);
 }
 
 function trimString(value) {
@@ -200,9 +201,20 @@ async function fetchAllFromQuery(query, maxRecords = 10000) {
 exports.main = async (event, context) => {
   try {
     const payload = event.data || {};
-    const requiredPermission = payload.type === 'inbound' ? 'inbound:read' : 'outbound:read';
-    const auth = await requireRecordPermission(payload, requiredPermission);
+    const reconciliation = payload.action === 'customerReconciliation';
+    const permissions = reconciliation ? ['orders:read', 'inbound:read', 'outbound:read']
+      : [payload.type === 'inbound' ? 'inbound:read' : 'outbound:read'];
+    if (reconciliation && ['assign', 'revoke'].includes(payload.mappingAction)) permissions.push('inbound:update');
+    const auth = await requireRecordPermission(permissions);
     if (!auth.allowed) return deniedResult(auth);
+    if (reconciliation) {
+      if (payload.mappingAction) {
+        const { manageMapping } = require('./inboundMapping');
+        return await manageMapping(db, payload, auth.operator || auth.user?.nickName || auth.openid, normalizeDateValue, escapeSearchKeyword);
+      }
+      const { reconcile } = require('./customerReconciliation');
+      return await reconcile(db, payload, normalizeDateValue);
+    }
 
     const { type, limit = 20, cursor, customerName, trackingNumber, startDate, endDate, shopName, channelType, model, _id, hasIssue, pendingOnly, outboundStatus } = payload;
 
@@ -270,6 +282,7 @@ exports.main = async (event, context) => {
       conditions.hasIssue = hasIssue === true;
     }
 
+    if (type === 'outbound' && payload.excludeCancelled === true) conditions.outboundStatus = _.neq('cancelled');
     if (type === 'outbound' && pendingOnly === true) {
       conditions.outboundStatus = 'pending';
     }
@@ -280,7 +293,7 @@ exports.main = async (event, context) => {
 
     // 出库状态过滤（内存过滤：completed 需兼容无字段的历史记录）
     const outboundStatusFilter = type === 'outbound' ? String(outboundStatus || '').trim() : '';
-    const hasOutboundStatusFilter = outboundStatusFilter === 'pending' || outboundStatusFilter === 'completed';
+    const hasOutboundStatusFilter = ['pending', 'completed', 'cancelled'].includes(outboundStatusFilter);
 
     
 
@@ -311,7 +324,8 @@ exports.main = async (event, context) => {
         if (hasOutboundStatusFilter) {
           const isPending = record.outboundStatus === 'pending';
           if (outboundStatusFilter === 'pending' && !isPending) return false;
-          if (outboundStatusFilter === 'completed' && isPending) return false;
+          if (outboundStatusFilter === 'cancelled' && record.outboundStatus !== 'cancelled') return false;
+          if (outboundStatusFilter === 'completed' && (isPending || record.outboundStatus === 'cancelled')) return false;
         }
         if (hasDateFilter && !isDateInRange(record[dateField], startDate, endDate)) return false;
         return true;

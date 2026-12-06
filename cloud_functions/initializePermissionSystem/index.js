@@ -31,6 +31,8 @@ const ALL_PAGE_PERMISSIONS = [
   '/customers',
   '/direct-shipping',
   '/purchases',
+  '/paijitang/balance',
+  '/paijitang/movement',
   '/invoices',
   '/companies',
   '/settings',

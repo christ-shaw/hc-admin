@@ -8,7 +8,8 @@
 const cloud = require('wx-server-sdk');
 const { getCurrentUser } = require('./permissionAuth');
 const { requireOrderPermission } = require('./customer/orderPermission');
-const { createOrderIngestion } = require('./customer/orderIngestion');
+const { createOrderIngestion, isRental2Renewal } = require('./customer/orderIngestion');
+const { claimFinancialSources } = require('./orderFinance');
 const { createOrderArchive } = require('./customer/orderArchive');
 
 cloud.init({
@@ -16,6 +17,14 @@ cloud.init({
 });
 
 const db = cloud.database();
+async function getDocument(store, collection, id) {
+  if (!id) return null;
+  try { const result = await store.collection(collection).doc(id).get(); return result.data || null; }
+  catch (error) {
+    if (/document.*(not exist|does not exist|not found)|DATABASE_DOCUMENT_NOT_EXIST/i.test(error.message || '')) return null;
+    throw error;
+  }
+}
 const customerOrders = createOrderIngestion(db);
 const archiveOrder = createOrderArchive(db);
 
@@ -46,7 +55,20 @@ exports.main = async (event, context) => {
         let addRes;
         let archiveRequested = false;
         try {
-          const orderData = await customerOrders.prepareOrder(order, actor, transaction);
+          const input = Object.fromEntries(Object.entries(order).filter(([key]) => !key.startsWith('afterSale') || ['afterSaleSourceOrderId', 'afterSaleSourceSerialNumber'].includes(key)));
+          if (isRental2Renewal(input)) throw new Error('租赁2不支持续租');
+          for (const key of Object.keys(input)) {
+            if (/^(cancell|importBatch|priorTrackingNumber)/.test(key)) delete input[key];
+          }
+          for (const id of [input.renewalSourceOrderId, input.rental2TransferSourceOrderId, input.afterSaleSourceOrderId].filter(Boolean)) {
+            const source = await getDocument(transaction, 'orders', id);
+            if (!source) continue; // Preserve imported historical references to missing orders.
+            if (id === input.renewalSourceOrderId && ['rental2', '租赁2'].includes(source.orderAttribute)) throw new Error('租赁2不支持续租');
+            if (source?.cancellationState && source.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
+            await transaction.collection('orders').doc(id).update({ data: { updateTime: now } });
+          }
+          if (input.outboundRecordId || input.linkedOutboundId || input.sfExpressOrderRecordId) throw new Error('请在订单创建后通过业务流程关联出库或运单');
+          const orderData = await customerOrders.prepareOrder(input, actor, transaction);
           // Only new rental orders can request deferred archive creation. The caller
           // cannot inject the persisted marker or use it for derived orders.
           archiveRequested = order.createCustomerArchive === true && !orderData.customerId
@@ -57,6 +79,7 @@ exports.main = async (event, context) => {
           if (archiveRequested) orderData.customerArchiveRequested = true;
           if (archiveRequested && order.customerArchiveCheckId) orderData.customerArchiveCheckId = order.customerArchiveCheckId;
           orderData.createTime = now;
+          await claimFinancialSources(db, transaction, orderData);
           addRes = await transaction.collection('orders').add({ data: orderData });
           await customerOrders.recordPreparedLink(addRes._id, orderData, actor, transaction);
           await transaction.commit();

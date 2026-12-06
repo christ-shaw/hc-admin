@@ -103,6 +103,22 @@ test('出库上一页再下一页不重复、不跳页', async () => {
   assert.equal(hook.current.totalRecords, 25);
 });
 
+test('出库跨年导出能读到第一万条之后的记录', async () => {
+  const filters = { startDate: '2025-01-01', endDate: '2026-12-01' };
+  const total = 10001;
+  const hook = renderOutbound((_, { startDate, endDate, cursor, limit }) => {
+    assert.equal(startDate, filters.startDate);
+    assert.equal(endDate, filters.endDate);
+    const offset = Number(cursor);
+    const count = Math.min(limit, total - offset);
+    return { success: true, data: Array.from({ length: count }, (_, i) => ({ _id: String(offset + i) })),
+      hasMore: offset + count < total, total };
+  });
+  const records = await hook.current.fetchAllRecords(filters);
+  assert.equal(records.length, total);
+  assert.equal(records[total - 1]._id, '10000');
+});
+
 test('出库导出分页始终保留人名及其他列表筛选条件', async () => {
   const hook = renderOutbound((_, data) => response(data));
   const filters = {

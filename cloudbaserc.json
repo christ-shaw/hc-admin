@@ -162,7 +162,8 @@
     {
       "name": "queryRecords",
       "handler": "index.main",
-      "runtime": "Nodejs16.13"
+      "runtime": "Nodejs16.13",
+      "timeout": 60
     },
     {
       "name": "updateRecord",
@@ -202,12 +203,28 @@
     {
       "name": "manageAfterSaleOrders",
       "handler": "index.main",
-      "runtime": "Nodejs18.15"
+      "runtime": "Nodejs18.15",
+      "timeout": 60,
+      "triggers": [
+        { "name": "saleReturnReconciliation", "type": "timer", "config": "0 */1 * * * * *" }
+      ]
     },
     {
       "name": "saveOrders",
       "handler": "index.main",
       "runtime": "Nodejs18.15"
+    },
+    {
+      "name": "managePaijitangWallet",
+      "handler": "index.main",
+      "runtime": "Nodejs18.15",
+      "timeout": 60
+    },
+    {
+      "name": "manageOrderCancellation",
+      "handler": "index.main",
+      "runtime": "Nodejs18.15",
+      "timeout": 30
     },
     {
       "name": "deleteOrder",

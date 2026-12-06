@@ -213,6 +213,7 @@ exports.main = async (event) => {
     }
 
     for (const o of orders) {
+      if (o?.cancellationState && o.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
       if (o.outboundRecordId) {
         await transaction.rollback();
         return { success: false, code: 'ALREADY_GENERATED', errMsg: `订单已生成过出库单: ${o._id}` };
@@ -278,6 +279,8 @@ exports.main = async (event) => {
         outboundStatus: 'pending',
         source: 'order',
         orderIds,
+        orderLines: orders.map(order => ({ orderId: order._id, products: order.products?.length ? order.products : [order] })),
+        ...(orders.some(order => order.afterSaleCaseId) ? { afterSaleLinked: true } : {}),
         shippingMethod,
         remark: effectiveRemark,
         salesperson: first.salesperson || '',

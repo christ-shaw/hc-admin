@@ -23,6 +23,26 @@ async function printed(r) {
     sourceOrderIds: ['demo-order-2'], requestId: 'append-test', confirmShipmentRecipient: true };
 }
 
+test('已回库的独占补发件：已交接禁止撤面单，已封箱未交接可取得顺丰取消回执', async () => {
+  const r = createRuntime();
+  const id = 'demo-order-1';
+  await outbound(r, id);
+  const result = ok(await r.invoke('applySfExpress', { sourceOrderId: id }));
+  const record = await get(r, 'sf_express_orders', result.sfExpressOrderId);
+  const order = await get(r, 'orders', id);
+  const out = await get(r, 'outbound_records', order.outboundRecordId);
+  r.put('outbound_records', { ...out, outboundStatus: 'completed' });
+  r.put('orders', { ...order, status: 'shipped', orderType: 'postRentalShip', returnStatus: 'returned' });
+  const sealed = { ...record, shipmentStatus: 'sealed', shipmentHistory: [{ action: 'all_outbounds_completed', outboundRecordId: out._id }] };
+  r.put('sf_express_orders', { ...sealed, handedOverAt: 'earlier' });
+  const cancel = () => r.invoke('cancelSfExpress', { sfExpressOrderId: record._id });
+  assert.equal((await cancel()).success, false);
+  r.put('sf_express_orders', sealed);
+  ok(await cancel());
+  assert.ok((await get(r, 'sf_express_orders', record._id)).cancelTime);
+  assert.equal((await get(r, 'orders', id)).returnStatus, 'returned');
+});
+
 test('不同收件信息合并仅创建一单，按选择确定收件信息并同步全部订单和出库单', async () => {
   const r = createRuntime();
   await outbound(r, 'demo-order-1'); await outbound(r, 'demo-order-2');
@@ -44,6 +64,28 @@ test('不同收件信息合并仅创建一单，按选择确定收件信息并�
     assert.equal((await get(r, 'outbound_records', order.outboundRecordId)).trackingNumber, result.waybillNo);
   }
   assert.equal((await get(r, 'orders', original._id)).consignee, original.consignee);
+});
+
+test('按完整运单号跨日期查找主单和合寄单，沿用筛选和分页', async () => {
+  const r = createRuntime();
+  const shipment = ok(await merge(r));
+  const query = (extra = {}) => r.invoke('querySfExpressOrders', {
+    date: '2001-01-01', waybillNo: ' ' + shipment.waybillNo.toLowerCase() + ' ', ...extra,
+  });
+  const member = await get(r, 'orders', 'demo-order-1');
+  r.put('orders', { ...member, trackingNumber: '' });
+  const first = ok(await query({ limit: 1 }));
+  assert.equal(first.data[0].order._id, 'demo-order-2');
+  const second = ok(await query({ limit: 1, cursor: first.cursor }));
+  assert.equal(second.data[0].order._id, member._id);
+  assert.equal(second.hasMore, false);
+  assert.equal(ok(await query({ waybillNo: shipment.waybillNo.slice(0, -1) })).data.length, 0);
+  assert.equal(ok(await query({ serialNumber: '3' })).data.length, 0);
+  const legacy = await get(r, 'orders', 'demo-order-3');
+  r.put('orders', { ...legacy, expressProvider: 'sf', trackingNumber: 'SF5163582088964' });
+  assert.equal(ok(await query({ waybillNo: 'SF5163582088964' })).data[0].order._id, legacy._id);
+  r.put('orders', { ...member, cancellationState: 'cancelled' });
+  assert.equal(ok(await query()).data.length, 1);
 });
 
 test('合并申请超时后查询能恢复所有成员，避免子订单漏回填', async () => {
@@ -148,4 +190,26 @@ test('合并后再生成出库单，回填包裹关联；缺少任一出库单�
   const handover = await r.invoke('manageSfShipment', { action: 'confirmHandover', sfExpressOrderId: record._id });
   assert.equal(handover.success, false);
   assert.match(handover.errMsg, /全部关联订单/);
+});
+
+test('勾选与提交都识别已定向重置的作废面单，并保留原始出单次数', async () => {
+  for (const patch of [{}, { printCount: 1 }, { lastPrintTime: '2026-11-23' }, { isCurrent: true },
+    { env: 'production' }, { mergeAfterReset: false }, { linkedOrderIds: ['demo-order-2', 'demo-order-3'] }]) {
+    const r = createRuntime();
+    const primary = await get(r, 'orders', 'demo-order-2');
+    const history = { _id: 'old', sourceOrderId: primary._id, linkedOrderIds: [primary._id],
+      env: 'sandbox', status: 'cancelled', shipmentStatus: 'cancelled', cancelTime: primary.date,
+      printCount: 0, waybillNo: 'SF-OLD', isCurrent: false, attemptNo: 1, mergeAfterReset: true, ...patch };
+    r.put('sf_express_orders', history);
+    const result = ok(await r.invoke('querySfExpressOrders', { date: primary.date }));
+    const row = result.data.find(item => item.order._id === primary._id);
+    const eligible = Object.keys(patch).length === 0;
+    assert.equal(row.mergeEligible, eligible);
+    assert.equal((await merge(r)).success, eligible);
+    assert.deepEqual(await get(r, 'sf_express_orders', 'old'), history);
+    if (eligible) {
+      assert.equal(row.sfStatus, 'not_created');
+      assert.equal(r.snapshot().records.find(record => record.isCurrent).attemptNo, 2);
+    } else assert.equal(r.calls.length, 0);
+  }
 });

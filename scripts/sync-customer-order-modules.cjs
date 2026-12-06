@@ -15,4 +15,13 @@ for (const name of ['saveOrders', 'updateOrder', 'importOrderFromAssist', 'manag
     }
   }
 }
+// The cancellation preflight and all financial writers must use the same receipt rules.
+const finance = fs.readFileSync(path.join(root, 'manageOrderCancellation', 'orderFinance.js'), 'utf8');
+for (const name of ['saveOrders', 'updateOrder', 'importOrderFromAssist']) {
+  const target = path.join(root, name, 'orderFinance.js');
+  if (!fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== finance) {
+    if (process.argv.includes('--check')) { console.error(`收款规则未同步: ${name}`); changed = true; }
+    else fs.writeFileSync(target, finance);
+  }
+}
 if (changed) process.exitCode = 1;

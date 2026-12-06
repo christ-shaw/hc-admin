@@ -770,10 +770,18 @@ async function createSfRecord({ order, env, attemptNo, sfOrderId, sender, reques
     updatedAt: createdAt,
   };
 
+  const tx = await db.startTransaction();
   try {
-    await db.collection(SF_ORDERS_COLLECTION).add({ data });
+    const source = (await tx.collection(ORDERS_COLLECTION).doc(order._id).get()).data;
+    if (!source || (source.cancellationState && source.cancellationState !== 'active')) throw new Error('订单不存在或已进入撤销流程');
+    if (source.afterSaleReshipCancellationTaskId) throw new Error('补发已取消');
+    // Serialize the first reverse SF link with cancellation before any carrier call.
+    await tx.collection(ORDERS_COLLECTION).doc(order._id).update({ data: { updateTime: db.serverDate() } });
+    await tx.collection(SF_ORDERS_COLLECTION).add({ data });
+    await tx.commit();
     return data;
   } catch (error) {
+    await tx.rollback().catch(() => {});
     const existing = await getSfRecord(recordId);
     if (existing) throw new Error('该订单已被其他请求申请，请查询原顺丰记录后重试');
     throw error;
@@ -880,6 +888,7 @@ async function claimShipmentOrders(record, members) {
     for (const member of members) {
       const result = await transaction.collection(ORDERS_COLLECTION).doc(member._id).get();
       const current = result.data;
+      if (current?.cancellationState && current.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
       if (!current || trimString(current.trackingNumber)) throw new Error('订单已生成快递单号，请刷新后重试');
       if (!isApplicableOrderStatus(current.status) || current.needsOutbound === false) throw new Error('订单已不符合出单条件');
       for (const field of ['consignee', 'consigneePhone', 'consigneeAddress', 'shippingFee', 'outboundRecordId', 'products', 'customerRemark']) {
@@ -934,6 +943,14 @@ async function claimShipmentOrders(record, members) {
   }
 }
 
+function isResetShipmentHistory(record, orderId, env) {
+  return record.mergeAfterReset === true && record.isCurrent === false
+    && record.status === 'cancelled' && record.shipmentStatus === 'cancelled' && !!record.cancelTime
+    && record.env === env && record.sourceOrderId === orderId
+    && record.linkedOrderIds?.length === 1 && record.linkedOrderIds[0] === orderId
+    && record.printCount === 0 && !record.lastPrintTime;
+}
+
 async function loadShipmentMembers(sourceOrderId, requestedIds, env) {
   if (requestedIds !== undefined && (!Array.isArray(requestedIds) || requestedIds.some(id => typeof id !== 'string' || !id.trim()))) throw new Error('合并订单参数无效');
   const source = await getOrder(sourceOrderId);
@@ -961,12 +978,13 @@ async function loadShipmentMembers(sourceOrderId, requestedIds, env) {
   const members = [];
   for (const id of [sourceOrderId, ...ids.filter(id => id !== sourceOrderId)]) {
     const raw = await getOrder(id);
+    if (raw?.cancellationState && raw.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
     const member = await resolveOrderShippingFee(raw);
     if (!member) throw new Error('订单不存在');
     if (ids.length > 1) {
       if (member.needsOutbound === false || !['prepaid', 'cod'].includes(normalizeShippingFee(member.shippingFee))) throw new Error('仅需顺丰发货的订单可以合并');
       const history = await db.collection(SF_ORDERS_COLLECTION).where({ sourceOrderId: id }).limit(100).get();
-      const records = history.data || [];
+      const records = (history.data || []).filter(record => !isResetShipmentHistory(record, id, env));
       const linked = member.sfExpressOrderRecordId ? await getSfRecord(member.sfExpressOrderRecordId) : null;
       if (member.sfWaybillNo || Number(member.sfPrintCount) > 0
         || [...records, linked].filter(Boolean).some(item => item.waybillNo || item.printCount > 0 || item.lastPrintTime || item.status === 'cancelled')) {
@@ -1037,6 +1055,7 @@ async function markSfApplied({ sfRecord, order, parsed, requestID }) {
       throw new Error('关联订单不存在');
     }
     const currentOrder = currentOrderResult.data;
+    if (currentOrder.cancellationState && currentOrder.cancellationState !== 'active') throw new Error('订单已进入撤销流程');
     if (currentOrder.sfExpressOrderRecordId !== sfRecord._id
       || (currentOrder.trackingNumber && currentOrder.trackingNumber !== parsed.waybillNo)) throw new Error('主订单物流信息已变化，请查询原运单恢复');
     const outboundRecordId = trimString(currentOrder.outboundRecordId);
@@ -1085,7 +1104,7 @@ async function markSfApplied({ sfRecord, order, parsed, requestID }) {
     for (const memberId of sfRecord.linkedOrderIds || []) {
       if (memberId === order._id) continue;
       const member = (await transaction.collection(ORDERS_COLLECTION).doc(memberId).get()).data;
-      if (!member || member.sfExpressOrderRecordId !== sfRecord._id
+      if (!member || (member.cancellationState && member.cancellationState !== 'active') || member.sfExpressOrderRecordId !== sfRecord._id
         || (member.trackingNumber && member.trackingNumber !== parsed.waybillNo)) throw new Error('合并订单关联已变化，请查询原运单恢复');
       await transaction.collection(ORDERS_COLLECTION).doc(memberId).update({ data: {
         trackingNumber: parsed.waybillNo, expressProvider: 'sf', sharedWaybill: true, updateTime: db.serverDate(),

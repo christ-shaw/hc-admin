@@ -77,6 +77,7 @@ exports.main = async (event, context) => {
         throw err;
       }
 
+      if (order?.cancellationState && order.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
       const outboundId = trimString(order.linkedOutboundId);
       const outboundNumber = trimString(order.linkedOutboundNumber);
 

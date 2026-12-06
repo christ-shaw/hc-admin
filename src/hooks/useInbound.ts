@@ -126,7 +126,7 @@ export function useInbound() {
     let cursor = 0;
     let hasMore = true;
 
-    while (hasMore && allRecords.length < 10000) {
+    while (hasMore) {
       const result = await callFunction<QueryResult>('queryRecords', {
         data: {
           type: 'inbound',
@@ -136,14 +136,17 @@ export function useInbound() {
           currentUser,
         },
       });
-      if (!result.success && result.errMsg) throw new Error(result.errMsg);
-      const records = result.data || [];
+      if (result.success === false) throw new Error(result.errMsg || '查询入库记录失败');
+      const records = result.data;
+      if (!Array.isArray(records) || (result.hasMore && records.length === 0)) {
+        throw new Error('入库记录导出分页异常，请重试');
+      }
       allRecords.push(...records);
       cursor += records.length;
-      hasMore = result.hasMore === true && records.length > 0;
+      hasMore = result.hasMore === true;
     }
 
-    return allRecords.slice(0, 10000);
+    return allRecords;
   }, []);
 
   return { ...state, fetchRecords, fetchAllRecords, updateRecord, deleteRecord, changePage };

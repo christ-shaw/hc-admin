@@ -50,10 +50,11 @@ export function Login() {
       await refreshPermissions();
       void recordLogin(username, true);
       MessagePlugin.success('登录成功');
-      const rawFrom = (location.state as any)?.from?.pathname || '/';
+      const returnTo = location.state?.from;
+      const rawFrom = returnTo?.pathname || '/';
       // 避免跳回禁止访问页或登录页本身
       const from = ['/forbidden', '/login'].includes(rawFrom) ? '/' : rawFrom;
-      navigate(from, { replace: true, state: { restoreWorkspace: from === '/' } });
+      navigate({ pathname: from, search: from === '/orders' ? returnTo?.search : '' }, { replace: true, state: { restoreWorkspace: from === '/' } });
     } catch (error) {
       const message = authenticated ? '账号已验证，但权限加载失败，请重试' : loginErrorMessage(error);
       if (!authenticated) void recordLogin(username, false, message);

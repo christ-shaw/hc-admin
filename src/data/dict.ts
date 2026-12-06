@@ -36,6 +36,7 @@ export const RETURN_STATUS_MAP = {
 
 /** 出库单状态（系统管理，非用户可编辑字典） */
 export const OUTBOUND_STATUS_MAP = {
+  cancelled: '已作废',
   pending: '待出库',
   completed: '已出库',
 } as const;

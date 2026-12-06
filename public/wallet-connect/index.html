@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://cloud1-8gvbotkt966e5e19.api.tcloudbasegateway.com; base-uri 'none'; form-action 'none'">
+  <title>拍机堂钱包授权 · hc-admin</title>
+  <link rel="stylesheet" href="wallet.css">
+</head>
+<body>
+  <main>
+    <header><p>hc-admin</p><h1>拍机堂钱包授权</h1></header>
+    <section>
+      <form id="authorize" hidden>
+        <p>授权当前 Edge 配置中的钱包插件使用你的账号同步余额和交易账单，包括每天 08:00 的自动同步。</p>
+        <label>hc-admin 用户名<input id="username" autocomplete="username" required></label>
+        <label>密码<input id="password" type="password" autocomplete="current-password" required></label>
+        <button id="submit">登录并授权</button>
+      </form>
+      <p id="status" role="status">请从拍机堂钱包插件打开此页。</p>
+      <button id="close" hidden>完成并关闭</button>
+    </section>
+  </main>
+  <script type="module" src="wallet.js"></script>
+</body>
+</html>

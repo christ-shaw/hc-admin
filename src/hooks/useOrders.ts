@@ -136,25 +136,6 @@ export function useOrders() {
     }
   }, [fetchRecords, state.filters]);
 
-  /** 删除订单 */
-  const deleteOrder = useCallback(async (_id: string): Promise<boolean> => {
-    try {
-      const result = await callFunction<{ success: boolean }>('deleteOrder', { data: { _id } });
-      if (result.success) {
-        setState(prev => ({
-          ...prev,
-          records: prev.records.filter(r => r._id !== _id),
-          totalRecords: prev.totalRecords - 1,
-        }));
-        return true;
-      }
-      return false;
-    } catch (err) {
-      console.error('删除订单失败:', err);
-      return false;
-    }
-  }, []);
-
   /** 更新订单 */
   const updateOrder = useCallback(async (_id: string, updateData: Partial<OrderRecord>, onError?: (message: string) => void): Promise<boolean> => {
     try {
@@ -296,7 +277,6 @@ export function useOrders() {
     ...state,
     fetchRecords,
     importOrders,
-    deleteOrder,
     updateOrder,
     createAfterSale,
     listAfterSales,

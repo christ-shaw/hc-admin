@@ -111,36 +111,23 @@ exports.main = async (event, context) => {
 
     const { _id } = payload;
 
-    // 删除前读取出库单，用于解链关联订单
-    let outbound = null;
+    const tx = await db.startTransaction();
     try {
-      const res = await db.collection('outbound_records').doc(_id).get();
-      outbound = res && res.data || null;
-    } catch (_) { outbound = null; }
-
-    // 删除出库记录
-    await db.collection('outbound_records').doc(_id).remove();
-
-    // 解链：清除关联订单的 outboundRecordId；若订单是被本出库单发货的，撤回为未发货，允许重新生成出库单
-    if (outbound && Array.isArray(outbound.orderIds) && outbound.orderIds.length > 0) {
-      const wasCompleted = outbound.outboundStatus === 'completed';
-      const outboundTracking = String(outbound.trackingNumber || '').trim();
-      for (const oid of outbound.orderIds) {
-        try {
-          const oRes = await db.collection('orders').doc(oid).get();
-          const o = oRes && oRes.data;
-          if (!o) continue;
-          const update = { outboundRecordId: '' };
-          if (wasCompleted && o.status === 'shipped' && String(o.trackingNumber || '').trim() === outboundTracking) {
-            update.status = 'unshipped';
-            if (String(o.expressProvider || '').trim().toLowerCase() !== 'sf') {
-              update.trackingNumber = '';
-            }
-          }
-          await db.collection('orders').doc(oid).update({ data: update });
-        } catch (_) { /* 单条解链失败忽略，不阻断删除 */ }
-      }
-    }
+      const outbound = (await tx.collection('outbound_records').doc(_id).get()).data;
+      if (outbound && (outbound.afterSaleCaseId || outbound.afterSaleLinked)) throw new Error('售后关联的出库记录不能直接删除');
+      if (!outbound) throw new Error('出库记录不存在');
+      if (outbound.outboundStatus === 'completed' || outbound.completedAt || outbound.completedDate || outbound.trackingNumber) throw new Error('已有发货或运单记录的出库单不能直接删除');
+      if (outbound.source === 'order' || outbound.orderIds?.length || outbound.orderLines?.length ||
+          outbound.linkedOrderId || outbound.orderId || outbound.outboundStatus === 'cancelled' ||
+          outbound.cancellationTaskId || outbound.sfExpressOrderRecordId) throw new Error('关联业务或已作废的出库单必须保留，请从订单详情核实');
+      const refs = [{ outboundRecordId: _id }, { linkedOutboundId: _id }];
+      if (outbound.outboundNumber) refs.push({ linkedOutboundNumber: outbound.outboundNumber });
+      const orders = await db.collection('orders').where(db.command.or(refs)).limit(1).get();
+      const shipments = await db.collection('sf_express_orders').where({ linkedOutboundIds: _id }).limit(1).get();
+      if (orders.data.length || shipments.data.length) throw new Error('出库单仍关联订单或顺丰运单，不能删除');
+      await tx.collection('outbound_records').doc(_id).remove();
+      await tx.commit();
+    } catch (error) { await tx.rollback().catch(() => {}); throw error; }
 
     return {
       success: true,

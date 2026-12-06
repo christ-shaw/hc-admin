@@ -140,7 +140,17 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
 
   const canAccessPage = useCallback((path: string) => {
     const normalizedPath = normalizePath(path);
+    if (normalizedPath === '/stats/reconciliation') {
+      return pagePermissions.includes('/stats') && (pagePermissions.includes('/orders') ||
+        actionPermissions.includes('orders:read') || actionPermissions.includes('*'));
+    }
+    if (normalizedPath === '/stats/trends' || normalizedPath === '/stats/models') {
+      return pagePermissions.includes('/stats');
+    }
     // 采购页沿用订单域权限作为存量角色的兼容回退；新角色可单独配置 /purchases。
+    if (normalizedPath === '/paijitang/movement') {
+      return actionPermissions.includes('*') || pagePermissions.includes('/paijitang/movement') || pagePermissions.includes('/paijitang/balance');
+    }
     if (normalizedPath === '/purchases') {
       return pagePermissions.includes('/purchases') || pagePermissions.includes('/orders');
     }

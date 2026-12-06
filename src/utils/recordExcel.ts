@@ -56,7 +56,7 @@ export function exportOutboundRecordsExcel(records: OutboundRecord[], startDate:
     (extractDateString(b.outboundDate) || '').localeCompare(extractDateString(a.outboundDate) || '')
   ));
   const dataRows = sortedRecords.flatMap(record => {
-    const status = record.outboundStatus === 'pending' ? 'pending' : 'completed';
+    const status = record.outboundStatus || 'completed';
     const products = record.phoneModels?.length > 0
       ? record.phoneModels
       : [{ model: '', quantity: 0 }];

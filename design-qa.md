@@ -100,3 +100,11 @@ Previous full-page result: passed
 - Iteration 3 — blocked: code fix and build verification completed; post-change browser capture and side-by-side visual comparison remain unavailable.
 
 final result: blocked
+
+## 拍机堂钱包月历 · 2026-11-26
+
+对照用户提供的手机收益日历和本地资金变化页的浏览器截图，核对了蓝色标签栏、公司筛选、居中月份切换、周日起排的七列日期、红增绿减和当日选中态。桌面版沿用管理后台侧栏和标签页，将公司与日期对应的金额明细放在日历下方。
+
+在深圳示例公司选中 11 月 17 日时，日历和明细净变动均为 +8,872.28 元。点击「回到今天」后，选中格显示「今」，11 月 26 日的日历和明细净变动均为 -1,073.92 元。未来日期仅显示日期。
+
+final result: passed

@@ -46,6 +46,7 @@ async function fetchRecords(collectionName, dateField, startDate, endDate) {
   while (hasMore && records.length < 10000) {
     const result = await db.collection(collectionName)
       .where({
+        ...(collectionName === OUTBOUND_COLLECTION ? { outboundStatus: _.neq('cancelled') } : {}),
         [dateField]: _.and(_.gte(startDate), _.lte(endDate)),
       })
       .orderBy(dateField, 'asc')

@@ -37,11 +37,6 @@ function isRetryableError(err) {
     err?.message?.includes('transaction');
 }
 
-function resolveOutboundStatus(outbound) {
-  if (outbound.outboundStatus) return outbound.outboundStatus;
-  return outbound.trackingNumber ? 'completed' : 'pending';
-}
-
 function normalizePhoneModels(phoneModels) {
   if (!Array.isArray(phoneModels)) return undefined;
   const validModels = phoneModels
@@ -101,7 +96,7 @@ exports.main = async (event, context) => {
         throw err;
       }
 
-      const currentStatus = resolveOutboundStatus(outbound);
+      const currentStatus = outbound.outboundStatus;
       const existingTrackingNumber = trimString(outbound.trackingNumber);
 
       if (currentStatus === 'completed') {
@@ -144,6 +139,7 @@ exports.main = async (event, context) => {
         try {
           const orderResult = await transaction.collection('orders').doc(linkedOrderId).get();
           const order = orderResult.data || {};
+          if (order?.cancellationState && order.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
           const orderTrackingNumber = trimString(order.trackingNumber);
 
           if (order.status === 'shipped' && orderTrackingNumber && orderTrackingNumber !== trackingNumber) {

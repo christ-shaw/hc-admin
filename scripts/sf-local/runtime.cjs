@@ -7,8 +7,10 @@ const FUNCTION_NAMES = ['manageSfConfig', 'applySfExpress', 'getSfAccessToken', 
 const clone = value => value === undefined ? undefined : structuredClone(value);
 const valueAt = (obj, key) => key.split('.').reduce((v, k) => v?.[k], obj);
 function matches(row, query) {
+  if (query?.$op === 'or') return query.values.some(branch => matches(row, branch));
   return Object.entries(query || {}).every(([key, value]) => {
     const actual = valueAt(row, key);
+    if (value?.$op === 'nin') return !value.values.includes(actual);
     if (value?.$op === 'in') return value.values.includes(actual);
     if (value?.$op === 'neq') return actual !== value.value;
     if (value?.$op === 'gte') return actual >= value.value;
@@ -93,7 +95,7 @@ function createRuntime({ legacyToken = false } = {}) {
     }
     return {
       collection, serverDate: () => new Date().toISOString(), RegExp: ({ regexp, options }) => new RegExp(regexp, options),
-      command: { in: values => ({ $op: 'in', values }), inc: value => ({ $op: 'inc', value }), neq: value => ({ $op: 'neq', value }), gte: value => ({ $op: 'gte', value }), lte: value => ({ $op: 'lte', value }) },
+      command: { or: values => ({ $op: 'or', values }), nin: values => ({ $op: 'nin', values }), in: values => ({ $op: 'in', values }), inc: value => ({ $op: 'inc', value }), neq: value => ({ $op: 'neq', value }), gte: value => ({ $op: 'gte', value }), lte: value => ({ $op: 'lte', value }) },
       async createCollection(name) { table(store, name); },
       async startTransaction() {
         const before = clone(tables), snapshot = clone(before), changed = new Map();

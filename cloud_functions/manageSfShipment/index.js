@@ -290,6 +290,7 @@ async function getDoc(store, collectionName, id) {
 
 async function getOrderWithShipping(store, orderId) {
   const order = await getDoc(store, ORDERS_COLLECTION, orderId);
+  if (order?.cancellationState && order.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
   if (!order) return null;
   if (trimString(order.shippingFee) || !trimString(order.outboundRecordId)) return order;
   const outbound = await getDoc(store, OUTBOUND_COLLECTION, order.outboundRecordId);
@@ -357,6 +358,7 @@ async function resolveLinkedState(store, record) {
   const orders = [];
   for (const orderId of requestedOrderIds) {
     const order = await getDoc(store, ORDERS_COLLECTION, orderId);
+    if (order?.cancellationState && order.cancellationState !== 'active') throw new Error('关联订单已进入撤销流程');
     if (order) orders.push(order);
   }
   const orderIds = uniqueStrings(orders.map(order => order._id));

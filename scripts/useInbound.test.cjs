@@ -142,6 +142,22 @@ test('重复记录不会向表格传入重复行标识', async () => {
   assert.deepEqual(ids(hook), ['1']);
 });
 
+test('入库跨年导出能读到第一万条之后的记录', async () => {
+  const filters = { startDate: '2025-01-01', endDate: '2026-12-01' };
+  const total = 10001;
+  const hook = renderInbound((_, { startDate, endDate, cursor, limit }) => {
+    assert.equal(startDate, filters.startDate);
+    assert.equal(endDate, filters.endDate);
+    const offset = Number(cursor);
+    const count = Math.min(limit, total - offset);
+    return { success: true, data: Array.from({ length: count }, (_, i) => ({ _id: String(offset + i) })),
+      hasMore: offset + count < total, total };
+  });
+  const records = await hook.current.fetchAllRecords(filters);
+  assert.equal(records.length, total);
+  assert.equal(records[total - 1]._id, '10000');
+});
+
 test('导出分页始终保留列表的人名及其他筛选条件', async () => {
   const hook = renderInbound((_, data) => response(data));
   const filters = {

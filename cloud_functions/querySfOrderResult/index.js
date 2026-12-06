@@ -269,6 +269,7 @@ async function markQueryApplied(record, order, requestID, parsed) {
       throw new Error('关联订单不存在');
     }
     const currentOrder = currentOrderResult.data;
+    if (currentOrder.cancellationState && currentOrder.cancellationState !== 'active') throw new Error('订单已进入撤销流程');
     if (currentOrder.trackingNumber && currentOrder.trackingNumber !== parsed.waybillNo) throw new Error('主订单已有其他物流单号，请人工核对');
     const outboundRecordId = trimString(currentOrder.outboundRecordId);
     let outbound = null;
@@ -321,7 +322,7 @@ async function markQueryApplied(record, order, requestID, parsed) {
     for (const memberId of record.linkedOrderIds || []) {
       if (memberId === order._id) continue;
       const member = (await transaction.collection(ORDERS_COLLECTION).doc(memberId).get()).data;
-      if (!member || member.sfExpressOrderRecordId !== record._id
+      if (!member || (member.cancellationState && member.cancellationState !== 'active') || member.sfExpressOrderRecordId !== record._id
         || (member.trackingNumber && member.trackingNumber !== parsed.waybillNo)) throw new Error('关联订单物流信息已变化，请人工核对');
       await transaction.collection(ORDERS_COLLECTION).doc(memberId).update({ data: {
         trackingNumber: parsed.waybillNo, expressProvider: 'sf', sharedWaybill: true, updateTime: db.serverDate(),

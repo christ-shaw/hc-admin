@@ -361,6 +361,14 @@ function publicSfOrder(record, fallbackOrder) {
   };
 }
 
+function isResetShipmentHistory(record, orderId, env) {
+  return record.mergeAfterReset === true && record.isCurrent === false
+    && record.status === 'cancelled' && record.shipmentStatus === 'cancelled' && !!record.cancelTime
+    && record.env === env && record.sourceOrderId === orderId
+    && record.linkedOrderIds?.length === 1 && record.linkedOrderIds[0] === orderId
+    && record.printCount === 0 && !record.lastPrintTime;
+}
+
 async function buildWorkbenchRows(orders, config) {
   const sourceOrderIds = orders.map(order => trimString(order._id)).filter(Boolean);
   const referencedSfRecordIds = orders
@@ -392,7 +400,8 @@ async function buildWorkbenchRows(orders, config) {
     return {
       order,
       mergeEligible: !isNotRequired(order) && !trimString(order.trackingNumber)
-        && !related.some(record => record.waybillNo || Number(record.printCount) > 0
+        && !related.filter(record => !isResetShipmentHistory(record, order._id, config.env))
+          .some(record => record.waybillNo || Number(record.printCount) > 0
           || record.lastPrintTime || record.status === 'cancelled'
           || ['applying', 'applied'].includes(record.status)
           || (record.linkedOrderIds || []).length > 1),
@@ -404,10 +413,24 @@ async function buildWorkbenchRows(orders, config) {
   });
 }
 
+async function ordersForWaybill(conditions, waybillNo) {
+  const matches = await db.collection(SF_ORDERS_COLLECTION)
+    .where({ waybillNo, isCurrent: true })
+    .field({ sourceOrderId: true, linkedOrderIds: true })
+    .get();
+  const ids = uniqueStrings(matches.data.flatMap(record => normalizeShipmentMeta(record).linkedOrderIds));
+  const branches = [{ ...conditions, trackingNumber: waybillNo }];
+  for (let index = 0; index < ids.length; index += 20) {
+    branches.push({ ...conditions, _id: _.in(ids.slice(index, index + 20)) });
+  }
+  return branches.length === 1 ? branches[0] : _.or(branches);
+}
+
 exports.main = async (event) => {
   const payload = event && event.data || {};
   const pageLimit = Math.max(1, Math.min(Number(payload.limit) || 20, 100));
-  const targetDate = trimString(payload.date) || todayInShanghai();
+  const waybillNo = trimString(payload.waybillNo).toUpperCase();
+  const targetDate = waybillNo ? '' : trimString(payload.date) || todayInShanghai();
   let rawOffset = Math.max(0, Number.parseInt(payload.cursor, 10) || 0);
 
   try {
@@ -415,12 +438,13 @@ exports.main = async (event) => {
     if (!auth.allowed) {
       return { success: false, code: auth.code, data: [], cursor: null, hasMore: false, errMsg: auth.errMsg };
     }
-    if (!isValidDate(targetDate)) {
+    if (!waybillNo && !isValidDate(targetDate)) {
       return { success: false, code: 'INVALID_DATE', data: [], cursor: null, hasMore: false, errMsg: '日期格式必须为 YYYY-MM-DD' };
     }
 
     const config = await resolveSfConfig();
-    const conditions = { date: targetDate };
+    const conditions = { cancellationState: _.nin(['cancelling', 'cancelled']) };
+    if (!waybillNo) conditions.date = targetDate;
     if (trimString(payload.serialNumber)) {
       const serialNumber = Number(trimString(payload.serialNumber));
       if (!Number.isSafeInteger(serialNumber) || serialNumber < 0) throw new Error('序号必须为非负整数');
@@ -434,7 +458,9 @@ exports.main = async (event) => {
     }
     if (trimString(payload.salesperson)) conditions.salesperson = trimString(payload.salesperson);
 
-    const query = db.collection(ORDERS_COLLECTION).where(conditions);
+    const query = db.collection(ORDERS_COLLECTION).where(
+      waybillNo ? await ordersForWaybill(conditions, waybillNo) : conditions
+    );
     const matchingRows = [];
     let scanned = 0;
     let exhausted = false;
@@ -460,6 +486,10 @@ exports.main = async (event) => {
         if (shippingFeeFilter && normalizeShippingFee(order.shippingFee) !== shippingFeeFilter) continue;
         const row = rowByOrderId.get(order._id);
         if (!row || !shouldDisplaySfStatus(row.sfStatus)) continue;
+        if (waybillNo) {
+          const orderWaybill = trimString(order.expressProvider).toLowerCase() === 'sf' && order.trackingNumber;
+          if (trimString(row.currentSfOrder?.waybillNo || orderWaybill).toUpperCase() !== waybillNo) continue;
+        }
         matchingRows.push(row);
         if (matchingRows.length > pageLimit) break scanLoop;
       }

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>拍机堂钱包</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="wallet-popup">
+  <section id="loginScreen" aria-labelledby="loginTitle" hidden>
+    <header class="login-header">
+      <img src="wallet.png" width="40" height="40" alt="">
+      <h1 id="loginTitle">拍机堂 · HC</h1>
+      <p>钱包采集助手</p>
+    </header>
+    <form id="loginForm">
+      <div class="form-group">
+        <div class="input-wrapper">
+          <span class="input-icon">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 8a3 3 0 100-6 3 3 0 000 6zm0 1.5c-3.33 0-5 1.67-5 3.33V14h10v-1.17C13 11.17 11.33 9.5 8 9.5z"/>
+            </svg>
+          </span>
+          <input type="text" id="username" aria-label="hc-admin 用户名" required placeholder="请输入用户名" autocomplete="username" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <div class="input-wrapper">
+          <span class="input-icon">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 2a4 4 0 00-4 4v2H3a1 1 0 00-1 1v5a1 1 0 001 1h10a1 1 0 001-1V9a1 1 0 00-1-1h-1V6a4 4 0 00-4-4zm2.5 6h-5V6a2.5 2.5 0 015 0v2z"/>
+            </svg>
+          </span>
+          <input type="password" id="password" aria-label="hc-admin 密码" required placeholder="请输入密码" autocomplete="current-password" />
+          <button type="button" id="toggle-pwd" class="toggle-pwd" aria-label="显示密码" aria-pressed="false">
+            <svg class="eye-open" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 3C4.5 3 1.7 5.5.5 8c1.2 2.5 4 5 7.5 5s6.3-2.5 7.5-5C14.3 5.5 11.5 3 8 3zm0 8a3 3 0 110-6 3 3 0 010 6zm0-5a2 2 0 100 4 2 2 0 000-4z"/>
+            </svg>
+            <svg class="eye-closed hidden" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M1.5 1.5l13 13M8 3c3.5 0 6.3 2.5 7.5 5-.5 1-1.2 2-2.1 2.8M8 11a3 3 0 01-3-3m3 3c1.7 0 3-1.3 3-3M5.6 5.6A3 3 0 008 11"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <button class="primary" id="login" type="submit">登 录</button>
+      <p id="loginStatus" role="status"></p>
+    </form>
+    <footer><span id="loginVersion"></span> · 环境ID：cloud1-8gvbotkt966e5e19</footer>
+  </section>
+  <main id="walletTools" hidden>
+    <h1>拍机堂钱包</h1>
+    <small id="runtimeInfo"></small>
+    <section aria-label="hc-admin 账号">
+      <p id="account"></p>
+      <button id="logout" hidden>退出 hc-admin</button>
+      <p role="status" id="accountStatus"></p>
+    </section>
+<section aria-label="拍机堂账号"><small>当前拍机堂公司</small><strong id="name">正在识别…</strong>
+<p><a href="https://www.paijitang.com/backend/wallet/funds" target="_blank" rel="noreferrer">去拍机堂切换账号</a>　<button id="identify">重新识别</button></p><p id="identityStatus" role="status"></p></section>
+<div id="bound" hidden><p><small>北京时间每天 08:00 同步当前登录公司的昨日和今日账单</small></p><p id="hcStatus"></p><p id="balance"></p><button id="run">立即采集</button>
+<div class="period"><label>开始日期<input type="date" id="start"></label><label>结束日期<input type="date" id="end"></label></div>
+<div class="actions"><button class="primary" id="syncXlsx" disabled>同步所选日期账单</button><button id="reexport" hidden>重导当日原件</button></div>
+<p id="summary" aria-live="polite"></p><details id="daily" hidden open><summary>每日收支明细</summary><div id="breakdown"><table><thead><tr><th>账期</th><th>收入</th><th>支出</th><th>净变动</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div></details></div>
+<div id="excelCleanupOption" hidden><label><input type="checkbox" id="deleteExcels"> 同时删除<span id="excelCompanyName"></span>已入库的账单 Excel</label></div>
+<button id="clearCache" aria-describedby="cacheStatus">清理插件缓存</button>
+<p id="cacheStatus" role="status" aria-atomic="true"></p>
+<p><a href="setup.html" target="_blank">归档目录</a></p><p id="status" role="status"></p>
+  </main>
+  <script src="vendor/cloudbase.full.js"></script>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

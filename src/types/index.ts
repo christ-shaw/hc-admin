@@ -37,6 +37,8 @@ export interface PhoneModelItem {
 
 /** 入库记录 */
 export interface InboundRecord {
+  afterSaleAllocated?: Record<string, number>;
+  afterSaleCaseId?: string;
   _id: string;
   customerName: string;
   inboundDate: string;
@@ -62,7 +64,7 @@ export interface OutboundRecord {
   hasIssue?: boolean;
   remark?: string;
   // 订单↔出库单关联（见 docs/order-outbound-linkage-design.md）
-  outboundStatus?: 'pending' | 'completed'; // 待出库/已出库；无此字段的历史记录视为 completed
+  outboundStatus?: 'pending' | 'completed' | 'cancelled'; // 待出库/已出库；无此字段的历史记录视为 completed
   orderIds?: string[];                        // 关联订单 _id（支持合并多订单）
   shippingMethod?: string;                    // 快递方式: prepaid|cod|pickup（生成时统一选择）
   source?: 'order' | 'manual';               // 来源：订单生成/手工创建；缺省按 manual
@@ -294,8 +296,53 @@ export interface SfExpressWorkbenchRow {
   exportSummary: SfExportSummary;
 }
 
+export interface SaleReturnLine {
+  key: string;
+  model: string;
+  quantity: number;
+  received: number;
+}
+
+export interface SaleReturnException {
+  inboundId: string;
+  trackingNumber: string;
+  date: string;
+  token: string;
+  reason: string;
+  items: { model: string; quantity: number; maximum: number; confirmed: number; issue: string }[];
+}
+
+export interface SaleReturnCheck {
+  method?: 'auto' | 'user';
+  reason?: string;
+  checkedBy?: string;
+  inboundId: string;
+  trackingNumber: string;
+  date: string;
+  items: { model: string; quantity: number; confirmed: number; issue: string }[];
+}
+
+export interface SaleReturn {
+  id: string;
+  createdAt: string;
+  status: '待核对' | '部分入库' | '已全部入库' | '已取消';
+  cancelledAt?: string;
+  cancelledBy?: string;
+  lines: SaleReturnLine[];
+  trackingNumbers: string[];
+  checks: SaleReturnCheck[];
+  exceptions?: SaleReturnException[];
+  shortage?: { detail: string; token: string; confirmedAt?: string };
+  pastShortages?: { detail: string; token: string; confirmedAt: string }[];
+}
+
 /** 订单记录 —— 对齐 Excel「订单明细」工作表 25 列 */
 export interface OrderRecord {
+  sourceOrderItemNo?: string;
+  cancellationState?: 'active' | 'cancelling' | 'cancelled';
+  cancellationTaskId?: string;
+  afterSaleReshipCancellationTaskId?: string;
+  cancelledAt?: string;
   _id: string;
   serialNumber: number;             // 序号
   date: string;                     // 日期
@@ -353,6 +400,10 @@ export interface OrderRecord {
   paidRent: number;                 // 已交租金
   transferItems?: string;            // 转租赁2多组货品JSON（兼容多组）
   importSource?: string;            // 订单来源标记（hc-order-assist=赞晨租导入）
+  afterSaleCaseId?: string;
+  afterSaleFlowVersion?: number;
+  afterSaleHasCases?: boolean;
+  afterSaleReturns?: SaleReturn[];
   afterSaleSourceOrderId?: string;  // 手工售后订单关联的原订单 ID
   afterSaleSourceSerialNumber?: number; // 原订单序号快照（原订单删除后仍可追溯）
   afterSaleRequestId?: string;      // 售后创建请求 ID（提交重试幂等）
@@ -612,6 +663,7 @@ export interface TransferProductItem {
 
 /** 货品条目（新增订单时支持多条）；收款已上移订单级，货品级收款字段仅旧数据存在 */
 export interface ProductItem {
+  sourceOrderItemNo?: string;
   brand: string;
   productName: string;
   specification: string;
@@ -626,6 +678,7 @@ export interface ProductItem {
 
 /** 订单筛选条件 */
 export interface OrderFilters {
+  cancellationState?: string;
   /** 从关联业务跳转时，按数据库 ID 精确打开订单。 */
   orderId?: string;
   serialNumber?: string;

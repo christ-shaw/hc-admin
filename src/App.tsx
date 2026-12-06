@@ -1,8 +1,8 @@
 import { Suspense, lazy, ComponentType } from 'react';
-import { HashRouter, Routes, Route } from 'react-router-dom';
+import { HashRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { AuthGuard } from './components/AuthGuard';
 import { PermissionGuard } from './components/PermissionGuard';
-import { PermissionProvider } from './contexts/PermissionContext';
+import { PermissionProvider, usePermission } from './contexts/PermissionContext';
 import { DictionaryProvider } from './contexts/DictionaryContext';
 import { TabWorkspace } from './contexts/TabWorkspaceContext';
 import { appRoutes } from './routes/appRoutes';
@@ -24,6 +24,11 @@ function PageLoader() {
   return <div className="flex items-center justify-center h-64"><div className="rounded-full h-8 w-8 border-2 border-blue-500 border-b-transparent" /></div>;
 }
 
+function StatsIndex() {
+  const { canAccessPage } = usePermission();
+  return <Navigate to={canAccessPage('/stats/reconciliation') ? '/stats/reconciliation' : '/stats/trends'} replace />;
+}
+
 export default function App() {
   return (
     <HashRouter>
@@ -33,8 +38,10 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route element={<AuthGuard />}>
               <Route path="/forbidden" element={<Suspense fallback={<PageLoader />}><Forbidden /></Suspense>} />
+              <Route path="/paijitang/balance" element={<Navigate to="/paijitang/movement" replace />} />
               <Route element={<PermissionGuard />}>
                 <Route path="/direct-shipping" element={<Navigate to="/sf-express" state={{ shippingTab: 'direct' }} replace />} />
+                <Route path="/stats" element={<StatsIndex />} />
                 <Route element={<Suspense fallback={<PageLoader />}><TabWorkspace /></Suspense>}>
                   {appRoutes.map(route => <Route key={route.path} path={route.path} element={null} />)}
                 </Route>

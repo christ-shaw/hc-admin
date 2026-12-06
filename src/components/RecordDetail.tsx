@@ -11,8 +11,8 @@ interface RecordDetailProps {
   record: InboundRecord | OutboundRecord | null;
   type: 'inbound' | 'outbound';
   onClose: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
+  onEdit?: () => void;
+  onDelete?: () => void;
 }
 
 export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete }: RecordDetailProps) {
@@ -93,12 +93,12 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
               修改历史
             </button>
             <div className="flex-1" />
-            <button onClick={onEdit} className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-hover cursor-pointer">
+            {onEdit && <button onClick={onEdit} className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-hover cursor-pointer">
               编辑
-            </button>
-            <button onClick={onDelete} className="px-4 py-2 bg-danger text-white rounded-lg hover:bg-red-400 cursor-pointer">
+            </button>}
+            {onDelete && <button onClick={onDelete} className="px-4 py-2 bg-danger text-white rounded-lg hover:bg-red-400 cursor-pointer">
               删除
-            </button>
+            </button>}
           </div>
         }
       >
@@ -107,7 +107,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
             label={isInbound ? '客户名称' : '收件人'}
             value={isInbound ? record.customerName : getOutboundRecipientName(record as OutboundRecord)}
           />
-          <DetailItem label="日期" value={isInbound ? formatDate((record as InboundRecord).inboundDate) : formatDate((record as OutboundRecord).outboundDate)} />
+          <DetailItem label={isInbound ? '入库时间' : '出库时间'} value={formatDate(isInbound ? (record as InboundRecord).inboundDate : (record as OutboundRecord).outboundDate, 'record')} />
           {isInbound && (
             <>
               <DetailItem label="渠道类型" value={dictionaries.getLabel(DICT_CODES.channelType, (record as InboundRecord).type) || '-'} />

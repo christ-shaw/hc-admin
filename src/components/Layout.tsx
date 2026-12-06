@@ -67,7 +67,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     return () => clearInterval(timer);
   }, [fetchPendingCount]);
 
+  useEffect(() => {
+    const group = appNavigation.find(item => isAppNavGroup(item) && item.children.some(child => child.path === activePath));
+    if (group) setExpandedMenus(previous => previous.includes(group.label) ? previous : [...previous, group.label]);
+  }, [activePath]);
+
   const toggleMenu = (label: string) => {
+    if (collapsed) {
+      setCollapsed(false);
+      setExpandedMenus(previous => previous.includes(label) ? previous : [...previous, label]);
+      return;
+    }
     setExpandedMenus(prev =>
       prev.includes(label) ? prev.filter(l => l !== label) : [...prev, label]
     );
@@ -134,7 +144,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           {/* 导航列表 */}
-          <nav className="flex-1 pt-4 px-2 space-y-1">
+          <nav className="min-h-0 flex-1 overflow-y-auto pt-4 px-2 space-y-1">
             {visibleNavItems.map((item) => {
               // 带子菜单的分组
               if (isAppNavGroup(item)) {
@@ -144,6 +154,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   <div key={item.label}>
                     <button
                       onClick={() => toggleMenu(item.label)}
+                      aria-expanded={expanded && !collapsed}
                       aria-label={item.label}
                       title={collapsed ? item.label : undefined}
                       className={`w-full relative flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer ${

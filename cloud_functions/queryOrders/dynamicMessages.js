@@ -38,7 +38,7 @@ async function queryDynamicMessages(db) {
     { 'products.paymentAccount': '未收款' }, { 'products.paymentSplits.account': '未收款' },
   ]);
   async function category(condition) {
-    const query = () => db.collection('orders').where(condition);
+    const query = () => db.collection('orders').where(_.and([condition, { cancellationState: _.neq('cancelled') }]));
     const [count, page] = await Promise.all([
       query().count(),
       query().field(FIELDS).orderBy('date', 'desc').orderBy('serialNumber', 'desc').limit(DISPLAY_LIMIT).get(),
@@ -53,7 +53,7 @@ async function queryDynamicMessages(db) {
     const condition = _.or([{ paymentSplits: jsonArray }, { 'products.paymentSplits': jsonArray }]);
     let total = 0, orders = [];
     for (let skip = 0; ; skip += 100) {
-      const page = await db.collection('orders').where(condition).field(FIELDS)
+      const page = await db.collection('orders').where(_.and([condition, { cancellationState: _.neq('cancelled') }])).field(FIELDS)
         .orderBy('_id', 'asc').skip(skip).limit(100).get();
       const rows = page.data || [];
       const matches = rows.filter(order => !hasUnpaid(order, false) && hasUnpaid(order, true));

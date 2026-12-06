@@ -10,10 +10,13 @@ function database(data, { failCollection, failWriteCollection, loseCommitReply =
       const next = patch => query(collection, { ...options, ...patch });
       function selected() {
         if (collection === failCollection) throw new Error('failure including private phone 13800138000');
-        let rows = (snapshot[collection] || []).filter(row => Object.entries(options.where || {}).every(([field, value]) =>
+        const matches = (row, condition) => condition.$or
+          ? condition.$or.some(part => matches(row, part))
+          : Object.entries(condition).every(([field, value]) =>
           value && typeof value === 'object' && 'regexp' in value ? new RegExp(value.regexp, value.options).test(row[field] || '')
           : value && typeof value === 'object' && 'in' in value ? value.in.includes(row[field])
-          : value && typeof value === 'object' && 'neq' in value ? row[field] !== value.neq : value && typeof value === 'object' && 'gt' in value ? row[field] > value.gt : row[field] === value));
+          : value && typeof value === 'object' && 'neq' in value ? row[field] !== value.neq : value && typeof value === 'object' && 'gt' in value ? row[field] > value.gt : row[field] === value);
+        let rows = (snapshot[collection] || []).filter(row => matches(row, options.where || {}));
         if (options.sort) rows = [...rows].sort((a, b) => String(a[options.sort] || '').localeCompare(String(b[options.sort] || '')) * (options.direction === 'desc' ? -1 : 1));
         return rows;
       }
@@ -53,7 +56,7 @@ function database(data, { failCollection, failWriteCollection, loseCommitReply =
     }
     return { collection: query };
   }
-  const db = { ...store(data), RegExp: value => value, serverDate: () => '2026-09-07T01:00:00.000Z', command: { in: value => ({ in: value }), push: value => ({ __push: value }), neq: value => ({ neq: value }), gt: value => ({ gt: value }) }, async startTransaction() {
+  const db = { ...store(data), RegExp: value => value, serverDate: () => '2026-09-07T01:00:00.000Z', command: { or: parts => ({ $or: parts }), in: value => ({ in: value }), push: value => ({ __push: value }), neq: value => ({ neq: value }), gt: value => ({ gt: value }) }, async startTransaction() {
     const tx = { reads: new Map(), writes: new Map(), versions: new Map(versions) };
     return { ...store(clone(data), tx), async rollback() {}, async commit() {
       if (beforeCommit) await beforeCommit([...tx.writes.values()]);

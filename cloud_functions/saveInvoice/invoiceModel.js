@@ -105,6 +105,7 @@ async function normalize(tx, data, existing, patch) {
     }
     const order = await get(tx, 'orders', id);
     if (!order) throw new Error(`订单 ${id} 不存在`);
+    if (order?.cancellationState && order.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
     const products = Array.isArray(order.products) && order.products.length ? order.products : [order];
     const total = products.reduce((sum, item) => sum + cents(item.amount ?? 0, '订单金额'), 0);
     linkedOrders.push({ orderId: id, serialNumber: order.serialNumber ?? 0, onlineOrderNumber: order.onlineOrderNumber || '', customerName: order.customerName || '', salesChannel: order.salesChannel || '', orderDate: order.date || '', productSummary: products.map(item => [item.brand, item.productName, item.specification, item.quantity ? `×${item.quantity}` : ''].filter(Boolean).join(' ')).join('；'), amount: total / 100, attachments: (order.attachments || []).map(item => ({ fileID: item.fileID, fileName: item.fileName })) });

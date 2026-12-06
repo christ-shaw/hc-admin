@@ -64,6 +64,8 @@ exports.main = async (event, context) => {
 
     // 构建查询条件
     const conditions = {};
+    if (['cancelled', 'cancelling'].includes(data.cancellationState)) conditions.cancellationState = data.cancellationState;
+    else if (data.cancellationState !== 'all') conditions.cancellationState = _.neq('cancelled');
 
     if (serialNumber !== undefined && serialNumber !== null && String(serialNumber).trim() !== '') {
       const parsedSerialNumber = Number(String(serialNumber).trim());

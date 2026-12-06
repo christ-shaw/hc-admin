@@ -112,7 +112,13 @@ exports.main = async (event, context) => {
     const { _id } = payload;
 
     // 删除入库记录
-    await db.collection('inbound_records').doc(_id).remove();
+    const tx = await db.startTransaction();
+    try {
+      const record = (await tx.collection('inbound_records').doc(_id).get()).data;
+      if (record && (record.afterSaleCaseId || record.afterSaleLinked || Object.keys(record.afterSaleAllocated || {}).length)) throw new Error('入库记录已分配至售后，不能直接删除');
+      await tx.collection('inbound_records').doc(_id).remove();
+      await tx.commit();
+    } catch (error) { await tx.rollback().catch(() => {}); throw error; }
 
     return {
       success: true,

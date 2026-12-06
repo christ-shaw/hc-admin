@@ -14,6 +14,7 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
 const db = cloud.database();
 const customerOrders = require('./customer/orderIngestion').createOrderIngestion(db);
+const saleReturns = require('./saleReturns');
 const ORDERS = 'orders';
 const ROLES = 'roles';
 const USER_ROLES = 'user_roles';
@@ -81,7 +82,8 @@ async function requirePermission(permission) {
 
   const role = await findRole(userRole.roleId);
   if (!role) return { allowed: false, code: 'ROLE_NOT_FOUND', errMsg: '用户关联的角色不存在' };
-  if (!hasPermission(role.actionPermissions, permission)) {
+  const required = Array.isArray(permission) ? permission : [permission];
+  if (!required.every(key => hasPermission(role.actionPermissions, key))) {
     return { allowed: false, code: 'PERMISSION_DENIED', errMsg: '当前用户无权执行该操作' };
   }
   return { allowed: true, currentUser };
@@ -206,6 +208,7 @@ async function createAfterSale(payload, currentUser) {
     try {
       const sourceResult = await transaction.collection(ORDERS).doc(input.sourceOrderId).get();
       const source = sourceResult.data || null;
+      if (source?.cancellationState && source.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
       validateSourceOrder(source);
 
       let counterValue = 0;
@@ -334,11 +337,20 @@ async function getRelation(orderId) {
 }
 
 exports.main = async (event) => {
+  if (process.env.TRIGGER_SRC === 'timer' && !event.data) {
+    await saleReturns.reconcilePending(db);
+    return { success: true };
+  }
   const data = event.data || {};
   const action = trim(data.action);
   const requiredPermission = action === 'create' ? CREATE_PERMISSION : READ_PERMISSION;
 
   try {
+    if (Object.hasOwn(saleReturns.permissions, action)) {
+      const auth = await requirePermission(saleReturns.permissions[action]);
+      if (!auth.allowed) return { success: false, code: auth.code, errMsg: auth.errMsg };
+      return { success: true, ...await saleReturns.handle(db, action, data, auth.currentUser) };
+    }
     if (!['create', 'listBySource', 'getRelation'].includes(action)) {
       return { success: false, code: 'INVALID_ACTION', errMsg: '不支持的售后订单操作' };
     }

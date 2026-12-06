@@ -341,13 +341,24 @@ exports.main = async (event) => {
     }
     if (record.status === 'cancelled') throw new Error('该顺丰订单已经取消');
     if (record.status !== 'applied') throw new Error('只有申请成功的顺丰订单可以取消');
+    if (record.handedOverAt || record.pickedUpAt || ['handed_over', 'picked_up'].includes(record.shipmentStatus)) {
+      throw new Error('顺丰包裹已有交接或揽收记录');
+    }
     const order = await getDoc(ORDERS_COLLECTION, record.sourceOrderId);
     if (!order) throw new Error('关联订单不存在');
     const linkedOutboundRecordId = trimString(order.outboundRecordId);
     if (linkedOutboundRecordId) {
       const linkedOutbound = await getDoc(OUTBOUND_COLLECTION, linkedOutboundRecordId);
       if (linkedOutbound && trimString(linkedOutbound.outboundStatus) === 'completed') {
-        throw new Error('关联出库记录已完成，不能取消顺丰订单');
+        const sealedReshipment = ['postRentalShip', 'postRentalReturn', '租后发货', '租后退货', '售后发货'].includes(order.orderType)
+          && ['returned', '产品已退回入库'].includes(order.returnStatus) && !order.pickedUpAt && !order.deliveredAt && !order.shippedAt
+          && record.shipmentStatus === 'sealed' && record.waybillNo && linkedOutbound.trackingNumber === record.waybillNo
+          && linkedOutbound.sfExpressOrderRecordId === record._id && record.linkedOutboundIds?.length === 1
+          && record.linkedOutboundIds[0] === linkedOutboundRecordId
+          && linkedOutbound.orderIds?.length === 1 && linkedOutbound.orderIds[0] === order._id
+          && record.shipmentHistory?.some(e => e.action === 'all_outbounds_completed' && e.outboundRecordId === linkedOutboundRecordId)
+          && !record.shipmentHistory?.some(e => e.action === 'confirm_handover');
+        if (!sealedReshipment) throw new Error('关联出库记录已完成，不能取消顺丰订单');
       }
     }
 

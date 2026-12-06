@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Table, Button, Input, Select, Tag, Dialog, Dropdown, MessagePlugin, Textarea, Switch } from 'tdesign-react';
 import type { DropdownOption } from 'tdesign-react';
 import { Search, RotateCcw, Upload, Plus, Pencil, Trash2, Minus, X, ChevronRight, ChevronLeft, FileDown, Check } from 'lucide-react';
@@ -22,6 +22,8 @@ import { PAGE_SIZE } from '../utils/constants';
 import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
 import { useTabDirty } from '../contexts/TabWorkspaceContext';
 import { usePermission } from '../contexts/PermissionContext';
+import { cancellationLabel, OrderCancellationDialog } from '../components/OrderCancellationDialog';
+import { SaleReturnDialog, canRegisterReturn, orderReturnProgress } from '../components/SaleReturnDialog';
 import { CustomerNameField } from '../components/CustomerNameField';
 import { useOrderCustomerArchive, type OrderCustomerArchivePlan } from '../hooks/useOrderCustomerArchive';
 import { OrderCustomerArchiveOption } from '../components/OrderCustomerArchiveOption';
@@ -118,44 +120,13 @@ interface Rental2TransferSource {
   mode: Rental2TransferMode;
 }
 
-interface AfterSaleFormData {
-  products: ProductItem[];
-  consignee: string;
-  consigneePhone: string;
-  consigneeAddress: string;
-  shippingFee: string;
-  customerRemark: string;
-  needsOutbound: boolean;
-}
-
-const EMPTY_AFTER_SALE_FORM: AfterSaleFormData = {
-  products: [{ ...EMPTY_PRODUCT }],
-  consignee: '',
-  consigneePhone: '',
-  consigneeAddress: '',
-  shippingFee: '',
-  customerRemark: '',
-  needsOutbound: false,
-};
-
 const DEFAULT_AUTO_OUTBOUND: AutoOutboundOption = { enabled: null };
 
 const CONSIGNEE_PHONE_PATTERN = /^\d{6,20}$/;
 
-function createAfterSaleRequestId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return `after-sale-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-}
-
-function isAfterSaleEligible(record: OrderRecord): boolean {
-  const rental2 = record.orderAttribute === 'rental2' || record.orderAttribute === '租赁2';
-  const shipped = record.status === 'shipped' || record.status === '已发货';
-  return rental2 && shipped && !record.afterSaleSourceOrderId && record.importSource !== 'manual-after-sale';
-}
-
-/** 新增业务的租赁订单可以作为续租来源；售后订单不进入续租链路。 */
+/** 续租入口只对租赁1的新增业务开放。 */
 function isRenewalEligible(record: OrderRecord): boolean {
-  const rental = ['rental1', '租赁1', 'rental2', '租赁2'].includes(record.orderAttribute);
+  const rental = ['rental1', '租赁1'].includes(record.orderAttribute);
   const newBusiness = ['newBusiness', '新增业务'].includes(record.orderType);
   return rental && newBusiness && !record.afterSaleSourceOrderId && record.importSource !== 'manual-after-sale';
 }
@@ -179,35 +150,6 @@ function normalizeShippingFeeValue(value: string | undefined): string {
   if (normalized === 'cod' || normalized === '到付' || normalized === '收方付') return 'cod';
   if (normalized === 'pickup' || normalized === '自提') return 'pickup';
   return '';
-}
-
-function buildAfterSaleForm(record: OrderRecord): AfterSaleFormData {
-  const sourceProducts = getOrderProducts(record);
-  const products = (sourceProducts.length > 0 ? sourceProducts : [EMPTY_PRODUCT]).map(product => ({
-    brand: product.brand || '',
-    productName: product.productName || '',
-    specification: product.specification || '',
-    quantity: Number(product.quantity) || 0,
-    unitPrice: 0,
-    amount: 0,
-  }));
-  return {
-    products,
-    consignee: record.consignee || '',
-    consigneePhone: record.consigneePhone || '',
-    consigneeAddress: record.consigneeAddress || '',
-    shippingFee: normalizeShippingFeeValue(record.shippingFee),
-    customerRemark: '',
-    needsOutbound: false,
-  };
-}
-
-function serializeAfterSaleDraft(
-  form: AfterSaleFormData,
-  outboundDecision: boolean | null,
-  autoOutbound: AutoOutboundOption,
-): string {
-  return JSON.stringify({ form, outboundDecision, autoOutbound });
 }
 
 function hasCompleteOutboundDetails(form: Pick<OrderFormData, 'shippingFee' | 'consignee' | 'consigneePhone' | 'consigneeAddress'>): boolean {
@@ -502,7 +444,7 @@ const OUTBOUND_STATUS_LABELS: Record<string, { label: string; theme: 'warning' |
 
 function shouldShowAfterSaleInboundConfirm(record: OrderRecord): boolean {
   const needsReturnConfirm = ['postRentalShip', 'postRentalReturn', '租后发货', '租后退货', '售后发货'].includes(record.orderType);
-  return needsReturnConfirm && record.returnStatus !== 'returned';
+  return needsReturnConfirm && !record.afterSaleCaseId && record.returnStatus !== 'returned';
 }
 
 function clearHiddenProductPaymentFields(form: Pick<OrderFormData, 'orderSource' | 'orderType' | 'orderAttribute' | 'products'>): ProductItem[] {
@@ -920,21 +862,42 @@ export function Orders() {
   const [afterSaleInboundRecords, setAfterSaleInboundRecords] = useState<InboundRecord[]>([]);
   const [afterSaleInboundLoading, setAfterSaleInboundLoading] = useState(false);
   const [afterSaleInboundUpdatingId, setAfterSaleInboundUpdatingId] = useState<string | null>(null);
-  const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<OrderRecord | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [afterSaleVisible, setAfterSaleVisible] = useState(false);
-  const [afterSaleTarget, setAfterSaleTarget] = useState<OrderRecord | null>(null);
-  const [afterSaleForm, setAfterSaleForm] = useState<AfterSaleFormData>(EMPTY_AFTER_SALE_FORM);
-  const [afterSaleOutboundDecision, setAfterSaleOutboundDecision] = useState<boolean | null>(null);
-  const [afterSaleAutoOutbound, setAfterSaleAutoOutbound] = useState<AutoOutboundOption>(DEFAULT_AUTO_OUTBOUND);
-  const [afterSaleRequestId, setAfterSaleRequestId] = useState('');
-  const [afterSaleSaving, setAfterSaleSaving] = useState(false);
-  const [afterSaleCloseConfirmVisible, setAfterSaleCloseConfirmVisible] = useState(false);
-  const [afterSaleHistoryVisible, setAfterSaleHistoryVisible] = useState(false);
-  const [afterSaleHistorySource, setAfterSaleHistorySource] = useState<OrderRecord | null>(null);
-  const [afterSaleHistoryRecords, setAfterSaleHistoryRecords] = useState<OrderRecord[]>([]);
-  const [afterSaleHistoryLoading, setAfterSaleHistoryLoading] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<OrderRecord | null>(null);
+  const navigate = useNavigate();
+  const mayCancel = can('orders:cancel');
+  useEffect(() => {
+    if (location.pathname !== '/orders') return;
+    const params = new URLSearchParams(location.search);
+    if (!params.has('rrzOrder')) return;
+    const sourceNo = params.get('rrzOrder') || '';
+    const orderId = params.get('cancelId') || '';
+    let active = true;
+    async function openCancellation() {
+      if (!mayCancel) throw new Error('当前 HC 账号没有订单撤销权限');
+      if (!/^\d{1,200}$/.test(sourceNo) || !/^[\w-]{1,128}$/.test(orderId)) {
+        throw new Error('订单链接不完整，请从人人租订单的服务菜单重新打开');
+      }
+      const result = await callFunction<{ success: boolean; data: OrderRecord[]; errMsg?: string }>('queryOrders', { data: { orderId } });
+      if (!result.success) throw new Error(result.errMsg || '读取 HC 订单失败，请刷新重试');
+      const order = result.data?.[0];
+      const prefix = `rrzu:${sourceNo}#`;
+      const matchesItem = (key?: string) => typeof key === 'string' && key.startsWith(prefix) && /^[1-9]\d*$/.test(key.slice(prefix.length));
+      if (order?._id !== orderId || order.onlineOrderNumber !== sourceNo || order.importSource !== 'hc-order-assist'
+        || (order.sourceOrderItemNo && !matchesItem(order.sourceOrderItemNo))
+        || !(order.products?.length ? order.products : [order]).every(item => matchesItem(item?.sourceOrderItemNo))) {
+        throw new Error('这张 HC 订单与人人租原单不匹配，请重新核对');
+      }
+      if (active) {
+        setCancelTarget(order);
+        params.delete('rrzOrder');
+        params.delete('cancelId');
+        navigate({ pathname: '/orders', search: params.toString() }, { replace: true });
+      }
+    }
+    void openCancellation().catch(error => { if (active) MessagePlugin.error(error.message); });
+    return () => { active = false; };
+  }, [location.pathname, location.search, mayCancel, navigate]);
+  const [returnOrder, setReturnOrder] = useState<OrderRecord | null>(null);
 
   // 编辑订单向导状态
   const [editStep, setEditStep] = useState(1);
@@ -957,7 +920,6 @@ export function Orders() {
   const [exporting, setExporting] = useState(false);
   const editInitialRef = useRef('');
   const exportInitialRef = useRef('');
-  const afterSaleInitialRef = useRef('');
   const ordersInitialLoadedRef = useRef(false);
   const handledLocationKeysRef = useRef(new Set<string>());
 
@@ -1025,183 +987,12 @@ export function Orders() {
   };
 
   // 折叠区内生效的筛选数，收起时在「更多筛选」按钮上提示，避免隐藏筛选无感知
-  const moreFilterCount = [filters.serialNumber, filters.salesperson, filters.orderType, filters.status, filters.abnormalStatus].filter(Boolean).length;
+  const moreFilterCount = [filters.serialNumber, filters.salesperson, filters.orderType, filters.status, filters.cancellationState, filters.abnormalStatus].filter(Boolean).length;
 
   const handleDetail = useCallback((record: OrderRecord) => {
     setCurrentRecord(record);
     setDetailVisible(true);
   }, []);
-
-  const resetAfterSaleDialog = useCallback(() => {
-    setAfterSaleVisible(false);
-    setAfterSaleTarget(null);
-    setAfterSaleForm(EMPTY_AFTER_SALE_FORM);
-    setAfterSaleOutboundDecision(null);
-    setAfterSaleAutoOutbound(DEFAULT_AUTO_OUTBOUND);
-    setAfterSaleRequestId('');
-    setAfterSaleCloseConfirmVisible(false);
-    afterSaleInitialRef.current = '';
-  }, []);
-
-  const handleAfterSaleOpen = useCallback((record: OrderRecord) => {
-    if (!can('orders:create')) {
-      MessagePlugin.warning('当前用户没有新增订单权限');
-      return;
-    }
-    if (!isAfterSaleEligible(record)) {
-      MessagePlugin.warning('仅已发货的原始租赁2订单可以生成售后订单');
-      return;
-    }
-    const form = buildAfterSaleForm(record);
-    const virtualOnly = isVirtualProductOrder(form.products);
-    const decision = virtualOnly ? false : null;
-    const normalizedForm = { ...form, needsOutbound: false };
-    const autoOutbound = { ...DEFAULT_AUTO_OUTBOUND };
-    setAfterSaleTarget(record);
-    setAfterSaleForm(normalizedForm);
-    setAfterSaleOutboundDecision(decision);
-    setAfterSaleAutoOutbound(autoOutbound);
-    setAfterSaleRequestId(createAfterSaleRequestId());
-    afterSaleInitialRef.current = serializeAfterSaleDraft(normalizedForm, decision, autoOutbound);
-    setAfterSaleVisible(true);
-  }, [can]);
-
-  const isAfterSaleDraftDirty = useCallback(() => {
-    return !!afterSaleInitialRef.current
-      && serializeAfterSaleDraft(afterSaleForm, afterSaleOutboundDecision, afterSaleAutoOutbound) !== afterSaleInitialRef.current;
-  }, [afterSaleForm, afterSaleOutboundDecision, afterSaleAutoOutbound]);
-
-  const handleAfterSaleRequestClose = useCallback(() => {
-    if (afterSaleSaving) return;
-    if (isAfterSaleDraftDirty()) {
-      setAfterSaleCloseConfirmVisible(true);
-      return;
-    }
-    resetAfterSaleDialog();
-  }, [afterSaleSaving, isAfterSaleDraftDirty, resetAfterSaleDialog]);
-
-  const handleAfterSaleProductsChange = useCallback((products: ProductItem[]) => {
-    const wasVirtual = isVirtualProductOrder(afterSaleForm.products);
-    const virtualOnly = isVirtualProductOrder(products);
-    if (wasVirtual !== virtualOnly) {
-      setAfterSaleOutboundDecision(virtualOnly ? false : null);
-      setAfterSaleAutoOutbound(DEFAULT_AUTO_OUTBOUND);
-    }
-    setAfterSaleForm(prev => ({ ...prev, products, needsOutbound: virtualOnly ? false : prev.needsOutbound }));
-  }, [afterSaleForm.products]);
-
-  const handleAfterSaleOutboundDecisionChange = useCallback((value: boolean) => {
-    setAfterSaleOutboundDecision(value);
-    setAfterSaleAutoOutbound(DEFAULT_AUTO_OUTBOUND);
-    setAfterSaleForm(prev => ({ ...prev, needsOutbound: value }));
-  }, []);
-
-  const handleAfterSaleSave = useCallback(async () => {
-    if (!afterSaleTarget || !afterSaleRequestId) return;
-    if (afterSaleForm.products.length === 0) {
-      MessagePlugin.warning('请至少添加一条售后货品');
-      return;
-    }
-    for (let index = 0; index < afterSaleForm.products.length; index += 1) {
-      const product = afterSaleForm.products[index];
-      if (!product.brand || !product.productName || !product.specification) {
-        MessagePlugin.warning(`请补全货品 ${index + 1} 的品牌、名称和规格`);
-        return;
-      }
-      if (!Number.isSafeInteger(Number(product.quantity)) || Number(product.quantity) <= 0) {
-        MessagePlugin.warning(`货品 ${index + 1} 数量必须为正整数`);
-        return;
-      }
-    }
-
-    const virtualOnly = isVirtualProductOrder(afterSaleForm.products);
-    if (!virtualOnly && afterSaleOutboundDecision === null) {
-      MessagePlugin.warning('请选择是否需要出库');
-      return;
-    }
-    const needsOutbound = virtualOnly ? false : afterSaleOutboundDecision === true;
-    if (needsOutbound) {
-      if (normalizeShippingFeeValue(afterSaleForm.shippingFee) !== 'pickup' && !afterSaleForm.consignee.trim()) { MessagePlugin.warning('请填写收货人名称'); return; }
-      if (normalizeShippingFeeValue(afterSaleForm.shippingFee) !== 'pickup' && !CONSIGNEE_PHONE_PATTERN.test(afterSaleForm.consigneePhone.trim())) {
-        MessagePlugin.warning('收货人电话只能填写 6–20 位数字'); return;
-      }
-      if (normalizeShippingFeeValue(afterSaleForm.shippingFee) !== 'pickup' && !afterSaleForm.consigneeAddress.trim()) { MessagePlugin.warning('请填写收货人地址'); return; }
-      if (!afterSaleForm.shippingFee) { MessagePlugin.warning('请选择快递方式'); return; }
-      if (afterSaleAutoOutbound.enabled === null) { MessagePlugin.warning('请选择是否自动生成出库单'); return; }
-    }
-
-    const recipientFields = getRecipientFieldsForSave({ ...afterSaleForm, needsOutbound });
-
-    setAfterSaleSaving(true);
-    try {
-      const result = await orders.createAfterSale({
-        sourceOrderId: afterSaleTarget._id,
-        requestId: afterSaleRequestId,
-        products: afterSaleForm.products.map(product => ({
-          brand: product.brand,
-          productName: product.productName,
-          specification: product.specification,
-          quantity: Number(product.quantity),
-          unitPrice: 0,
-          amount: 0,
-        })),
-        needsOutbound,
-        consignee: recipientFields.consignee,
-        consigneePhone: recipientFields.consigneePhone,
-        consigneeAddress: recipientFields.consigneeAddress,
-        shippingFee: needsOutbound ? afterSaleForm.shippingFee : '',
-        customerRemark: afterSaleForm.customerRemark.trim(),
-      });
-      if (!result.success || !result.orderId) {
-        MessagePlugin.error(result.errMsg || '售后订单创建失败');
-        return;
-      }
-
-      MessagePlugin.success(result.duplicated ? '售后订单已创建，本次未重复生成' : '售后订单创建成功');
-      if (needsOutbound && afterSaleAutoOutbound.enabled === true) {
-        const outbound = await orders.generateOutbound(
-          [result.orderId],
-          afterSaleForm.shippingFee,
-          afterSaleForm.customerRemark.trim(),
-        );
-        if (outbound.success) {
-          MessagePlugin.success('已自动生成待出库单');
-        } else {
-          MessagePlugin.warning(`售后订单已创建，但自动生成出库单失败：${outbound.errMsg || '未知错误'}，可稍后手动生成`);
-        }
-      }
-      resetAfterSaleDialog();
-      await orders.fetchRecords(null, orders.filters);
-    } finally {
-      setAfterSaleSaving(false);
-    }
-  }, [
-    afterSaleTarget,
-    afterSaleRequestId,
-    afterSaleForm,
-    afterSaleOutboundDecision,
-    afterSaleAutoOutbound.enabled,
-    orders,
-    resetAfterSaleDialog,
-  ]);
-
-  const handleAfterSaleHistoryOpen = useCallback(async (record: OrderRecord) => {
-    setAfterSaleHistorySource(record);
-    setAfterSaleHistoryRecords([]);
-    setAfterSaleHistoryVisible(true);
-    setAfterSaleHistoryLoading(true);
-    try {
-      const result = await orders.listAfterSales(record._id);
-      if (!result.success) {
-        MessagePlugin.error(result.errMsg || '查询售后记录失败');
-        return;
-      }
-      setAfterSaleHistorySource(result.source || record);
-      setAfterSaleHistoryRecords(result.orders || []);
-    } finally {
-      setAfterSaleHistoryLoading(false);
-    }
-  }, [orders]);
 
   const handleAfterSaleSourceOpen = useCallback(async (record: OrderRecord) => {
     const result = await orders.getAfterSaleRelation(record._id);
@@ -1469,7 +1260,7 @@ export function Orders() {
       return;
     }
     if (!isRenewalEligible(record)) {
-      MessagePlugin.warning('仅新增业务的租赁订单支持续租');
+      MessagePlugin.warning('仅租赁1的新增业务支持续租');
       return;
     }
     setAddForm(buildRenewalFormFromRecord(record));
@@ -1587,7 +1378,6 @@ export function Orders() {
   });
   const orderPageDirty = (addVisible && isAddFormDirty())
     || (editVisible && (JSON.stringify(editForm) !== editInitialRef.current || editAttachFiles.length > 0))
-    || (afterSaleVisible && isAfterSaleDraftDirty())
     || importPreviewVisible
     || (exportVisible && !!exportInitialRef.current && exportState !== exportInitialRef.current)
     || (!!manualTrackingTarget && manualTrackingVisible && (
@@ -1820,7 +1610,7 @@ export function Orders() {
     }
 
     return (result.data || [])
-      .filter(item => item.trackingNumber)
+      .filter(item => item.outboundStatus !== 'cancelled' && item.trackingNumber)
       .sort((a, b) => Number(b.customerName === keyword) - Number(a.customerName === keyword));
   }, []);
 
@@ -1900,7 +1690,7 @@ export function Orders() {
   const handleMergeGenerateOpen = useCallback(() => {
     const selected = orders.getAllRecords().filter(r => selectedRowKeys.includes(r._id));
     if (selected.length < 2) { MessagePlugin.warning('请至少选择 2 条订单合并'); return; }
-    const bad = selected.find(r => !r.needsOutbound || !isPendingShipmentStatus(r.status) || r.outboundRecordId);
+    const bad = selected.find(r => (r.cancellationState && r.cancellationState !== 'active') || !r.needsOutbound || !isPendingShipmentStatus(r.status) || r.outboundRecordId);
     if (bad) { MessagePlugin.warning('所选订单须均为「需要出库 + 未发货 + 未生成出库单」'); return; }
     const recipientKey = [selected[0].consignee, selected[0].consigneePhone, selected[0].consigneeAddress]
       .map(value => String(value || '').trim()).join('|');
@@ -2217,31 +2007,6 @@ export function Orders() {
     }
   };
 
-  /** 删除订单 */
-  const handleDeleteConfirm = useCallback((record: OrderRecord) => {
-    setDeleteTarget(record);
-    setDeleteConfirmVisible(true);
-  }, []);
-
-  const handleDeleteExec = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    try {
-      const success = await orders.deleteOrder(deleteTarget._id);
-      if (success) {
-        MessagePlugin.success('删除成功');
-        setDeleteConfirmVisible(false);
-        setDeleteTarget(null);
-      } else {
-        MessagePlugin.error('删除失败');
-      }
-    } catch (err) {
-      MessagePlugin.error('删除异常: ' + String(err));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
   const columns = useMemo(() => [
     { colKey: 'row-select', type: 'multiple' as const, width: 46 },
     { colKey: 'serialNumber', title: '序号', width: 60 },
@@ -2253,7 +2018,14 @@ export function Orders() {
     },
     { colKey: 'salesChannel', title: '销售渠道', width: 90, cell: ({ row }: { row: OrderRecord }) => getDictLabel(SALES_CHANNEL_MAP, row.salesChannel) || '-' },
     { colKey: 'salesperson', title: '人员', width: 60, cell: ({ row }: { row: OrderRecord }) => row.salesperson || '-' },
-    { colKey: 'customerName', title: '客户名称', width: 100, ellipsis: true },
+    { colKey: 'customerName', title: '客户名称', width: 145, cell: ({ row }: { row: OrderRecord }) => (
+      <div>{row.customerName}
+        {!!row.afterSaleReturns?.length && <button className="block text-xs text-blue-600 mt-1" onClick={event => {
+          event.stopPropagation();
+          setReturnOrder(row);
+        }}>退货 · {orderReturnProgress(row.afterSaleReturns)}</button>}
+      </div>
+    ) },
     { colKey: 'orderAttribute', title: '订单属性', width: 80, cell: ({ row }: { row: OrderRecord }) => getDictLabel(ORDER_ATTRIBUTE_MAP, row.orderAttribute) || '-' },
     { colKey: 'trackingNumber', title: '快递单号', width: 130, ellipsis: true, cell: ({ row }: { row: OrderRecord }) => row.trackingNumber || '-' },
     {
@@ -2277,9 +2049,11 @@ export function Orders() {
     {
       colKey: 'status', title: '订单状态', width: 80,
       cell: ({ row }: { row: OrderRecord }) => {
+        if (row.cancellationState && row.cancellationState !== 'active') return <StatusPill theme="default" label={row.cancellationState === 'cancelled' ? '已撤销' : '撤销中'} />;
+        if (row.afterSaleReshipCancellationTaskId) return <StatusPill theme="default" label="补发已取消" />;
         const theme = STATUS_TAG_THEME[row.status] || 'default';
         const isUnreceived = hasUnreceivedPayment(row);
-        const isUnreturned = row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit';
+        const isUnreturned = !row.afterSaleCaseId && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
         return (
           <div>
             <StatusPill theme={theme} label={getDictLabel(ORDER_STATUS_MAP, row.status) || '--'} />
@@ -2305,19 +2079,19 @@ export function Orders() {
             onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleDetail(row); }}>
             详情
           </Button>
-          {row.needsOutbound && isPendingShipmentStatus(row.status) && !row.outboundRecordId && (
+          {(!row.cancellationState || row.cancellationState === 'active') && row.needsOutbound && isPendingShipmentStatus(row.status) && !row.outboundRecordId && (
             <Button variant="text" theme="primary" size="small"
               onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleGenerateOutboundOpen(row); }}>
               生成出库单
             </Button>
           )}
-          {isPendingShipmentStatus(row.status) && (
+          {(!row.cancellationState || row.cancellationState === 'active') && isPendingShipmentStatus(row.status) && (
             <Button variant="text" theme="primary" size="small"
               onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleShipOpen(row); }}>
               发货
             </Button>
           )}
-          <Dropdown
+          {(!row.cancellationState || row.cancellationState === 'active') && <Dropdown
             trigger="hover"
             options={((): DropdownOption[] => {
               // 按业务场景分组，最后一项的 divider 会显示在该组下方。
@@ -2336,15 +2110,14 @@ export function Orders() {
                 ...(row.outboundRecordId ? [{ content: '出库单', value: 'viewOutbound' }] : []),
               ];
               const afterSaleActions: DropdownOption[] = [
-                ...(isAfterSaleEligible(row) && can('orders:create') ? [{ content: '生成售后订单', value: 'createAfterSale' }] : []),
-                ...(isAfterSaleEligible(row) ? [{ content: '售后记录', value: 'afterSaleHistory' }] : []),
+                ...(canRegisterReturn(row) ? [{ content: '退货登记', value: 'saleReturn' }] : []),
                 ...(shouldShowAfterSaleInboundConfirm(row) ? [{ content: '售后回库确认', value: 'afterSaleInbound' }] : []),
               ];
               const actionGroups = [
                 basicActions,
                 deliveryActions,
                 afterSaleActions,
-                [{ content: '删除', value: 'delete', theme: 'error' as const }],
+                can('orders:cancel') ? [{ content: cancellationLabel(row), value: 'cancel', theme: 'error' as const }] : [],
               ].filter(group => group.length > 0);
 
               return actionGroups.flatMap((group, groupIndex) => group.map((item, itemIndex) => ({
@@ -2359,23 +2132,23 @@ export function Orders() {
               if (item.value === 'fullRental2Transfer') handleRental2TransferOpen(row, 'full');
               if (item.value === 'copy') handleCopyOpen(row);
               if (item.value === 'edit') handleEditOpen(row);
-              if (item.value === 'createAfterSale') handleAfterSaleOpen(row);
-              if (item.value === 'afterSaleHistory') handleAfterSaleHistoryOpen(row);
+              if (item.value === 'saleReturn') setReturnOrder(row);
               if (item.value === 'manualTracking') handleManualTrackingOpen(row);
               if (item.value === 'viewOutbound') handleViewOutbound(row);
               if (item.value === 'afterSaleInbound') handleAfterSaleInboundOpen(row);
-              if (item.value === 'delete') handleDeleteConfirm(row);
+              if (item.value === 'cancel') setCancelTarget(row);
             }}
           >
             <Button variant="text" theme="primary" size="small"
               onClick={(e: React.MouseEvent) => e.stopPropagation()}>
               更多
             </Button>
-          </Dropdown>
+          </Dropdown>}
+          {row.cancellationTaskId && can('orders:cancel') && <Button variant="text" size="small" onClick={() => setCancelTarget(row)}>撤销记录</Button>}
         </div>
       ),
     },
-  ], [handleDetail, handleViewOutbound, handleIntroduction, handleRenewalOpen, handleRental2TransferOpen, handleCopyOpen, handleEditOpen, handleAfterSaleOpen, handleAfterSaleHistoryOpen, handleManualTrackingOpen, handleShipOpen, handleGenerateOutboundOpen, handleAfterSaleInboundOpen, handleDeleteConfirm, can, ORDER_SOURCE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, ORDER_ATTRIBUTE_MAP, ORDER_STATUS_MAP]);
+  ], [handleDetail, handleViewOutbound, handleIntroduction, handleRenewalOpen, handleRental2TransferOpen, handleCopyOpen, handleEditOpen, handleManualTrackingOpen, handleShipOpen, handleGenerateOutboundOpen, handleAfterSaleInboundOpen, can, ORDER_SOURCE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, ORDER_ATTRIBUTE_MAP, ORDER_STATUS_MAP]);
 
   const displayRecords = orders.getPageRecords(orders.currentPage);
   const pendingCustomerArchives = displayRecords.filter(record => record.customerArchiveRequested && !record.customerId && record.customerLinkStatus !== 'ignored');
@@ -2438,6 +2211,8 @@ export function Orders() {
         </div>
       </div>
 
+      {returnOrder && <SaleReturnDialog order={returnOrder} onClose={() => setReturnOrder(null)} onChanged={() => { void orders.fetchRecords(null, orders.filters); }} />}
+
       {/* 筛选栏 */}
       <div className="glass-card p-4 order-filter-panel">
         {(filters.orderId || filters.outboundRecordId) && (
@@ -2486,6 +2261,11 @@ export function Orders() {
 
         {showMoreFilters && (
           <div className="flex flex-wrap gap-3 items-end mt-3 pt-3 border-t border-dashed border-gray-200">
+            <div>
+              <label className="block text-xs text-gray-500 mb-1">撤销状态</label>
+              <Select value={filters.cancellationState || 'current'} onChange={v => setFilters(prev => ({ ...prev, cancellationState: String(v) }))}
+                options={[{ label: '当前订单', value: 'current' }, { label: '已撤销', value: 'cancelled' }, { label: '撤销中', value: 'cancelling' }, { label: '全部历史', value: 'all' }]} />
+            </div>
             <div className="w-40">
               <label className="block text-xs text-gray-500 mb-1">序号</label>
               <Input type="number" placeholder="请输入序号" value={filters.serialNumber || ''}
@@ -2538,7 +2318,7 @@ export function Orders() {
             stripe
             rowClassName={({ row }: { row: OrderRecord }) => {
               const isUnreceived = hasUnreceivedPayment(row);
-              const isUnreturned = row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit';
+              const isUnreturned = !row.afterSaleCaseId && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
               return (isUnreceived || isUnreturned) ? 'order-row-unreceived' : '';
             }}
           />
@@ -2618,6 +2398,9 @@ export function Orders() {
         footer={<Button onClick={() => setDetailVisible(false)}>关闭</Button>}>
         {currentRecord && (
           <div className="space-y-2 text-sm">
+            {canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货登记</Button>}
+            {currentRecord.cancellationState && currentRecord.cancellationState !== 'active' && <DetailRow label="撤销状态" value={currentRecord.cancellationState === 'cancelled' ? '已撤销' : '撤销中'} />}
+            {can('orders:cancel') && <Button variant="outline" onClick={() => { setDetailVisible(false); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
             <DetailRow label="序号" value={currentRecord.serialNumber} />
             <DetailRow label="日期" value={formatDate(currentRecord.date, false)} />
             <DetailRow label="订单来源" value={getDictLabel(ORDER_SOURCE_MAP, currentRecord.orderSource)} />
@@ -2746,7 +2529,7 @@ export function Orders() {
                 ? <StatusPill theme={status.theme} label={status.label} />
                 : <StatusPill theme="success" label="已出库" />;
             })()} />
-            <DetailRow label="出库时间" value={formatDate(outboundDetail.outboundDate, false)} />
+            <DetailRow label="出库时间" value={formatDate(outboundDetail.outboundDate, 'record')} />
             <DetailRow label="收件人" value={outboundDetail.consignee || outboundDetail.customerName || '-'} />
             {outboundDetail.shippingMethod && <DetailRow label="快递方式" value={getDictLabel(SHIPPING_FEE_MAP, outboundDetail.shippingMethod)} />}
             <DetailRow label="快递单号" value={outboundDetail.trackingNumber || '-'} />
@@ -2788,7 +2571,7 @@ export function Orders() {
                   className="w-full border border-gray-200 rounded-lg p-3 hover:border-blue-400 hover:bg-blue-50/40"
                 >
                   <div className="grid grid-cols-1 gap-1 text-sm text-gray-800">
-                    <div><span className="text-gray-400">发货时间：</span>{formatDate(record.outboundDate, false) || '-'}</div>
+                    <div><span className="text-gray-400">发货时间：</span>{formatDate(record.outboundDate, 'record')}</div>
                     <div><span className="text-gray-400">客户名称：</span>{record.customerName || '-'}</div>
                     <div><span className="text-gray-400">发货单号：</span>{record.trackingNumber || '-'}</div>
                     <div><span className="text-gray-400">手机型号：</span>{formatPhoneModels(record.phoneModels)}</div>
@@ -2837,7 +2620,7 @@ export function Orders() {
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
             <div><span className="text-gray-400">订单客户：</span><span className="text-gray-800">{shipTarget?.customerName || '-'}</span></div>
             <div><span className="text-gray-400">收件人：</span><span className="text-gray-800">{shipTarget?.consignee || '-'}</span></div>
-            <div><span className="text-gray-400">发货时间：</span><span className="text-gray-800">{selectedShipRecord ? formatDate(selectedShipRecord.outboundDate, false) : '-'}</span></div>
+            <div><span className="text-gray-400">发货时间：</span><span className="text-gray-800">{selectedShipRecord ? formatDate(selectedShipRecord.outboundDate, 'record') : '-'}</span></div>
             <div><span className="text-gray-400">发货客户：</span><span className="text-gray-800">{selectedShipRecord?.customerName || '-'}</span></div>
             <div><span className="text-gray-400">快递单号：</span><span className="font-medium text-gray-900">{selectedShipRecord?.trackingNumber || '-'}</span></div>
             <div><span className="text-gray-400">手机型号：</span><span className="text-gray-800">{formatPhoneModels(selectedShipRecord?.phoneModels)}</span></div>
@@ -3016,7 +2799,7 @@ export function Orders() {
                   className="w-full border border-gray-200 rounded-lg p-3 hover:border-blue-400 hover:bg-blue-50/40"
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1 text-sm text-gray-800">
-                    <div><span className="text-gray-400">入库日期：</span>{formatDate(record.inboundDate, false) || '-'}</div>
+                    <div><span className="text-gray-400">入库时间：</span>{formatDate(record.inboundDate, 'record')}</div>
                     <div><span className="text-gray-400">客户名称：</span>{record.customerName || '-'}</div>
                     <div><span className="text-gray-400">渠道类型：</span>{dictionaries.getLabel(DICT_CODES.channelType, record.type)}</div>
                     <div><span className="text-gray-400">渠道名称：</span>{record.shopName || '-'}</div>
@@ -3047,105 +2830,6 @@ export function Orders() {
         </div>
       </Dialog>
 
-      {/* 从租赁2原订单生成售后订单 */}
-      <Dialog
-        header="生成售后订单"
-        visible={afterSaleVisible}
-        onClose={handleAfterSaleRequestClose}
-        width="820px"
-        footer={(
-          <div className="flex justify-end gap-2">
-            <Button disabled={afterSaleSaving} onClick={handleAfterSaleRequestClose}>取消</Button>
-            <Button theme="primary" loading={afterSaleSaving} onClick={handleAfterSaleSave}>生成售后订单</Button>
-          </div>
-        )}
-      >
-        {afterSaleTarget && (
-          <AfterSaleOrderForm
-            source={afterSaleTarget}
-            form={afterSaleForm}
-            onChange={setAfterSaleForm}
-            onProductsChange={handleAfterSaleProductsChange}
-            outboundDecision={afterSaleOutboundDecision}
-            onOutboundDecisionChange={handleAfterSaleOutboundDecisionChange}
-            autoOutbound={afterSaleAutoOutbound}
-            onAutoOutboundChange={setAfterSaleAutoOutbound}
-            productModelBrands={productModels.brands}
-            productModelLoading={productModels.loading}
-            productModelLoadError={productModels.loadError}
-            shippingFeeOptions={SHIPPING_FEE_OPTIONS}
-          />
-        )}
-      </Dialog>
-
-      {/* 原订单关联的售后记录 */}
-      <Dialog
-        header="售后记录"
-        visible={afterSaleHistoryVisible}
-        onClose={() => { setAfterSaleHistoryVisible(false); setAfterSaleHistoryRecords([]); }}
-        width="720px"
-        footer={<Button onClick={() => { setAfterSaleHistoryVisible(false); setAfterSaleHistoryRecords([]); }}>关闭</Button>}
-      >
-        <div className="space-y-4">
-          <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
-            <div><span className="text-gray-400">原订单序号：</span>{afterSaleHistorySource?.serialNumber || '-'}</div>
-            <div className="mt-1"><span className="text-gray-400">网店订单号：</span>{afterSaleHistorySource?.onlineOrderNumber || '-'}</div>
-            <div className="mt-1"><span className="text-gray-400">客户名称：</span>{afterSaleHistorySource?.customerName || '-'}</div>
-          </div>
-          {afterSaleHistoryLoading ? (
-            <div className="py-10 text-center text-gray-400">正在查询售后记录...</div>
-          ) : afterSaleHistoryRecords.length === 0 ? (
-            <div className="py-10 text-center text-gray-400">该订单暂未生成售后订单</div>
-          ) : (
-            <div className="max-h-[460px] space-y-2 overflow-auto">
-              {afterSaleHistoryRecords.map(record => (
-                <div key={record._id} className="rounded-lg border border-gray-200 p-3">
-                  <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm md:grid-cols-2">
-                    <div><span className="text-gray-400">售后序号：</span>{record.serialNumber || '-'}</div>
-                    <div><span className="text-gray-400">创建日期：</span>{formatDate(record.date, false) || '-'}</div>
-                    <div><span className="text-gray-400">订单状态：</span>{getDictLabel(ORDER_STATUS_MAP, record.status) || '-'}</div>
-                    <div><span className="text-gray-400">收货人：</span>{record.consignee || '-'}</div>
-                    <div className="md:col-span-2">
-                      <span className="text-gray-400">售后货品：</span>
-                      {getOrderProducts(record).map(item => `${getProductLabel(item.productName)} ${item.specification || ''} × ${item.quantity}`).join('；') || '-'}
-                    </div>
-                    {record.customerRemark && <div className="md:col-span-2"><span className="text-gray-400">备注：</span>{record.customerRemark}</div>}
-                  </div>
-                  <div className="mt-2 flex justify-end">
-                    <Button
-                      size="small"
-                      variant="text"
-                      theme="primary"
-                      onClick={() => {
-                        setAfterSaleHistoryVisible(false);
-                        handleDetail(record);
-                      }}
-                    >
-                      查看详情
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </Dialog>
-
-      {/* 关闭售后确认表单 */}
-      <Dialog
-        header="提示"
-        visible={afterSaleCloseConfirmVisible}
-        onClose={() => setAfterSaleCloseConfirmVisible(false)}
-        width="420px"
-        footer={(
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => setAfterSaleCloseConfirmVisible(false)}>继续填写</Button>
-            <Button theme="danger" onClick={resetAfterSaleDialog}>确认关闭</Button>
-          </div>
-        )}
-      >
-        <p className="text-gray-600">确定要关闭吗？已调整的售后信息将不会保存。</p>
-      </Dialog>
 
       {/* 导入预览弹窗 */}
       <Dialog
@@ -3241,6 +2925,7 @@ export function Orders() {
         )}
         <AddOrderWizard
           step={addStep}
+          renewalDraft={!!addRenewalSource}
           archivePlan={archivePlan}
           form={addForm}
           attachFiles={addAttachFiles}
@@ -3345,23 +3030,18 @@ export function Orders() {
         </div>
       </Dialog>
 
-      {/* 删除确认弹窗 */}
-      <Dialog
-        header="确认删除"
-        visible={deleteConfirmVisible}
-        onClose={() => { setDeleteConfirmVisible(false); setDeleteTarget(null); }}
-        width="420px"
-        footer={
-          <div className="flex justify-end gap-2">
-            <Button onClick={() => { setDeleteConfirmVisible(false); setDeleteTarget(null); }}>取消</Button>
-            <Button theme="danger" loading={deleting} onClick={handleDeleteExec}>确认删除</Button>
-          </div>
-        }
-      >
-        <p className="text-gray-600">
-          确定要删除客户 <span className="font-medium text-gray-900">{deleteTarget?.customerName}</span> 的订单吗？此操作不可撤销。
-        </p>
-      </Dialog>
+      {cancelTarget && <OrderCancellationDialog key={cancelTarget._id} order={cancelTarget}
+        onClose={() => setCancelTarget(null)} onComplete={() => {
+          setSelectedRowKeys([]);
+          void orders.fetchRecords(null, orders.filters);
+        }}
+        viewOutbound={id => { setCancelTarget(null); void handleViewOutbound({ ...cancelTarget, outboundRecordId: id }); }}
+        viewOrder={async id => {
+          const result = await callFunction<{ success: boolean; data: OrderRecord[] }>('queryOrders', { data: { orderId: id } }).catch(() => null);
+          if (!result?.data?.[0]) { MessagePlugin.warning('未找到关联订单'); return; }
+          setCancelTarget(null);
+          handleDetail(result.data[0]);
+        }} />}
 
       {/* 关闭新增订单确认弹窗 */}
       <Dialog
@@ -3535,268 +3215,13 @@ export function Orders() {
   );
 }
 
-function AfterSaleOrderForm({
-  source,
-  form,
-  onChange,
-  onProductsChange,
-  outboundDecision,
-  onOutboundDecisionChange,
-  autoOutbound,
-  onAutoOutboundChange,
-  productModelBrands,
-  productModelLoading,
-  productModelLoadError,
-  shippingFeeOptions,
-}: {
-  source: OrderRecord;
-  form: AfterSaleFormData;
-  onChange: React.Dispatch<React.SetStateAction<AfterSaleFormData>>;
-  onProductsChange: (products: ProductItem[]) => void;
-  outboundDecision: boolean | null;
-  onOutboundDecisionChange: (value: boolean) => void;
-  autoOutbound: AutoOutboundOption;
-  onAutoOutboundChange: (value: AutoOutboundOption) => void;
-  productModelBrands: PhoneBrand[];
-  productModelLoading: boolean;
-  productModelLoadError: string;
-  shippingFeeOptions: Array<{ label: string; value: string }>;
-}) {
-  const runtimeBrandMap = useMemo(() => Object.fromEntries(
-    productModelBrands
-      .filter(brand => brand.enabled !== false)
-      .map(brand => [brand.brand, brand])
-  ) as Record<string, PhoneBrand>, [productModelBrands]);
-
-  const brandOptions = useMemo(() => [
-    PLACEHOLDER_OPTION,
-    ...productModelBrands
-      .filter(brand => brand.enabled !== false)
-      .sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.brand.localeCompare(b.brand, 'zh-CN'))
-      .map(brand => ({ label: getBrandLabel(brand.brand), value: brand.brand })),
-  ], [productModelBrands]);
-
-  const getProductOptions = useCallback((brand: string) => [
-    PLACEHOLDER_OPTION,
-    ...(runtimeBrandMap[brand]?.products || [])
-      .filter(product => product.enabled !== false)
-      .sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.name.localeCompare(b.name, 'zh-CN'))
-      .map(product => ({ label: getProductLabel(product.name), value: product.name })),
-  ], [runtimeBrandMap]);
-
-  const getSpecOptions = useCallback((brand: string, productName: string) => [
-    PLACEHOLDER_OPTION,
-    ...(runtimeBrandMap[brand]?.products || [])
-      .find(product => product.name === productName)?.specs
-      ?.filter(spec => spec.enabled !== false)
-      .sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.name.localeCompare(b.name, 'zh-CN'))
-      .map(spec => ({ label: spec.name, value: spec.name })) || [],
-  ], [runtimeBrandMap]);
-
-  const updateProduct = useCallback((index: number, patch: Partial<ProductItem>) => {
-    onProductsChange(form.products.map((product, itemIndex) => itemIndex === index
-      ? { ...product, ...patch, unitPrice: 0, amount: 0 }
-      : product));
-  }, [form.products, onProductsChange]);
-
-  const virtualOnly = isVirtualProductOrder(form.products);
-  const outboundComplete = hasCompleteOutboundDetails(form);
-
-  return (
-    <div className="max-h-[68vh] space-y-5 overflow-y-auto pr-1">
-      <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-sm text-gray-700">
-        <div className="grid grid-cols-1 gap-x-4 gap-y-1 md:grid-cols-2">
-          <div><span className="text-gray-400">原订单序号：</span>{source.serialNumber || '-'}</div>
-          <div><span className="text-gray-400">网店订单号：</span>{source.onlineOrderNumber || '-'}</div>
-          <div><span className="text-gray-400">客户名称：</span>{source.customerName || '-'}</div>
-          <div><span className="text-gray-400">销售人员：</span>{source.salesperson || '-'}</div>
-          <div className="md:col-span-2">
-            <span className="text-gray-400">原订单货品：</span>
-            {getOrderProducts(source).map(item => `${getProductLabel(item.productName)} ${item.specification || ''} × ${item.quantity}`).join('；') || '-'}
-          </div>
-        </div>
-      </div>
-
-      <section>
-        <div className="mb-2 flex items-center justify-between">
-          <div>
-            <h4 className="text-sm font-medium text-gray-800">售后货品</h4>
-            <p className="mt-0.5 text-xs text-gray-400">可以从完整货品目录更换或新增型号；售后订单金额固定为 0。</p>
-          </div>
-          <Button
-            size="small"
-            variant="outline"
-            icon={<Plus size={14} />}
-            onClick={() => onProductsChange([...form.products, { ...EMPTY_PRODUCT }])}
-          >
-            添加货品
-          </Button>
-        </div>
-        {productModelLoading && <div className="mb-2 text-xs text-gray-400">正在加载货品目录...</div>}
-        {productModelLoadError && <div className="mb-2 text-xs text-red-500">{productModelLoadError}</div>}
-        <div className="space-y-3">
-          {form.products.map((product, index) => (
-            <div key={index} className="rounded-lg border border-gray-200 p-3">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-medium text-gray-500">货品 {index + 1}</span>
-                <Button
-                  size="small"
-                  variant="text"
-                  theme="danger"
-                  icon={<Trash2 size={14} />}
-                  onClick={() => onProductsChange(form.products.filter((_, itemIndex) => itemIndex !== index))}
-                >
-                  删除
-                </Button>
-              </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                <div>
-                  <label className="mb-1 block text-xs text-gray-500">品牌 <span className="text-red-500">*</span></label>
-                  <Select
-                    value={product.brand || ''}
-                    options={brandOptions}
-                    onChange={value => updateProduct(index, { brand: value as string, productName: '', specification: '' })}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-gray-500">货品名称 <span className="text-red-500">*</span></label>
-                  <Select
-                    value={product.productName || ''}
-                    options={getProductOptions(product.brand)}
-                    disabled={!product.brand}
-                    onChange={value => updateProduct(index, { productName: value as string, specification: '' })}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-gray-500">规格 <span className="text-red-500">*</span></label>
-                  <Select
-                    value={product.specification || ''}
-                    options={getSpecOptions(product.brand, product.productName)}
-                    disabled={!product.productName}
-                    onChange={value => updateProduct(index, { specification: value as string })}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-gray-500">数量 <span className="text-red-500">*</span></label>
-                  <Input
-                    type="number"
-                    value={product.quantity ? String(product.quantity) : ''}
-                    onChange={value => updateProduct(index, { quantity: Number(value) || 0 })}
-                  />
-                </div>
-              </div>
-            </div>
-          ))}
-          {form.products.length === 0 && (
-            <div className="rounded-lg border border-dashed border-gray-300 py-8 text-center text-sm text-gray-400">请添加至少一条售后货品</div>
-          )}
-        </div>
-      </section>
-
-      <section className="border-t border-gray-100 pt-4">
-        <h4 className="text-sm font-medium text-gray-800">是否需要出库 <span className="text-red-500">*</span></h4>
-        {virtualOnly ? (
-          <div className="mt-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-500">虚拟货品订单固定为无需出库</div>
-        ) : (
-          <div className="mt-2 flex gap-2">
-            <Button
-              theme={outboundDecision === true ? 'primary' : 'default'}
-              variant={outboundDecision === true ? 'base' : 'outline'}
-              onClick={() => onOutboundDecisionChange(true)}
-            >
-              需要出库
-            </Button>
-            <Button
-              theme={outboundDecision === false ? 'primary' : 'default'}
-              variant={outboundDecision === false ? 'base' : 'outline'}
-              onClick={() => onOutboundDecisionChange(false)}
-            >
-              无需出库
-            </Button>
-          </div>
-        )}
-
-        {!virtualOnly && outboundDecision === true && (
-          <div className="mt-4 space-y-3 rounded-lg border border-gray-200 p-3">
-            <div>
-              <label className="mb-1 block text-xs text-gray-500">快递方式 <span className="text-red-500">*</span></label>
-              <Select
-                value={form.shippingFee || ''}
-                options={shippingFeeOptions}
-                onChange={value => onChange(prev => ({
-                  ...prev,
-                  shippingFee: value as string,
-                  ...(normalizeShippingFeeValue(value as string) === 'pickup'
-                    ? { consignee: '', consigneePhone: '', consigneeAddress: '' }
-                    : {}),
-                }))}
-              />
-            </div>
-
-            {normalizeShippingFeeValue(form.shippingFee) === 'pickup' ? (
-              <div className="rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700">
-                客户自提，无需填写收货人、电话和地址。
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs text-gray-500">收货人 <span className="text-red-500">*</span></label>
-                  <Input value={form.consignee} onChange={value => onChange(prev => ({ ...prev, consignee: value as string }))} />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs text-gray-500">收货人电话 <span className="text-red-500">*</span></label>
-                  <Input value={form.consigneePhone} onChange={value => onChange(prev => ({ ...prev, consigneePhone: value as string }))} />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="mb-1 block text-xs text-gray-500">收货人地址 <span className="text-red-500">*</span></label>
-                  <Input value={form.consigneeAddress} onChange={value => onChange(prev => ({ ...prev, consigneeAddress: value as string }))} />
-                </div>
-              </div>
-            )}
-
-            {outboundComplete && (
-              <div className="border-t border-gray-100 pt-3">
-                <div className="text-sm font-medium text-gray-700">是否自动生成出库单 <span className="text-red-500">*</span></div>
-                <div className="mt-2 flex gap-2">
-                  <Button
-                    theme={autoOutbound.enabled === true ? 'primary' : 'default'}
-                    variant={autoOutbound.enabled === true ? 'base' : 'outline'}
-                    onClick={() => onAutoOutboundChange({ enabled: true })}
-                  >
-                    自动生成
-                  </Button>
-                  <Button
-                    theme={autoOutbound.enabled === false ? 'primary' : 'default'}
-                    variant={autoOutbound.enabled === false ? 'base' : 'outline'}
-                    onClick={() => onAutoOutboundChange({ enabled: false })}
-                  >
-                    暂不生成
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      <section className="border-t border-gray-100 pt-4">
-        <label className="mb-1 block text-xs text-gray-500">客服备注</label>
-        <Textarea
-          placeholder="填写本次售后说明（选填）"
-          value={form.customerRemark}
-          onChange={value => onChange(prev => ({ ...prev, customerRemark: value as string }))}
-        />
-      </section>
-    </div>
-  );
-}
-
 /** 新增订单 6 步向导 */
 function AddOrderWizard({
-  step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan,
+  step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft,
 }: {
   step: number;
   archivePlan?: OrderCustomerArchivePlan;
+  renewalDraft?: boolean;
   form: OrderFormData;
   attachFiles: File[];
   attachInputRef: React.RefObject<HTMLInputElement>;
@@ -3942,6 +3367,7 @@ function AddOrderWizard({
     for (const p of form.products) {
       if (p.brand && !cache[p.brand]) {
         let products = getCatalogProductsByBrand(p.brand);
+        if (['rental2', '租赁2'].includes(form.orderAttribute)) products = products.filter(name => name !== '续期租金');
         // 虚拟产品/无 品牌下根据订单类型过滤（仅租赁1生效）
         if ((p.brand === '虚拟产品' || p.brand === '无') && form.orderAttribute === 'rental1' && form.orderType && ORDER_TYPE_VIRTUAL_PRODUCTS[form.orderType]) {
           const allowed = new Set(ORDER_TYPE_VIRTUAL_PRODUCTS[form.orderType]!);
@@ -4127,11 +3553,14 @@ function AddOrderWizard({
             </div>
             <div>
               <label className="block text-xs text-gray-500 mb-1">订单属性 <span className="text-red-500">*</span></label>
-              <Select placeholder="请选择" value={form.orderAttribute || ''} onChange={val => {
+              <Select placeholder="请选择" disabled={renewalDraft} value={form.orderAttribute || ''} onChange={val => {
                 const newAttribute = val as string;
                 onChange(prev => {
                   const updated = { ...prev, orderAttribute: newAttribute };
-                  updated.products = clearHiddenProductPaymentFields({ ...updated, products: prev.products });
+                  if (['rental2', '租赁2'].includes(newAttribute)) {
+                    updated.products = prev.products.map(p => p.productName === '续期租金' ? { ...EMPTY_PRODUCT, brand: p.brand } : p);
+                  }
+                  updated.products = clearHiddenProductPaymentFields(updated);
                   return updated;
                 });
               }} options={ORDER_ATTRIBUTE_OPTIONS} />

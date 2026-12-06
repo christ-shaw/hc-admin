@@ -38,13 +38,39 @@ const {
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
 const db = cloud.database();
-const customerOrders = require('./customer/orderIngestion').createOrderIngestion(db);
+const afterSaleHash = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);
+async function afterSaleGet(store, collection, id) {
+  if (!id) return null;
+  try { const result = await store.collection(collection).doc(id).get(); return result.data || null; }
+  catch (error) {
+    if (/document.*(not exist|does not exist|not found)|DATABASE_DOCUMENT_NOT_EXIST/i.test(error.message || '')) return null;
+    throw error;
+  }
+}
+async function afterSaleTransaction(db, run) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tx = await db.startTransaction();
+    try { const result = await run(tx); await tx.commit(); return result; }
+    catch (error) {
+      await tx.rollback().catch(() => {});
+      if (attempt < 2 && /conflict|transaction|duplicate|already exist/i.test(error.message || '')) continue;
+      throw error;
+    }
+  }
+}
+
+const { createOrderIngestion } = require('./customer/orderIngestion');
+const { claimFinancialSources } = require('./orderFinance');
+const customerOrders = createOrderIngestion(db);
 // Used only after the existing server-side API token validation succeeds.
 const customerActor = Object.freeze({ id: 'service:hc-order-assist' });
 async function saveCustomerOrder(orderDoc) {
   const prepared = await customerOrders.prepareOrder(orderDoc, customerActor);
   Object.assign(orderDoc, prepared);
-  const saved = await db.collection('orders').add({ data: orderDoc });
+  const saved = await afterSaleTransaction(db, async tx => {
+    await claimFinancialSources(db, tx, orderDoc);
+    return tx.collection('orders').add({ data: orderDoc });
+  });
   await customerOrders.ingestOrder(saved._id, customerActor);
   return saved;
 }
@@ -231,18 +257,18 @@ async function queryFirst(collectionName, condition) {
 async function findOutboundForOrder(orderDoc) {
   if (!orderDoc) return null;
 
-  const direct = await getDocById(OUTBOUND_COLLECTION, String(orderDoc.outboundRecordId || '').trim());
-  if (direct) return direct;
+  const direct = await getDocById(OUTBOUND_COLLECTION, String(orderDoc.outboundRecordId || orderDoc.linkedOutboundId || '').trim());
+  if (direct && direct.outboundStatus !== 'cancelled') return direct;
 
   const orderId = String(orderDoc._id || '').trim();
   if (orderId) {
-    const byOrderIds = await queryFirst(OUTBOUND_COLLECTION, { orderIds: _.in([orderId]) });
+    const byOrderIds = await queryFirst(OUTBOUND_COLLECTION, { orderIds: _.in([orderId]), outboundStatus: _.neq('cancelled') });
     if (byOrderIds) return byOrderIds;
   }
 
   const trackingNumber = String(orderDoc.trackingNumber || '').trim();
   if (trackingNumber) {
-    const byTracking = await queryFirst(OUTBOUND_COLLECTION, { trackingNumber });
+    const byTracking = await queryFirst(OUTBOUND_COLLECTION, { trackingNumber, outboundStatus: _.neq('cancelled') });
     if (byTracking) return byTracking;
   }
 
@@ -309,6 +335,7 @@ function getDictLabel(map, value) {
 
 function mapIntroductionOrder(order) {
   return {
+    cancellationState: order.cancellationState || 'active',
     orderId: order._id || '',
     orderDate: String(order.date || '').trim() || '-',
     orderSource: getDictLabel(ORDER_SOURCE_MAP, order.orderSource),
@@ -326,29 +353,35 @@ function isPendingShipment(order) {
 }
 
 // 序号自增（复刻 getAndIncrementCounter 的事务逻辑，集合 system_counters）
+async function allocateOrderSerial(transaction) {
+  let currentValue = 0;
+  let docExists = true;
+  try {
+    const result = await transaction.collection(COUNTER_COLLECTION).doc(ORDER_SERIAL_COUNTER).get();
+    docExists = !!result.data;
+    currentValue = result.data?.value || 0;
+  } catch (err) {
+    if (/document.*(?:not exist|not found)|DATABASE_DOCUMENT_NOT_EXIST/i.test(err.message || '')) { docExists = false; currentValue = 0; } else { throw err; }
+  }
+  const newValue = currentValue + 1;
+  if (docExists) {
+    await transaction.collection(COUNTER_COLLECTION).doc(ORDER_SERIAL_COUNTER).update({
+      data: { value: newValue, updatedAt: db.serverDate() },
+    });
+  } else {
+    await transaction.collection(COUNTER_COLLECTION).add({
+      data: { _id: ORDER_SERIAL_COUNTER, value: newValue, updatedAt: db.serverDate() },
+    });
+  }
+  return newValue;
+}
+
 async function getNextSerialNumber() {
   const MAX_RETRY = 3;
   for (let attempt = 1; attempt <= MAX_RETRY; attempt++) {
     const transaction = await db.startTransaction();
     try {
-      let currentValue = 0;
-      let docExists = true;
-      try {
-        const result = await transaction.collection(COUNTER_COLLECTION).doc(ORDER_SERIAL_COUNTER).get();
-        currentValue = (result.data && result.data.value) || 0;
-      } catch (err) {
-        if (isNotFound(err)) { docExists = false; currentValue = 0; } else { throw err; }
-      }
-      const newValue = currentValue + 1;
-      if (docExists) {
-        await transaction.collection(COUNTER_COLLECTION).doc(ORDER_SERIAL_COUNTER).update({
-          data: { value: newValue, updatedAt: db.serverDate() },
-        });
-      } else {
-        await transaction.collection(COUNTER_COLLECTION).add({
-          data: { _id: ORDER_SERIAL_COUNTER, value: newValue, updatedAt: db.serverDate() },
-        });
-      }
+      const newValue = await allocateOrderSerial(transaction);
       await transaction.commit();
       return newValue;
     } catch (err) {
@@ -526,6 +559,7 @@ async function verifySuccessfulImport(sourceOrderNo) {
       const order = orderResult.data || null;
       if (
         order
+        && (!order.cancellationState || order.cancellationState === 'active')
         && order.importSource === 'hc-order-assist'
         && String(order.onlineOrderNumber || '').trim() === sourceOrderNo
       ) return { logId: log._id, orderId: order._id || log.createdOrderId };
@@ -811,6 +845,7 @@ function mapToAfterSaleOrder(order, items, serialNumber, now) {
 
 async function createAfterSaleOrder(payload) {
   const order = (payload && payload.order) || {};
+  if (payload?.afterSaleApplication) return fail(422, 'INVALID_FIELD', '请从租赁2原订单登记退货');
   const autoOutbound = (payload && payload.autoOutbound) || null;
   const requestId = String(order.afterSaleRequestId || '').trim();
   const required = REQUIRED_ORDER_FIELDS.concat(['orderPerson', 'afterSaleRequestId', 'remark']);
@@ -822,6 +857,11 @@ async function createAfterSaleOrder(payload) {
     return fail(422, 'INVALID_FIELD', `salesChannel 非法: ${order.salesChannel}`);
   }
 
+  const rawItems = Array.isArray(order.items) && order.items.length ? order.items : [order];
+  if (rawItems.some(item => {
+    const value = item.quantity === undefined ? item.goodsQuantity : item.quantity;
+    return value !== undefined && (!Number.isSafeInteger(Number(value)) || Number(value) <= 0);
+  })) return fail(422, 'INVALID_FIELD', '售后数量必须为正整数');
   const items = normalizeItems(order);
   for (let i = 0; i < items.length; i++) {
     const missingItem = REQUIRED_ITEM_FIELDS.filter((field) => !items[i][field]);
@@ -834,32 +874,68 @@ async function createAfterSaleOrder(payload) {
     return fail(422, 'INVALID_FIELD', '货品明细存在重复的 sourceOrderItemNo');
   }
 
+  const sourcePlatform = String(payload.source || 'zanchenzu').trim();
+  if (!['zanchenzu', 'rrzu'].includes(sourcePlatform) || requestId.length > 100) return fail(422, 'INVALID_FIELD', '售后来源或请求标识无效');
+  if (items.some(item => !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity) <= 0)) return fail(422, 'INVALID_FIELD', '售后数量必须为正整数');
+  const digestParts = [sourcePlatform, order.salesChannel, order.sourceOrderNo, order.orderPerson, order.recipient, order.recipientPhone, order.recipientAddress, order.remark, items, autoOutbound];
+  const digest = afterSaleHash(digestParts);
   try {
+    // Read legacy IDs before using the new scoped deterministic ID. Never recreate an old request.
     const existingRes = await db.collection(ORDERS_COLLECTION)
-      .where({ importSource: 'hc-order-assist-after-sale', afterSaleRequestId: requestId })
-      .limit(1)
-      .get();
-    const existing = (existingRes.data || [])[0];
-    if (existing) {
-      return ok('DUPLICATED', '售后服务订单已存在', { orderId: existing._id, duplicated: true });
-    }
-
-    const now = db.serverDate();
-    const serialNumber = await getNextSerialNumber();
-    const orderDoc = mapToAfterSaleOrder(order, items, serialNumber, now);
-    const addRes = await saveCustomerOrder(orderDoc);
-    const outboundSync = await syncOutboundAfterImport({
-      orderId: addRes._id,
-      orderDoc,
-      appendedProducts: [],
-      autoOutbound,
-      now,
+      .where({ importSource: 'hc-order-assist-after-sale', afterSaleRequestId: requestId }).limit(100).get();
+    if ((existingRes.data || []).length >= 100) throw new Error('历史请求记录过多，请先核实重复记录');
+    const candidates = (existingRes.data || []).filter(row => row.salesChannel === order.salesChannel
+      && row.onlineOrderNumber === order.sourceOrderNo && (!row.sourcePlatform || row.sourcePlatform === sourcePlatform));
+    if (candidates.length > 1) throw new Error('发现多条历史重复售后，请在后台核实后重试');
+    const old = candidates[0];
+    const orderId = old ? old._id : `asp_${afterSaleHash([sourcePlatform, order.salesChannel, requestId])}`;
+    const serialNumber = old ? old.serialNumber : await getNextSerialNumber();
+    const saved = await afterSaleTransaction(db, async tx => {
+      let record = await afterSaleGet(tx, ORDERS_COLLECTION, orderId);
+      const duplicated = !!record;
+      if (record) {
+        if (record.afterSalePayloadDigest && record.afterSalePayloadDigest !== digest) throw new Error('同一售后请求内容冲突');
+        if (record.onlineOrderNumber !== order.sourceOrderNo || record.salesChannel !== order.salesChannel) throw new Error('售后请求来源冲突');
+      } else {
+        record = { ...mapToAfterSaleOrder(order, items, serialNumber, db.serverDate()), _id: orderId, sourcePlatform, afterSalePayloadDigest: digest };
+        Object.assign(record, await customerOrders.prepareOrder(record, customerActor, tx));
+        await tx.collection(ORDERS_COLLECTION).add({ data: record });
+      }
+      return { orderId, duplicated };
     });
-    return ok('CREATED', '售后服务订单创建成功', { orderId: addRes._id, ...outboundSync });
+    await customerOrders.ingestOrder(orderId, customerActor).catch(error => console.error('[afterSale] 客户关联待补全', error));
+    // Repeated requests repair an absent outbound without creating another order or outbound.
+    const outboundSync = await syncAfterSaleOutbound(orderId, autoOutbound);
+    return ok(saved.duplicated ? 'DUPLICATED' : 'CREATED', '售后订单已受理', { ...saved, ...outboundSync });
   } catch (err) {
     console.error('[importOrderFromAssist] 创建售后服务订单失败:', err);
     return fail(500, 'INTERNAL_ERROR', err.message || '创建售后服务订单失败');
   }
+}
+
+async function syncAfterSaleOutbound(orderId, autoOutbound) {
+  try {
+    return await afterSaleTransaction(db, async tx => {
+      const order = await afterSaleGet(tx, ORDERS_COLLECTION, orderId);
+      if (!order) throw new Error('售后订单不存在');
+      if (order.cancellationState && order.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
+      if (order.outboundRecordId) return { outboundSync: 'none', outboundId: order.outboundRecordId };
+      if (!autoOutbound || !autoOutbound.enabled || order.needsOutbound === false) return { outboundSync: 'none', outboundId: '' };
+      const phoneModels = productsToPhoneModels(order.products || [], []);
+      if (!phoneModels.length) return { outboundSync: 'none', outboundId: '' };
+      const outboundId = `aso_${afterSaleHash(orderId)}`;
+      const existing = await afterSaleGet(tx, OUTBOUND_COLLECTION, outboundId);
+      if (!existing) await tx.collection(OUTBOUND_COLLECTION).add({ data: {
+        _id: outboundId, customerName: order.customerName || '', outboundStatus: 'pending', source: 'order', orderIds: [orderId],
+        shippingMethod: normalizeShippingMethod(autoOutbound.shippingMethod), remark: order.customerRemark || '',
+        salesperson: order.salesperson || '', consignee: order.consignee || '', consigneePhone: order.consigneePhone || '',
+        consigneeAddress: order.consigneeAddress || '', phoneModels, outboundDate: todayInBeijing(), trackingNumber: '', phonePhotos: [],
+        createTime: db.serverDate(),
+      } });
+      await tx.collection(ORDERS_COLLECTION).doc(orderId).update({ data: { outboundRecordId: outboundId } });
+      return { outboundSync: existing ? 'none' : 'created', outboundId };
+    });
+  } catch (error) { return { outboundSync: 'failed', outboundId: '', outboundError: error.message }; }
 }
 
 function getRenewalAttachmentExtension(fileName, contentType) {
@@ -999,6 +1075,14 @@ async function createRenewalOrder(payload) {
       });
     }
 
+    // Older Assist clients identify the source by channel and platform order number.
+    const sourceKey = { onlineOrderNumber: sourceOrderNo, salesChannel, orderType: _.in(['newBusiness', '新增业务']) };
+    const salesSource = await queryFirst(ORDERS_COLLECTION, { ...sourceKey, orderAttribute: _.in(['rental2', '租赁2']) });
+    if (['rental2', '租赁2'].includes(order.orderAttribute)
+      || (salesSource && !await queryFirst(ORDERS_COLLECTION, { ...sourceKey, orderAttribute: _.in(['rental1', '租赁1']) }))) {
+      await cleanupRenewalAttachments(uploadedAttachments);
+      return fail(422, 'RENEWAL_NOT_SUPPORTED', '租赁2不支持续租');
+    }
     const currentOrder = {
       onlineOrderNumber: sourceOrderNo,
       customerName,
@@ -1094,65 +1178,124 @@ function normalizeShippingMethod(value) {
  * - 订单无出库单且勾选自动生成 → 按订单全量货品创建待出库单并回写 outboundRecordId
  * 出库单联动失败不影响订单导入结果，仅在响应中标记 failed。
  */
-async function syncOutboundAfterImport({ orderId, orderDoc, appendedProducts, autoOutbound, now }) {
+async function createPendingOutbound(tx, orderDoc, orderId, autoOutbound, now) {
+  const allProducts = Array.isArray(orderDoc.products) ? orderDoc.products : [];
+  const phoneModels = productsToPhoneModels(allProducts, []);
+  if (phoneModels.length === 0) return { outboundSync: 'none', outboundId: '' };
+
+  const addRes = await tx.collection(OUTBOUND_COLLECTION).add({
+    data: {
+      customerName: orderDoc.customerName || '',
+      outboundStatus: 'pending',
+      source: 'order',
+      orderIds: [orderId],
+      shippingMethod: normalizeShippingMethod(autoOutbound.shippingMethod),
+      remark: String(orderDoc.customerRemark || '').trim(), // 客服备注（含原商品名）带入出库单
+      salesperson: orderDoc.salesperson || '',
+      consignee: orderDoc.consignee || '',
+      consigneePhone: orderDoc.consigneePhone || '',
+      consigneeAddress: orderDoc.consigneeAddress || '',
+      phoneModels,
+      outboundDate: todayInBeijing(),
+      trackingNumber: '',
+      phonePhotos: [],
+      createTime: now,
+    },
+  });
+  return { outboundSync: 'created', outboundId: addRes._id };
+}
+
+async function syncOutboundAfterImport({ orderId, appendedProducts, autoOutbound, now }) {
   const enabled = !!(autoOutbound && autoOutbound.enabled);
   try {
-    if (orderDoc.outboundRecordId) {
-      if (!appendedProducts || appendedProducts.length === 0) {
-        return { outboundSync: 'none', outboundId: orderDoc.outboundRecordId };
+    return await afterSaleTransaction(db, async tx => {
+      const orderDoc = await afterSaleGet(tx, ORDERS_COLLECTION, orderId);
+      if (!orderDoc || (orderDoc.cancellationState && orderDoc.cancellationState !== 'active')) throw new Error('订单不存在或已进入撤销流程');
+      if (orderDoc.outboundRecordId) {
+        if (!appendedProducts || appendedProducts.length === 0) {
+          return { outboundSync: 'none', outboundId: orderDoc.outboundRecordId };
+        }
+        const outbound = await afterSaleGet(tx, OUTBOUND_COLLECTION, orderDoc.outboundRecordId);
+        if (!outbound) return { outboundSync: 'none', outboundId: '' };
+        if (outbound.outboundStatus !== 'pending') {
+          return { outboundSync: 'skipped_completed', outboundId: orderDoc.outboundRecordId };
+        }
+        const phoneModels = productsToPhoneModels(appendedProducts, outbound.phoneModels || []);
+        await tx.collection(OUTBOUND_COLLECTION).doc(orderDoc.outboundRecordId).update({
+          data: { phoneModels, updateTime: now },
+        });
+        return { outboundSync: 'updated', outboundId: orderDoc.outboundRecordId };
       }
-      let outbound = null;
-      try {
-        const res = await db.collection(OUTBOUND_COLLECTION).doc(orderDoc.outboundRecordId).get();
-        outbound = res.data || null;
-      } catch (err) {
-        if (!isNotFound(err)) throw err;
+
+      if (!enabled) return { outboundSync: 'none', outboundId: '' };
+      if (orderDoc.needsOutbound === false) return { outboundSync: 'none', outboundId: '' };
+
+      const created = await createPendingOutbound(tx, orderDoc, orderId, autoOutbound, now);
+      if (created.outboundId) {
+        await tx.collection(ORDERS_COLLECTION).doc(orderId).update({ data: { outboundRecordId: created.outboundId } });
       }
-      if (!outbound) return { outboundSync: 'none', outboundId: '' };
-      if (outbound.outboundStatus !== 'pending') {
-        return { outboundSync: 'skipped_completed', outboundId: orderDoc.outboundRecordId };
-      }
-      const phoneModels = productsToPhoneModels(appendedProducts, outbound.phoneModels || []);
-      await db.collection(OUTBOUND_COLLECTION).doc(orderDoc.outboundRecordId).update({
-        data: { phoneModels, updateTime: now },
-      });
-      return { outboundSync: 'updated', outboundId: orderDoc.outboundRecordId };
-    }
-
-    if (!enabled) return { outboundSync: 'none', outboundId: '' };
-    if (orderDoc.needsOutbound === false) return { outboundSync: 'none', outboundId: '' };
-
-    const allProducts = Array.isArray(orderDoc.products) ? orderDoc.products : [];
-    const phoneModels = productsToPhoneModels(allProducts, []);
-    if (phoneModels.length === 0) return { outboundSync: 'none', outboundId: '' };
-
-    const addRes = await db.collection(OUTBOUND_COLLECTION).add({
-      data: {
-        customerName: orderDoc.customerName || '',
-        outboundStatus: 'pending',
-        source: 'order',
-        orderIds: [orderId],
-        shippingMethod: normalizeShippingMethod(autoOutbound.shippingMethod),
-        remark: String(orderDoc.customerRemark || '').trim(), // 客服备注（含原商品名）带入出库单
-        salesperson: orderDoc.salesperson || '',
-        consignee: orderDoc.consignee || '',
-        consigneePhone: orderDoc.consigneePhone || '',
-        consigneeAddress: orderDoc.consigneeAddress || '',
-        phoneModels,
-        outboundDate: todayInBeijing(),
-        trackingNumber: '',
-        phonePhotos: [],
-        createTime: now,
-      },
+      return created;
     });
-    await db.collection(ORDERS_COLLECTION).doc(orderId).update({
-      data: { outboundRecordId: addRes._id },
-    });
-    return { outboundSync: 'created', outboundId: addRes._id };
   } catch (err) {
     console.error('[importOrderFromAssist] 出库单联动失败:', err);
     return { outboundSync: 'failed', outboundId: '', outboundError: err.message || '出库单联动失败' };
   }
+}
+
+function reimportKey(...values) {
+  return crypto.createHash('sha256').update(JSON.stringify(values)).digest('hex').slice(0, 24);
+}
+
+async function reimportCancelledOrder({ previousId, sourceOrderNo, order, items, operator, autoOutbound, now }) {
+  if (!/^[a-z\d]{1,200}$/i.test(sourceOrderNo) || typeof previousId !== 'string' || !previousId ||
+      !items.every((item, i) => item.sourceOrderItemNo === sourceOrderNo + '#' + (i + 1))) {
+    return fail(422, 'INVALID_FIELD', '请从已撤销的赞晨订单重新选择货品');
+  }
+  const newId = 'assist_' + reimportKey('zanchen-reimport', previousId);
+  const fingerprint = reimportKey(order.salesChannel, order.responsiblePerson, order.remark, order.recipient, order.recipientPhone,
+    order.recipientAddress, order.orderPerson, items.map(mapToProductItem), autoOutbound?.enabled ? normalizeShippingMethod(autoOutbound.shippingMethod) : '');
+  const leaves = (await db.collection(ORDERS_COLLECTION).where({
+    onlineOrderNumber: sourceOrderNo, importSource: 'hc-order-assist', importBatchNextId: _.exists(false),
+  }).limit(2).get()).data;
+  if (leaves.length !== 1 || ![previousId, newId].includes(leaves[0]._id)) {
+    return fail(409, 'IMPORT_CONFLICT', '对应 HC 订单已变化，请重新打开服务菜单');
+  }
+  const result = await afterSaleTransaction(db, async tx => {
+    const previous = await afterSaleGet(tx, ORDERS_COLLECTION, previousId);
+    const keys = previous?.products?.length ? previous.products : [previous];
+    const prefix = sourceOrderNo + '#';
+    const belongs = key => typeof key === 'string' && key.startsWith(prefix) && /^[1-9]\d*$/.test(key.slice(prefix.length));
+    if (!previous || previous.importSource !== 'hc-order-assist' || previous.onlineOrderNumber !== sourceOrderNo ||
+        previous.cancellationState !== 'cancelled' || !previous.cancellationTaskId || !keys.every(line => belongs(line?.sourceOrderItemNo)) ||
+        (previous.sourceOrderItemNo && !belongs(previous.sourceOrderItemNo))) throw new Error('只能重新导入已撤销的本平台订单');
+    const task = await afterSaleGet(tx, 'order_cancellation_tasks', previous.cancellationTaskId);
+    if (task?.stage !== 'completed' || task.orderId !== previousId) throw new Error('原订单撤销尚未完成');
+    if (previous.importBatchNextId) {
+      const next = await afterSaleGet(tx, ORDERS_COLLECTION, newId);
+      if (previous.importBatchNextId !== newId || next?.importBatchPreviousId !== previousId || next.importBatchFingerprint !== fingerprint ||
+          (next.cancellationState && next.cancellationState !== 'active')) throw new Error('这张订单已被重新导入，请核对当前 HC 订单');
+      return { orderId: newId, serialNumber: next.serialNumber, duplicated: true };
+    }
+    const serialNumber = await allocateOrderSerial(tx);
+    const doc = mapToOrder(order, items, serialNumber, now);
+    Object.assign(doc, { _id: newId, importBatchState: 'single', importBatchPreviousId: previousId, importBatchFingerprint: fingerprint,
+      importBatchPreviousRecord: { serialNumber: previous.serialNumber, taskId: previous.cancellationTaskId } });
+    Object.assign(doc, await customerOrders.prepareOrder(doc, customerActor, tx));
+    await claimFinancialSources(db, tx, doc);
+    const outbound = autoOutbound?.enabled ? await createPendingOutbound(tx, doc, newId, autoOutbound, now) : { outboundSync: 'none' };
+    if (outbound.outboundId) doc.outboundRecordId = outbound.outboundId;
+    await tx.collection(ORDERS_COLLECTION).add({ data: doc });
+    for (const item of items) {
+      await tx.collection(LOG_COLLECTION).add({ data: {
+        _id: reimportKey(newId, item.sourceOrderItemNo), source: SOURCE, sourceOrderNo, sourceOrderItemNo: item.sourceOrderItemNo,
+        createdOrderId: newId, status: 'success', operatorId: operator.uid || '', operatorName: operator.username || '', createTime: now,
+      } });
+    }
+    await tx.collection(ORDERS_COLLECTION).doc(previousId).update({ data: { importBatchNextId: newId } });
+    return { orderId: newId, serialNumber, importedCount: items.length, ...outbound };
+  });
+  await customerOrders.ingestOrder(result.orderId, customerActor);
+  return ok(result.duplicated ? 'DUPLICATED' : 'CREATED', '已重新导入 HC', result);
 }
 
 // ============ 主流程 ============
@@ -1191,13 +1334,62 @@ exports.main = async (event) => {
   if (!token) return fail(401, 'LOGIN_REQUIRED', '缺少 Authorization token');
   if (token !== expectedToken) return fail(401, 'LOGIN_REQUIRED', 'token 无效');
 
+  // Only a normal HC Order Assist import can be cancelled from its original platform.
+  const expectedSource = payload?.action === 'rrzCancellation' ? 'rrzu'
+    : payload?.action === 'zanchenCancellation' ? 'zanchenzu' : '';
+  if (expectedSource && (!isHttp || payload.source !== expectedSource)) return fail(422, 'INVALID_FIELD', '请从对应平台插件打开');
+  if (payload && (payload.action === 'getImportStatus' || expectedSource)) {
+    const sourceOrderNo = String(payload.sourceOrderNo || '').trim();
+    const rrzu = payload.source === 'rrzu';
+    const zanchen = payload.source === 'zanchenzu';
+    if (!sourceOrderNo || sourceOrderNo.length > 200 || (rrzu && !/^\d+$/.test(sourceOrderNo)) ||
+        (zanchen && !/^[a-z\d]+$/i.test(sourceOrderNo))) return fail(422, 'INVALID_FIELD', '来源订单号无效');
+    const scope = rrzu || zanchen ? { source: payload.source, sourceOrderNo } : {};
+    try {
+      const scopeFilter = { onlineOrderNumber: sourceOrderNo, importSource: 'hc-order-assist' };
+      const historicalTask = zanchen && expectedSource && payload.cancellation?.action === 'getOrderCancellation';
+      if (historicalTask && (typeof payload.cancellation.taskId !== 'string' || !payload.cancellation.taskId)) {
+        return fail(422, 'INVALID_FIELD', '缺少撤销记录');
+      }
+      const { data: rows } = await db.collection(ORDERS_COLLECTION).where({
+        ...scopeFilter, ...(historicalTask ? { cancellationTaskId: payload.cancellation.taskId } : { importBatchNextId: _.exists(false) }),
+      }).limit(2).get();
+      if (!rows.length) return ok('OK', '尚未导入', { ...scope, state: 'notImported' });
+      if (rows.length > 1) return ok('OK', '该编号对应多张导入订单，请在 HC 后台核对', { ...scope, state: 'ambiguous' });
+      const order = rows[0];
+      // Both plugins historically shared importSource. RRZ uses rrzu:<order>#<line> on every item.
+      const lineKeys = (order.products?.length ? order.products : [order]).map(line => String(line?.sourceOrderItemNo || ''));
+      const prefix = (rrzu ? 'rrzu:' : '') + sourceOrderNo + '#';
+      const matchesLine = key => key.startsWith(prefix) && /^[1-9]\d*$/.test(key.slice(prefix.length));
+      const headerKey = String(order.sourceOrderItemNo || '');
+      if ((rrzu || zanchen) ? !lineKeys.every(matchesLine) || (headerKey && !matchesLine(headerKey))
+               : [headerKey, ...lineKeys].some(key => key.startsWith('rrzu:'))) {
+        return ok('OK', '无法确认该订单属于当前平台，请在 HC 后台核对', { ...scope, state: 'ambiguous' });
+      }
+      if (expectedSource) {
+        const { requestCancellation } = require('./assistCancellation');
+        const result = await requestCancellation(order, payload.cancellation, headers['x-hc-user-token']);
+        if (historicalTask && result.success && order.importBatchPreviousRecord) result.previousOrder = order.importBatchPreviousRecord;
+        return httpResponse(200, result);
+      }
+      const state = order.cancellationState || 'active';
+      return ok('OK', '查询成功', {
+        ...scope, state: ['active', 'cancelling', 'cancelled'].includes(state) ? state : 'ambiguous',
+        orderId: order._id, serialNumber: order.serialNumber, taskId: order.cancellationTaskId || '',
+        ...(zanchen && order.importBatchPreviousId ? { reimported: true, previousOrder: order.importBatchPreviousRecord } : {}),
+      });
+    } catch (error) {
+      return fail(500, 'IMPORT_CHECK_FAILED', '无法核实 HC 订单状态，请稍后重试');
+    }
+  }
+
   // 按来源订单号查 hc-admin 订单的快递单号
   if (payload && payload.action === 'getTracking') {
     const sn = String(payload.sourceOrderNo || '').trim();
     if (!sn) return fail(422, 'MISSING_FIELDS', '缺少 sourceOrderNo');
     try {
       const res = await db.collection(ORDERS_COLLECTION)
-        .where({ onlineOrderNumber: sn })
+        .where({ onlineOrderNumber: sn, needsOutbound: _.neq(false), status: _.nin(['noShip', '不用发货']), cancellationState: _.nin(['cancelled', 'cancelling']) })
         .limit(20)
         .get();
       const docs = res.data || [];
@@ -1337,8 +1529,17 @@ exports.main = async (event) => {
 
   const now = db.serverDate();
 
+  if (payload.action === 'reimportCancelledOrder') {
+    if (!isHttp || payload.source !== 'zanchenzu') return fail(422, 'INVALID_FIELD', '请从赞晨订单重新导入');
+    try {
+      return await reimportCancelledOrder({ previousId: payload.previousOrderId, sourceOrderNo, order, items, operator, autoOutbound, now });
+    } catch (error) { return fail(409, 'REIMPORT_FAILED', error.message || '重新导入失败，请重新核对'); }
+  }
+
   // 4. 幂等锁：逐货品项抢占日志 _id；全部已存在则整单视为重复。
   //    锁已存在但其指向的订单已被删除（或此前导入失败未建单）时，视为失效锁回收后重新导入。
+  let currentReimport;
+  const logKey = itemNo => currentReimport ? reimportKey(currentReimport._id, itemNo) : SOURCE + '_' + itemNo;
   const lockedItems = []; // [{ item, importKey }]
   let duplicatedCount = 0;
   const orderExistsCache = new Map();
@@ -1356,8 +1557,27 @@ exports.main = async (event) => {
     orderExistsCache.set(id, exists);
     return exists;
   };
+  try {
+    const inactive = await queryFirst(ORDERS_COLLECTION, { importSource: 'hc-order-assist', onlineOrderNumber: sourceOrderNo,
+      cancellationState: _.in(['cancelling', 'cancelled']) });
+    if (inactive && payload.currentOrderId && payload.source === 'zanchenzu') {
+      const head = await afterSaleGet(db, ORDERS_COLLECTION, payload.currentOrderId);
+      if (head?.importBatchPreviousId && head.onlineOrderNumber === sourceOrderNo && head.importSource === 'hc-order-assist' &&
+          !head.importBatchNextId && (!head.cancellationState || head.cancellationState === 'active') &&
+          items.every((item, i) => item.sourceOrderItemNo === sourceOrderNo + '#' + (i + 1))) currentReimport = head;
+    }
+    if (inactive && !currentReimport) {
+      for (const item of items) {
+        const log = await afterSaleGet(db, LOG_COLLECTION, `${SOURCE}_${item.sourceOrderItemNo}`);
+        if (log?.status !== 'success' || log.createdOrderId !== inactive._id || log.sourceOrderNo !== sourceOrderNo) {
+          return fail(409, 'ORDER_INACTIVE', '订单正在撤销或已撤销，首版暂不开放重新导入');
+        }
+      }
+      return ok('DUPLICATED', '原批次已导入', { orderId: inactive._id, duplicated: true, duplicatedCount: items.length, cancellationState: inactive.cancellationState });
+    }
+  } catch (error) { return fail(500, 'IMPORT_CHECK_FAILED', error.message || '无法核实导入归属'); }
   for (const item of items) {
-    const importKey = `${SOURCE}_${item.sourceOrderItemNo}`;
+    const importKey = logKey(item.sourceOrderItemNo);
     try {
       await db.collection(LOG_COLLECTION).add({
         data: {
@@ -1381,7 +1601,11 @@ exports.main = async (event) => {
         try {
           const existing = await db.collection(LOG_COLLECTION).doc(importKey).get();
           const createdOrderId = existing.data && existing.data.createdOrderId;
-          staleLock = !(await orderStillExists(createdOrderId));
+          if (existing.data?.sourceOrderNo && existing.data.sourceOrderNo !== sourceOrderNo) {
+            await updateImportLogs(lockedItems, { status: 'failed', errorMessage: '货品项来源订单冲突' });
+            return fail(409, 'IMPORT_CONFLICT', '货品项已归属其他来源订单，请核实');
+          }
+          staleLock = !existing.data?.cancellationTaskId && !(await orderStillExists(createdOrderId));
         } catch (readErr) {
           staleLock = isNotFound(readErr);
           if (!staleLock) console.error('[importOrderFromAssist] 校验幂等锁失败:', readErr);
@@ -1414,7 +1638,7 @@ exports.main = async (event) => {
     // 所有货品项此前都已导入
     let existingOrderId = '';
     try {
-      const existing = await db.collection(LOG_COLLECTION).doc(`${SOURCE}_${itemNos[0]}`).get();
+      const existing = await db.collection(LOG_COLLECTION).doc(logKey(itemNos[0])).get();
       existingOrderId = (existing.data && existing.data.createdOrderId) || '';
     } catch (readErr) {
       if (!isNotFound(readErr)) console.error('[importOrderFromAssist] 读取已有导入日志失败:', readErr);
@@ -1425,61 +1649,66 @@ exports.main = async (event) => {
   // 5. 映射并写入 orders：同一来源订单已存在时追加货品，否则新建（一条订单含全部货品）
   let createdOrderId = '';
   try {
-    const existingRes = await db.collection(ORDERS_COLLECTION)
+    const existingRes = currentReimport ? { data: [currentReimport] } : await db.collection(ORDERS_COLLECTION)
       .where({ importSource: 'hc-order-assist', onlineOrderNumber: sourceOrderNo })
       .limit(1)
       .get();
     const existingOrder = (existingRes.data || [])[0];
 
     if (existingOrder) {
+      if (existingOrder?.cancellationState && existingOrder.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
       createdOrderId = existingOrder._id;
-      const hasProductsArray = Array.isArray(existingOrder.products) && existingOrder.products.length > 0;
-      // 旧扁平结构订单：原货品在文档扁平字段上，需先折算为条目参与去重与合并
-      const legacyItem = !hasProductsArray && (existingOrder.brand || existingOrder.productName || existingOrder.quantity)
-        ? legacyOrderToProductItem(existingOrder)
-        : null;
-      const existingItems = hasProductsArray ? existingOrder.products : (legacyItem ? [legacyItem] : []);
-      const existingItemNos = new Set(
-        existingItems.map((item) => String((item && item.sourceOrderItemNo) || '')).filter(Boolean)
-      );
-      const toAppend = lockedItems.filter(({ item }) => !existingItemNos.has(item.sourceOrderItemNo));
+      const toAppend = await afterSaleTransaction(db, async tx => {
+        const existingOrder = await afterSaleGet(tx, ORDERS_COLLECTION, createdOrderId);
+        if (!existingOrder || (existingOrder.cancellationState && existingOrder.cancellationState !== 'active')) throw new Error('订单正在撤销或已撤销，不能导入');
+        const hasProductsArray = Array.isArray(existingOrder.products) && existingOrder.products.length > 0;
+        // 旧扁平结构订单：原货品在文档扁平字段上，需先折算为条目参与去重与合并
+        const legacyItem = !hasProductsArray && (existingOrder.brand || existingOrder.productName || existingOrder.quantity)
+          ? legacyOrderToProductItem(existingOrder)
+          : null;
+        const existingItems = hasProductsArray ? existingOrder.products : (legacyItem ? [legacyItem] : []);
+        const existingItemNos = new Set(
+          existingItems.map((item) => String((item && item.sourceOrderItemNo) || '')).filter(Boolean)
+        );
+        const toAppend = lockedItems.filter(({ item }) => !existingItemNos.has(item.sourceOrderItemNo));
 
-      // 用户填写的备注：追加进已有订单客服备注（已包含时不重复）
-      const appendUserRemark = String(order.remark || '').trim();
-      const existingRemark = String(existingOrder.customerRemark || '');
-      const remarkPatch = appendUserRemark && !existingRemark.includes(appendUserRemark)
-        ? { customerRemark: existingRemark ? `${existingRemark}；${appendUserRemark}` : appendUserRemark }
-        : {};
+        // 用户填写的备注：追加进已有订单客服备注（已包含时不重复）
+        const appendUserRemark = String(order.remark || '').trim();
+        const existingRemark = String(existingOrder.customerRemark || '');
+        const remarkPatch = appendUserRemark && !existingRemark.includes(appendUserRemark)
+          ? { customerRemark: existingRemark ? `${existingRemark}；${appendUserRemark}` : appendUserRemark }
+          : {};
 
-      if (toAppend.length > 0) {
-        const newProducts = toAppend.map(({ item }) => mapToProductItem(item));
-        const updateData = hasProductsArray
-          ? { products: _.push(newProducts), ...remarkPatch, updateTime: now }
-          : {
-              products: existingItems.concat(newProducts),
-              // 清空旧扁平货品字段，避免与 products 并存产生歧义
-              brand: '',
-              productName: '',
-              specification: '',
-              quantity: 0,
-              unitPrice: 0,
-              amount: 0,
-              paymentAccount: '',
-              paymentSplits: [],
-              ...remarkPatch,
-              updateTime: now,
-            };
-        await db.collection(ORDERS_COLLECTION).doc(createdOrderId).update({ data: updateData });
-      } else if (Object.keys(remarkPatch).length > 0) {
-        await db.collection(ORDERS_COLLECTION).doc(createdOrderId).update({ data: { ...remarkPatch, updateTime: now } });
-      }
+        if (toAppend.length > 0) {
+          const newProducts = toAppend.map(({ item }) => mapToProductItem(item));
+          const updateData = hasProductsArray
+            ? { products: existingItems.concat(newProducts), ...remarkPatch, updateTime: now }
+            : {
+                products: existingItems.concat(newProducts),
+                // 清空旧扁平货品字段，避免与 products 并存产生歧义
+                brand: '',
+                productName: '',
+                specification: '',
+                quantity: 0,
+                unitPrice: 0,
+                amount: 0,
+                paymentAccount: '',
+                paymentSplits: [],
+                ...remarkPatch,
+                updateTime: now,
+              };
+          await tx.collection(ORDERS_COLLECTION).doc(createdOrderId).update({ data: { ...updateData, importBatchState: 'appended' } });
+        } else if (Object.keys(remarkPatch).length > 0) {
+          await tx.collection(ORDERS_COLLECTION).doc(createdOrderId).update({ data: { ...remarkPatch, updateTime: now } });
+        }
+        return toAppend;
+      });
 
       await customerOrders.ingestOrder(createdOrderId, customerActor);
       await updateImportLogs(lockedItems, { status: 'success', createdOrderId });
       const appendedCount = toAppend.length;
       const appendSync = await syncOutboundAfterImport({
         orderId: createdOrderId,
-        orderDoc: { ...existingOrder, products: existingItems.concat(toAppend.map(({ item }) => mapToProductItem(item))) },
         appendedProducts: toAppend.map(({ item }) => mapToProductItem(item)),
         autoOutbound,
         now,
@@ -1496,6 +1725,8 @@ exports.main = async (event) => {
 
     const serialNumber = await getNextSerialNumber();
     const orderDoc = mapToOrder(order, lockedItems.map((l) => l.item), serialNumber, now);
+    orderDoc._id = 'assist_' + crypto.createHash('sha256').update(JSON.stringify([SOURCE, sourceOrderNo])).digest('hex').slice(0, 24);
+    orderDoc.importBatchState = 'initializing';
     const addRes = await saveCustomerOrder(orderDoc);
     createdOrderId = addRes._id;
 
@@ -1503,12 +1734,19 @@ exports.main = async (event) => {
 
     const createSync = await syncOutboundAfterImport({
       orderId: createdOrderId,
-      orderDoc,
       appendedProducts: [],
       autoOutbound,
       now,
     });
 
+    if (createSync.outboundSync !== 'failed') {
+      await afterSaleTransaction(db, async tx => {
+        const order = await afterSaleGet(tx, ORDERS_COLLECTION, createdOrderId);
+        if (order?.importBatchState === 'initializing') {
+          await tx.collection(ORDERS_COLLECTION).doc(createdOrderId).update({ data: { importBatchState: 'single' } });
+        }
+      });
+    }
     return ok(
       'CREATED',
       lockedItems.length > 1 ? `订单创建成功，含 ${lockedItems.length} 条货品` : '订单创建成功',

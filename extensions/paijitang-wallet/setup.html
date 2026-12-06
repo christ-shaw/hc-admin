@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>拍机堂对账归档目录</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="archive-setup">
+    <h1>本地归档目录</h1>
+    <p>在 Edge 默认下载目录中创建或选择名为「拍机堂对账」的子文件夹。浏览器负责下载文件，扩展读取这个文件夹中的本次导出并对账。若出现持续授权选项，可选择始终允许。</p>
+    <button class="primary" id="choose">选择拍机堂对账文件夹</button>
+    <p role="status" id="state"></p>
+  </main>
+  <script type="module" src="setup.js"></script>
+</body>
+</html>

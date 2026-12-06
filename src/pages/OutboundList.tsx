@@ -115,10 +115,10 @@ export function OutboundList() {
   };
 
   const columns = [
-    { colKey: 'outboundDate', title: '出库日期', width: 110, cell: ({ row }: { row: OutboundRecord }) => formatDate(row.outboundDate, false) },
+    { colKey: 'outboundDate', title: '出库时间', width: 180, cell: ({ row }: { row: OutboundRecord }) => formatDate(row.outboundDate, 'record') },
     { colKey: 'outboundStatus', title: '状态', width: 80, cell: ({ row }: { row: OutboundRecord }) => {
-      const st = row.outboundStatus === 'pending' ? 'pending' : 'completed';
-      return <Tag theme={st === 'pending' ? 'warning' : 'success'} variant="light">{OUTBOUND_STATUS_MAP[st]}</Tag>;
+      const st = row.outboundStatus || 'completed';
+      return <Tag theme={st === 'cancelled' ? 'default' : st === 'pending' ? 'warning' : 'success'} variant="light">{OUTBOUND_STATUS_MAP[st]}</Tag>;
     } },
     { colKey: 'customerName', title: '收件人', width: 140, ellipsis: true, cell: ({ row }: { row: OutboundRecord }) => getOutboundRecipientName(row) },
     { colKey: 'trackingNumber', title: '快递单号', width: 140, cell: ({ row }: { row: OutboundRecord }) => row.trackingNumber || '-' },
@@ -162,6 +162,7 @@ export function OutboundList() {
               { label: '全部', value: '' },
               { label: OUTBOUND_STATUS_MAP.pending, value: 'pending' },
               { label: OUTBOUND_STATUS_MAP.completed, value: 'completed' },
+              { label: OUTBOUND_STATUS_MAP.cancelled, value: 'cancelled' },
             ]} />
           <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" placeholder="开始日期" value={filters.startDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, startDate: e.target.value }))} />
           <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" placeholder="结束日期" value={filters.endDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, endDate: e.target.value }))} />
@@ -207,8 +208,9 @@ export function OutboundList() {
         record={currentRecord}
         type="outbound"
         onClose={() => setDetailVisible(false)}
-        onEdit={handleEdit}
-        onDelete={() => setDeleteConfirmVisible(true)}
+        onEdit={currentRecord?.outboundStatus === 'cancelled' ? undefined : handleEdit}
+        onDelete={currentRecord?.outboundStatus === 'completed' || currentRecord?.trackingNumber || currentRecord?.source === 'order' || currentRecord?.orderIds?.length || currentRecord?.sfExpressOrderRecordId || currentRecord?.outboundStatus === 'cancelled'
+          ? undefined : () => setDeleteConfirmVisible(true)}
       />
 
       {/* 编辑弹窗 */}

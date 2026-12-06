@@ -8,7 +8,8 @@
 const cloud = require('wx-server-sdk');
 const { getCurrentUser } = require('./permissionAuth');
 const { requireOrderPermission } = require('./customer/orderPermission');
-const { stripLinkFields } = require('./customer/orderIngestion');
+const { stripLinkFields, isRental2Renewal } = require('./customer/orderIngestion');
+const { claimFinancialSources } = require('./orderFinance');
 const { applyCustomerSelection } = require('./customerSelection');
 const {
   aggregateOutboundModels,
@@ -61,6 +62,8 @@ exports.main = async (event, context) => {
       delete cleanData[field];
     }
     for (const field of Object.keys(cleanData)) {
+      if (/^(cancell|importBatch|importSource|sourceOrderItemNo|outboundRecordId|linkedOutbound|sfExpressOrderRecordId|sharedWaybill|priorTrackingNumber)/.test(field)) delete cleanData[field];
+      if (field.startsWith('afterSale')) delete cleanData[field];
       if (field.startsWith('customerLinkExpected.')) delete cleanData[field];
     }
 
@@ -72,10 +75,48 @@ exports.main = async (event, context) => {
         return { success: false, errMsg: '订单不存在' };
       }
 
+      if (existingOrder?.cancellationState && existingOrder.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
+      if (existingOrder.afterSaleReshipCancellationTaskId) {
+        const fixed = ['status', 'needsOutbound', 'trackingNumber', 'returnStatus', 'returnTrackingNumbers', 'orderType'];
+        if (Object.keys(cleanData).some(key => fixed.includes(key.split('.')[0]) && cleanData[key] !== existingOrder[key])) {
+          throw new Error('补发已取消，请保留原入库和履约状态');
+        }
+      }
+      if (isRental2Renewal({ ...existingOrder, ...cleanData }) && !isRental2Renewal(existingOrder)) throw new Error('租赁2不支持续租');
+      if (existingOrder.afterSaleReturns?.length) {
+        const next = { ...existingOrder, ...cleanData };
+        const goods = order => (order.products?.length ? order.products : [order])
+          .map(p => [p.brand, p.productName, p.specification, Number(p.quantity)]);
+        if (['orderType', 'orderAttribute', 'renewalSourceOrderId'].some(key => next[key] !== existingOrder[key])
+          || Object.keys(cleanData).some(key => key.startsWith('products.'))
+          || JSON.stringify(goods(existingOrder)) !== JSON.stringify(goods(next))) {
+          throw new Error('该原单已有退货登记，请保留原订单类型、货品和数量');
+        }
+      }
+      if (existingOrder.afterSaleCaseId || existingOrder.afterSaleHasCases) {
+        const protectedFields = ['customerName', 'salesChannel', 'onlineOrderNumber', 'orderAttribute', 'orderSource', 'orderType', 'returnStatus', 'returnTrackingNumbers', 'outboundRecordId'];
+        const linkedOutbound = existingOrder.outboundRecordId ? await getDocument(transaction, OUTBOUND, existingOrder.outboundRecordId) : null;
+        const physicalShipmentDone = ['shipped', '已发货'].includes(existingOrder.status) || (linkedOutbound && linkedOutbound.outboundStatus !== 'pending');
+        if (existingOrder.afterSaleHasCases || physicalShipmentDone) protectedFields.push('products', 'brand', 'productName', 'specification', 'quantity');
+        for (const key of Object.keys(cleanData)) {
+          if (protectedFields.includes(key.split('.')[0]) && JSON.stringify(cleanData[key]) !== JSON.stringify(existingOrder[key])) {
+            throw new Error('该订单已关联统一售后，来源货品和归还信息不能直接覆盖，请核对原单退货记录');
+          }
+        }
+      }
+
+      if (existingOrder.trackingNumber && Object.hasOwn(cleanData, 'trackingNumber') && cleanData.trackingNumber !== existingOrder.trackingNumber) {
+        cleanData.priorTrackingNumber = existingOrder.trackingNumber;
+      }
+
       // 添加更新时间。先保留纯数据用于重新聚合，避免服务端时间占位符进入快照。
       const linkPatch = await applyCustomerSelection(db, transaction, existingOrder, updateData, { ...existingOrder, ...cleanData }, actor);
       Object.assign(cleanData, linkPatch);
       const nextOrder = { ...existingOrder, ...cleanData };
+      const financeFields = new Set(['onlineOrderNumber', 'salesChannel', 'orderType', 'paymentAccount', 'paymentSplits', 'products', 'paidRent', 'paidPeriod']);
+      if (Object.keys(cleanData).some(key => financeFields.has(key) && JSON.stringify(cleanData[key]) !== JSON.stringify(existingOrder[key]))) {
+        await claimFinancialSources(db, transaction, nextOrder);
+      }
       cleanData.updateTime = db.serverDate();
 
       await transaction.collection(ORDERS).doc(_id).update({ data: cleanData });
@@ -105,6 +146,7 @@ exports.main = async (event, context) => {
           await transaction.collection(OUTBOUND).doc(outboundId).update({
             data: {
               phoneModels,
+              orderLines: linkedOrders.map(order => ({ orderId: order._id, products: order.products?.length ? order.products : [order] })),
               remark: replaceOrderModelsRemark(outbound.remark, phoneModels),
               updateTime: db.serverDate(),
             },

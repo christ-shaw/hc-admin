@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "拍机堂钱包 · 本地采集",
+  "description": "按公司定时归档拍机堂官方交易账单和余额，核对费用并同步双日钱包数据到 hc-admin。",
+  "version": "0.12.3",
+  "permissions": [
+    "alarms",
+    "scripting",
+    "storage",
+    "unlimitedStorage",
+    "notifications",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://www.paijitang.com/*",
+    "https://pay-pc.aihuishou.com/*",
+    "https://cloud1-8gvbotkt966e5e19.ap-shanghai.tcb-api.tencentcloudapi.com/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "拍机堂钱包",
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "128": "wallet.png"
+  },
+  "options_page": "setup.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://hc-admin-4s3.pages.dev/*",
+        "https://cloud1-8gvbotkt966e5e19-1405003451.tcloudbaseapp.com/*"
+      ],
+      "js": [
+        "admin-bridge.js"
+      ]
+    }
+  ]
+}

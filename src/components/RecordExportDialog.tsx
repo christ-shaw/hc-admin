@@ -49,8 +49,6 @@ export function RecordExportDialog({
     const start = new Date(startDate);
     const end = new Date(endDate);
     if (start > end) return '开始日期不能晚于结束日期';
-    const diffDays = (end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24);
-    if (diffDays > 183) return '日期范围不能超过半年（183 天）';
     return null;
   };
 
@@ -92,7 +90,7 @@ export function RecordExportDialog({
 
         {step === 1 && (
           <div className="space-y-3">
-            <p className="text-sm text-gray-500">选择需要导出的{recordLabel}日期范围，最多支持半年的数据导出。</p>
+            <p className="text-sm text-gray-500">可自选开始和结束日期，导出范围包含首尾两天。</p>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs text-gray-500 mb-1">开始日期 <span className="text-red-500">*</span></label>

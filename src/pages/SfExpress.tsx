@@ -23,6 +23,7 @@ import { SfAppendOrdersDialog } from '../components/SfAppendOrdersDialog';
 
 interface SfFilters {
   date: string;
+  waybillNo?: string;
   serialNumber?: string;
   onlineOrderNumber?: string;
   consignee?: string;
@@ -239,6 +240,8 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   const canPrintWaybill = can('sf:print');
   const canReuseWaybill = can('orders:create') || can('orders:update');
   const [filters, setFilters] = useState<SfFilters>({ date: today() });
+  const submittedFilters = useRef(filters);
+  const latestRequest = useRef(0);
   const [rows, setRows] = useState<TableRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
@@ -297,11 +300,14 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   ], [dictionaries]);
 
   const loadRows = async (targetFilters: SfFilters, cursor: string | null, targetPageIndex: number) => {
+    const request = ++latestRequest.current;
+    submittedFilters.current = targetFilters;
     setLoading(true);
     try {
       const result = await callFunction<QueryResult>('querySfExpressOrders', {
         data: { limit: PAGE_SIZE, cursor, ...targetFilters },
       });
+      if (request !== latestRequest.current) return;
       if (result.success === false) throw new Error(result.errMsg || '查询失败');
       setRows((result.data || [])
         .filter(row => row.sfStatus !== 'not_required')
@@ -314,12 +320,13 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       setDataModelVersion(Number(result.dataModelVersion || 1));
       setCutoverDate(result.dataModelCutoverDate || '');
     } catch (error) {
+      if (request !== latestRequest.current) return;
       setRows([]);
       setNextCursor(null);
       setHasMore(false);
       MessagePlugin.error('顺丰订单查询失败：' + (error instanceof Error ? error.message : String(error)));
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   };
 
@@ -358,7 +365,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     resetPaginationAndLoad(next);
   };
 
-  const reloadCurrentPage = () => loadRows(filters, pageCursors[pageIndex] || null, pageIndex);
+  const reloadCurrentPage = () => loadRows(submittedFilters.current, pageCursors[pageIndex] || null, pageIndex);
 
   const prepareBatchPdfWindows = (targets: TableRow[]): boolean => {
     preparedPdfWindowsRef.current = {};
@@ -398,12 +405,12 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     if (!hasMore || !nextCursor) return;
     const cursors = [...pageCursors.slice(0, pageIndex + 1), nextCursor];
     setPageCursors(cursors);
-    void loadRows(filters, nextCursor, pageIndex + 1);
+    void loadRows(submittedFilters.current, nextCursor, pageIndex + 1);
   };
 
   const handlePrevPage = () => {
     if (pageIndex <= 0) return;
-    void loadRows(filters, pageCursors[pageIndex - 1] || null, pageIndex - 1);
+    void loadRows(submittedFilters.current, pageCursors[pageIndex - 1] || null, pageIndex - 1);
   };
 
   const handleSelectionChange = (keys: Array<string | number>) => {
@@ -830,7 +837,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         );
       },
     },
-    { colKey: 'waybillNo', title: '顺丰运单号', width: 205, cell: ({ row }: { row: TableRow }) => row.currentSfOrder?.waybillNo || '-' },
+    { colKey: 'waybillNo', title: '顺丰运单号', width: 205, cell: ({ row }: { row: TableRow }) => row.currentSfOrder?.waybillNo || (row.order.expressProvider?.toLowerCase() === 'sf' && row.order.trackingNumber) || '-' },
     { colKey: 'sfConfigProfile', title: '运单所属配置', width: 125, cell: ({ row }: { row: TableRow }) => row.currentSfOrder
       ? `${row.currentSfOrder.sfConfigProfile === 'huichuan' ? '汇川' : '鸿城'} / ${row.currentSfOrder.env === 'production' ? '生产' : '沙箱'}` : '-' },
     {
@@ -1123,11 +1130,15 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
             type="date"
             aria-label="订单日期"
             className="rounded-md border border-gray-300 px-3 text-sm"
-            value={filters.date}
+            disabled={!!filters.waybillNo?.trim()}
+            value={filters.waybillNo?.trim() ? '' : filters.date}
             onChange={event => setFilters(previous => ({ ...previous, date: event.target.value }))}
           />
           <Input placeholder="序号" type="number" value={filters.serialNumber || ''} onChange={value => setFilters(previous => ({ ...previous, serialNumber: value as string }))} />
           <Input placeholder="网店订单号" value={filters.onlineOrderNumber || ''} onChange={value => setFilters(previous => ({ ...previous, onlineOrderNumber: value as string }))} />
+          <Input aria-label="快递单号" placeholder="完整快递单号（跨日期查询）" clearable value={filters.waybillNo || ''}
+            onChange={value => setFilters(previous => ({ ...previous, waybillNo: value }))}
+            onEnter={handleSearch} />
           <Input placeholder="收件人" value={filters.consignee || ''} onChange={value => setFilters(previous => ({ ...previous, consignee: value as string }))} />
           <Select placeholder="人员" clearable value={filters.salesperson || ''} options={salespersonOptions} onChange={value => setFilters(previous => ({ ...previous, salesperson: value as string }))} />
           <Select placeholder="顺丰付款" clearable value={filters.shippingFee || ''} options={[

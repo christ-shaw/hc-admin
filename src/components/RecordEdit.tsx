@@ -52,7 +52,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
       });
     }));
     // 旧记录可能不在当前型号字典中，继续作为选项保留，不改写历史数据。
-    const catalogLabels = isInbound ? legacyModelOptions : labels;
+    const catalogLabels = isInbound ? [...legacyModelOptions, ...labels] : labels;
     return Array.from(new Set([
       ...phoneModels.map(item => item.model).filter(Boolean),
       ...catalogLabels.filter(Boolean),
@@ -94,6 +94,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
     if (!visible || isOrderLinkedOutbound) return;
     if (isInbound) {
       void loadAllModels().then(setLegacyModelOptions);
+      void loadBrands();
     } else {
       void loadBrands();
     }

@@ -13,6 +13,12 @@ const LINK_FIELDS = [...REF_FIELDS, 'customerLinkStatus', 'customerLinkedAt', 'c
   'customerLinkIgnoreReason', 'customerLinkMethod', 'customerIngestState', 'customerIngestActor',
   'customerIngestVersion', 'customerSelectionMode', 'createCustomerArchive', 'customerArchiveRequested', 'customerArchiveCheckId'];
 const rental = value => ['rental1', 'rental2', '租赁1', '租赁2'].includes(value);
+function isRental2Renewal(order) {
+  if (!['rental2', '租赁2'].includes(order.orderAttribute)) return false;
+  const products = order.products?.length ? order.products : [order];
+  return !!order.renewalSourceOrderId || order.importSource === 'hc-order-assist-renewal'
+    || products.some(product => product?.productName === '续期租金');
+}
 function stripLinkFields(input, editing = false) {
   return Object.fromEntries(Object.entries(input).filter(([key]) => !LINK_FIELDS.includes(key.split('.')[0])
     && !(editing && SOURCE_FIELDS.includes(key.split('.')[0])) && key !== '_id'));
@@ -34,7 +40,7 @@ function sourceRef(order) {
   return sources.length ? { id: clean(order[sources[0][0]]), kind: sources[0][1] } : null;
 }
 function verifySource(order, source, kind) {
-  if (!source || !rental(source.orderAttribute) || source.afterSaleSourceOrderId) return false;
+  if (!source || (source.cancellationState && source.cancellationState !== 'active') || !rental(source.orderAttribute) || source.afterSaleSourceOrderId) return false;
   if (!normalizeName(source.customerName) || normalizeName(source.customerName) !== normalizeName(order.customerName)) return false;
   // An order number identifies a platform order only together with its channel and source ID.
   if (clean(source.onlineOrderNumber) !== clean(order.onlineOrderNumber) || clean(source.salesChannel) !== clean(order.salesChannel)) return false;
@@ -42,7 +48,8 @@ function verifySource(order, source, kind) {
     && ['shipped', '已发货'].includes(source.status) && order.orderSource === 'service' && order.orderType === 'postRentalShip';
   if (!['newBusiness', '新增业务'].includes(source.orderType) || order.orderType !== 'newBusiness') return false;
   const products = Array.isArray(order.products) ? order.products : [];
-  if (kind === 'renewal') return order.orderAttribute === source.orderAttribute && products.length === 1
+  if (kind === 'renewal') return ['rental1', '租赁1'].includes(source.orderAttribute)
+    && ['rental1', '租赁1'].includes(order.orderAttribute) && products.length === 1
     && products[0].brand === '虚拟产品' && products[0].productName === '续期租金';
   const physical = (Array.isArray(source.products) && source.products.length ? source.products : [source])
     .some(item => item.brand && item.brand !== '虚拟产品');
@@ -109,7 +116,7 @@ function createOrderIngestion(db) {
   async function ingestOrder(orderId, actor) {
     try {
       const order = await get('orders', orderId);
-      if (!order || order.customerIngestVersion !== 1 || order.customerIngestState !== 'pending'
+      if (!order || (order.cancellationState && order.cancellationState !== 'active') || order.customerIngestVersion !== 1 || order.customerIngestState !== 'pending'
         || order.customerId || order.customerLinkStatus !== 'pending' || !rental(order.orderAttribute)) return { status: 'skipped' };
       let relation;
       try { relation = sourceRef(order); } catch (error) { if (!(error instanceof CustomerError)) throw error; return { status: 'pending', code: error.code }; }
@@ -158,6 +165,7 @@ function createOrderIngestion(db) {
         const patch = refs ? linked(refs, actor, relation ? 'inherited' : 'exact') : { customerIngestState: 'done' };
         if (discoveredSource && refs) {
           const source = await get('orders', relation.id, tx);
+          await tx.collection('orders').doc(relation.id).update({ data: { updateTime: db.serverDate() } });
           patch.renewalSourceOrderId = relation.id; patch.renewalSourceSerialNumber = source.serialNumber || 0;
         }
         await tx.collection('orders').doc(orderId).update({ data: patch });
@@ -180,4 +188,4 @@ function createOrderIngestion(db) {
   }
   return { prepareOrder, recordPreparedLink, ingestOrder };
 }
-module.exports = { createOrderIngestion, stripLinkFields, verifySource };
+module.exports = { createOrderIngestion, stripLinkFields, verifySource, isRental2Renewal };

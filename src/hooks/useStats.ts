@@ -59,7 +59,7 @@ export function useStats() {
       while (hasMore && outboundRecords.length < 10000) {
         const result: QueryRecordsResult = await callFunction<QueryRecordsResult>(
           'queryRecords', {
-          data: { type: 'outbound', startDate: startDateStr, endDate: endDateStr, limit: 100, cursor, currentUser },
+          data: { type: 'outbound', excludeCancelled: true, startDate: startDateStr, endDate: endDateStr, limit: 100, cursor, currentUser },
         });
         if (result.success === false) throw new Error(result.errMsg || '查询出库统计失败');
         const data = result.data || [];
@@ -148,7 +148,7 @@ export function useStats() {
           data: { type: 'inbound', startDate: date, endDate: endDateStr, limit: 1000, currentUser },
         }),
         callFunction<{ success?: boolean; data?: Record<string, unknown>[]; errMsg?: string }>('queryRecords', {
-          data: { type: 'outbound', startDate: date, endDate: endDateStr, limit: 1000, currentUser },
+          data: { type: 'outbound', excludeCancelled: true, startDate: date, endDate: endDateStr, limit: 1000, currentUser },
         }),
       ]);
       if (inboundResult.success === false) throw new Error(inboundResult.errMsg || '查询入库型号统计失败');

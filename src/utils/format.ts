@@ -1,15 +1,21 @@
 import { CHANNEL_TYPE_MAP } from '../data/dict';
 
 /** 格式化日期 */
-export function formatDate(dateStr: string | Date | { $date: string } | null, withTime = true): string {
+export function formatDate(dateStr: string | Date | { $date: string } | null, withTime: boolean | 'record' = true): string {
   if (!dateStr) return '-';
 
   const actualDateStr = typeof dateStr === 'object' && '$date' in dateStr ? dateStr.$date : dateStr;
 
   // 纯日期字符串（YYYY-MM-DD）直接返回，不经 Date 解析，避免浏览器时区偏移
   if (typeof actualDateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(actualDateStr)) {
-    if (!withTime) return actualDateStr;
+    if (!withTime || withTime === 'record') return actualDateStr;
     return `${actualDateStr} 00:00`;
+  }
+
+  // 小程序的本地时间没有时区，直接保留登记时的时分秒。
+  if (withTime === 'record' && typeof actualDateStr === 'string' &&
+      /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$/.test(actualDateStr)) {
+    return actualDateStr.replace('T', ' ');
   }
 
   const date = new Date(actualDateStr as string);
@@ -22,7 +28,9 @@ export function formatDate(dateStr: string | Date | { $date: string } | null, wi
   if (withTime) {
     const hours = String(date.getHours()).padStart(2, '0');
     const minutes = String(date.getMinutes()).padStart(2, '0');
-    return `${year}-${month}-${day} ${hours}:${minutes}`;
+    const time = `${hours}:${minutes}`;
+    const seconds = withTime === 'record' ? `:${String(date.getSeconds()).padStart(2, '0')}` : '';
+    return `${year}-${month}-${day} ${time}${seconds}`;
   }
 
   return `${year}-${month}-${day}`;
