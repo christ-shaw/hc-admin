@@ -32,6 +32,7 @@ async function queryDynamicMessages(db) {
   const unreturnedCondition = {
     orderType: _.in(['postRentalShip', 'postRentalReturn']),
     returnStatus: _.neq('returned'),
+    importSource: _.neq('manual-after-sale'),
   };
   const unpaidCondition = _.or([
     { paymentAccount: '未收款' }, { 'paymentSplits.account': '未收款' },

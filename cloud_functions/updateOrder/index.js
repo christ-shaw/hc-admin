@@ -67,6 +67,27 @@ exports.main = async (event, context) => {
       if (field.startsWith('customerLinkExpected.')) delete cleanData[field];
     }
 
+    const touchesProducts = Object.keys(cleanData).some(key => ['products', 'brand', 'productName', 'specification', 'quantity'].includes(key.split('.')[0]));
+    const touchesSourceProtected = touchesProducts
+      || Object.keys(cleanData).some(key => ['orderType', 'orderAttribute', 'renewalSourceOrderId'].includes(key.split('.')[0]));
+    let discoveredSiblingReshipIds = [];
+    let discoveredChildReshipIds = [];
+    if (touchesSourceProtected) {
+      const preOrder = await getDocument(db, ORDERS, _id);
+      if (preOrder?.afterSaleSourceOrderId) {
+        let offset = 0;
+        while (offset < 10000) {
+          const page = (await db.collection(ORDERS).where({ afterSaleSourceOrderId: preOrder.afterSaleSourceOrderId }).skip(offset).limit(100).get()).data || [];
+          discoveredSiblingReshipIds.push(...page.map(item => item._id).filter(Boolean));
+          if (page.length < 100) break;
+          offset += page.length;
+        }
+      } else if (preOrder) {
+        const childPage = (await db.collection(ORDERS).where({ afterSaleSourceOrderId: _id }).limit(100).get()).data || [];
+        discoveredChildReshipIds = childPage.map(item => item._id).filter(Boolean);
+      }
+    }
+
     const transaction = await db.startTransaction();
     try {
       const existingOrder = await getDocument(transaction, ORDERS, _id);
@@ -82,15 +103,83 @@ exports.main = async (event, context) => {
           throw new Error('补发已取消，请保留原入库和履约状态');
         }
       }
+      const isRental2Reship = ['rental2', '租赁2'].includes(existingOrder.orderAttribute)
+        && Boolean(existingOrder.afterSaleSourceOrderId)
+        && existingOrder.importSource === 'manual-after-sale';
+      if (isRental2Reship) {
+        if ((Object.hasOwn(cleanData, 'returnStatus') && cleanData.returnStatus !== (existingOrder.returnStatus || ''))
+          || (Object.hasOwn(cleanData, 'returnTrackingNumbers') && cleanData.returnTrackingNumbers !== (existingOrder.returnTrackingNumbers || ''))) {
+          throw new Error('租赁2换机补发单的旧机退回请在原订单「退货 / 换机」中登记核对');
+        }
+      }
       if (isRental2Renewal({ ...existingOrder, ...cleanData }) && !isRental2Renewal(existingOrder)) throw new Error('租赁2不支持续租');
-      if (existingOrder.afterSaleReturns?.length) {
+      let hasChildReship = Boolean(existingOrder.afterSaleReshipOrderIds?.length);
+      if (!hasChildReship && touchesSourceProtected && discoveredChildReshipIds.length > 0) {
+        for (const childId of discoveredChildReshipIds) {
+          const child = await getDocument(transaction, ORDERS, childId);
+          if (child && child.afterSaleSourceOrderId === _id) {
+            hasChildReship = true;
+            break;
+          }
+        }
+      }
+      if (existingOrder.afterSaleReturns?.length || hasChildReship) {
         const next = { ...existingOrder, ...cleanData };
         const goods = order => (order.products?.length ? order.products : [order])
           .map(p => [p.brand, p.productName, p.specification, Number(p.quantity)]);
         if (['orderType', 'orderAttribute', 'renewalSourceOrderId'].some(key => next[key] !== existingOrder[key])
           || Object.keys(cleanData).some(key => key.startsWith('products.'))
           || JSON.stringify(goods(existingOrder)) !== JSON.stringify(goods(next))) {
-          throw new Error('该原单已有退货登记，请保留原订单类型、货品和数量');
+          throw new Error('该原单已有退货登记或换机补发记录，请保留原订单类型、货品和数量');
+        }
+      }
+      if (touchesProducts && existingOrder.afterSaleSourceOrderId && !existingOrder.afterSaleReshipCancellationTaskId) {
+        const next = { ...existingOrder, ...cleanData };
+        const countQty = (order, physicalOnly = false) => {
+          const rows = Array.isArray(order?.products) && order.products.length > 0 ? order.products : [order];
+          return rows.reduce((sum, item) => {
+            if (!item || (physicalOnly && item.brand === '虚拟产品')) return sum;
+            const q = Number(item.quantity);
+            return Number.isSafeInteger(q) && q > 0 ? sum + q : sum;
+          }, 0);
+        };
+        const oldQty = countQty(existingOrder);
+        const newQty = countQty(next);
+        if (newQty > oldQty) {
+          const source = await getDocument(transaction, ORDERS, existingOrder.afterSaleSourceOrderId);
+          if (!source) {
+            throw new Error('原订单不存在或已删除，不能调增补发数量');
+          }
+          const siblingIds = Array.from(new Set([...discoveredSiblingReshipIds, ...(source.afterSaleReshipOrderIds || [])].filter(id => id && id !== _id)));
+          const activeSiblings = [];
+          for (const sid of siblingIds) {
+            const doc = await getDocument(transaction, ORDERS, sid);
+            if (doc && doc.afterSaleSourceOrderId === existingOrder.afterSaleSourceOrderId
+              && doc.cancellationState !== 'cancelled' && !doc.afterSaleReshipCancellationTaskId) {
+              activeSiblings.push(doc);
+            }
+          }
+          const sourceTotal = countQty(source, true);
+          const otherActiveQty = activeSiblings.reduce((sum, item) => sum + countQty(item), 0);
+          if (otherActiveQty + newQty > sourceTotal) {
+            throw new Error(`修改后的补发数量（${newQty}台）超出原订单剩余可补发数量（原单 ${sourceTotal} 台，其他补发已占 ${otherActiveQty} 台）`);
+          }
+          if (existingOrder.afterSaleReturnId) {
+            const returnRecord = (source.afterSaleReturns || []).find(item => item.id === existingOrder.afterSaleReturnId);
+            if (!returnRecord) {
+              throw new Error('关联的退货登记不存在，不能调增补发数量');
+            }
+            if (returnRecord.status === '已取消') {
+              throw new Error('关联的退货登记已取消，不能调增补发数量');
+            }
+            const returnExpected = (returnRecord.lines || []).reduce((sum, line) => sum + Number(line.quantity || 0), 0);
+            const otherReturnQty = activeSiblings
+              .filter(item => item.afterSaleReturnId === existingOrder.afterSaleReturnId)
+              .reduce((sum, item) => sum + countQty(item), 0);
+            if (otherReturnQty + newQty > returnExpected) {
+              throw new Error(`修改后的补发数量（${newQty}台）超出关联退货登记可补发数量（应退 ${returnExpected} 台，其他补发已占 ${otherReturnQty} 台）`);
+            }
+          }
         }
       }
       if (existingOrder.afterSaleCaseId || existingOrder.afterSaleHasCases) {

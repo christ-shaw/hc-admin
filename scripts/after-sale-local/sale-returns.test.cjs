@@ -259,3 +259,290 @@ test('老版插件仍可生成原有服务订单，不创建统一售后处理�
   assert.equal(result.success, true, JSON.stringify(result));
   assert.equal(app.tables.after_sale_cases, undefined);
 });
+
+test('换机补发支持先补发再收旧机、更换型号、校验原单数量上限并回传进度', async () => {
+  const { app, call } = setup();
+  const main = endpoint('manageAfterSaleOrders', app);
+  const createReship = (overrides = {}) => main({
+    data: {
+      action: 'create',
+      sourceOrderId: 'source',
+      requestId: 'reship-1',
+      products: [{ brand: '华为', productName: 'Mate 60', specification: '512G', quantity: 5 }],
+      needsOutbound: true,
+      consignee: '张三',
+      consigneePhone: '13800138000',
+      consigneeAddress: '上海市浦东新区1号',
+      shippingFee: 'prepaid',
+      customerRemark: '客户急用先补发',
+      ...overrides,
+    },
+  });
+
+  const first = await createReship();
+  assert.equal(first.success, true, JSON.stringify(first));
+  assert.equal(first.duplicated, false);
+  assert.equal(first.order.orderType, 'postRentalShip');
+  assert.equal(first.order.products[0].unitPrice, 0);
+  assert.equal(first.order.products[0].amount, 0);
+  assert.equal(first.order.afterSaleSourceOrderId, 'source');
+  assert.equal(first.order.afterSaleReturnId, '');
+  assert.deepEqual(app.tables.orders.source.afterSaleReshipOrderIds, [first.orderId]);
+
+  // 相同 requestId 重试幂等，不同 afterSaleReturnId 冲突
+  assert.equal((await createReship()).duplicated, true);
+  assert.equal((await createReship({ afterSaleReturnId: 'other-return' })).success, false);
+
+  // 原单共 12 台，已补 5 台，再补 8 台超额拒绝，补 7 台成功
+  const over = await createReship({ requestId: 'reship-over', products: [{ brand: 'Apple', productName: 'iPhone', specification: '256G', quantity: 8 }] });
+  assert.equal(over.success, false);
+  assert.match(over.errMsg, /超出原订单剩余可补发数量/);
+
+  const second = await createReship({ requestId: 'reship-2', products: [{ brand: 'Apple', productName: 'iPhone', specification: '256G', quantity: 7 }] });
+  assert.equal(second.success, true);
+
+  // 模拟第一单已完成出库发货
+  app.tables.outbound_records = {
+    out1: { _id: 'out1', outboundStatus: 'completed', trackingNumber: 'SF1001' },
+  };
+  app.tables.orders[first.orderId].outboundRecordId = 'out1';
+  app.tables.orders[first.orderId].status = 'shipped';
+
+  const view = await call('getReturns');
+  assert.equal(view.reshipments.length, 2);
+  assert.equal(view.reshipSummary.canReship, true);
+  assert.equal(view.reshipSummary.sourceTotalQuantity, 12);
+  assert.equal(view.reshipSummary.activeQuantity, 12);
+  assert.equal(view.reshipSummary.shippedQuantity, 5);
+  assert.equal(view.reshipSummary.availableQuantity, 0);
+  const enrichedFirst = view.reshipments.find(item => item._id === first.orderId);
+  assert.equal(enrichedFirst.outboundStatus, 'completed');
+  assert.equal(enrichedFirst.outboundTrackingNumber, 'SF1001');
+});
+
+test('关联退货登记补发校验本次应退上限，保护原单与退货取消，撤销补发后恢复额度', async () => {
+  const { app, call, register } = setup();
+  app.tables.roles.role.pagePermissions = ['/orders'];
+  await register([{ key: 'apple/iphone/128g', quantity: 3 }]);
+  const main = endpoint('manageAfterSaleOrders', app);
+  const cancelApi = endpoint('manageOrderCancellation', app);
+  const updateOrderApi = endpoint('updateOrder', app);
+
+  const createLinked = (requestId, quantity, model = { brand: 'Apple', productName: 'iPhone', specification: '256G' }) => main({
+    data: {
+      action: 'create',
+      sourceOrderId: 'source',
+      afterSaleReturnId: 'first',
+      requestId,
+      products: [{ ...model, quantity }],
+      needsOutbound: true,
+      consignee: '张三',
+      consigneePhone: '13800138000',
+      consigneeAddress: '上海市1号',
+      shippingFee: 'prepaid',
+      customerRemark: '',
+    },
+  });
+
+  const r1 = await createLinked('linked-1', 2);
+  assert.equal(r1.success, true, JSON.stringify(r1));
+  // 同一退货登记剩余仅 1 台，再申请 2 台被拒绝
+  const tooMany = await createLinked('linked-over', 2);
+  assert.equal(tooMany.success, false);
+  assert.match(tooMany.errMsg, /超出该退货登记剩余可补发数量/);
+
+  const r2 = await createLinked('linked-2', 1);
+  assert.equal(r2.success, true);
+
+  // 编辑补发单加数量超限被拦截
+  const editReshipOver = await updateOrderApi({
+    data: {
+      _id: r2.orderId,
+      updateData: { products: [{ brand: 'Apple', productName: 'iPhone', specification: '256G', quantity: 2, unitPrice: 0, amount: 0 }] },
+    },
+  });
+  assert.equal(editReshipOver.success, false);
+  assert.match(editReshipOver.errMsg, /超出关联退货登记可补发数量/);
+
+  // 退货登记已关联有效补发单，不能直接取消退货登记
+  const blockedCancelReturn = await call('cancelReturn', { returnId: 'first' });
+  assert.equal(blockedCancelReturn.success, false);
+  assert.match(blockedCancelReturn.errMsg, /已关联有效补发订单/);
+
+  // 同一原单下有多笔未发货补发单时，可逐笔独立撤销并释放额度
+  for (const orderId of [r1.orderId, r2.orderId]) {
+    const preview = await cancelApi({ data: { action: 'previewOrderCancellation', orderId } });
+    assert.equal(preview.success, true, JSON.stringify(preview));
+    assert.equal(preview.preview.allowed, true, JSON.stringify(preview.preview.reasons));
+    const cancelled = await cancelApi({
+      data: {
+        action: 'cancelOrder',
+        orderId,
+        requestId: 'cancel-' + orderId,
+        reason: '客户取消换机',
+        previewVersion: preview.preview.previewVersion,
+      },
+    });
+    assert.equal(cancelled.success, true, JSON.stringify(cancelled));
+  }
+
+  const afterCancel = await call('getReturns');
+  assert.equal(afterCancel.reshipSummary.activeQuantity, 0);
+  assert.equal(afterCancel.reshipSummary.availableQuantity, 12);
+
+  // 两笔关联补发均已撤销且实收为 0，此时可以取消退货登记
+  const cancelledReturn = await call('cancelReturn', { returnId: 'first' });
+  assert.equal(cancelledReturn.success, true);
+  assert.equal(cancelledReturn.records[0].status, '已取消');
+});
+
+test('未发货原单、纯虚拟货品原单及并发超额补发均受保护', async () => {
+  const { app, call } = setup();
+  const main = endpoint('manageAfterSaleOrders', app);
+  const submit = (requestId, quantity) => main({
+    data: {
+      action: 'create',
+      sourceOrderId: 'source',
+      requestId,
+      products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity }],
+      needsOutbound: false,
+      consignee: '',
+      consigneePhone: '',
+      consigneeAddress: '',
+      shippingFee: '',
+      customerRemark: '',
+    },
+  });
+
+  // 未发货原单不可补发
+  app.tables.orders.source.status = 'unshipped';
+  assert.equal((await call('getReturns')).reshipSummary.canReship, false);
+  assert.equal((await submit('unshipped-attempt', 1)).success, false);
+  app.tables.orders.source.status = 'shipped';
+
+  // 并发提交两笔各 8 台（总计 16 > 12），只能成功一笔
+  const results = await Promise.all([submit('race-a', 8), submit('race-b', 8)]);
+  assert.equal(results.filter(r => r.success).length, 1);
+  assert.equal((await call('getReturns')).reshipSummary.activeQuantity, 8);
+
+  // 已有补发记录的原单不可篡改货品数量
+  const updateOrderApi = endpoint('updateOrder', app);
+  const editSource = await updateOrderApi({
+    data: {
+      _id: 'source',
+      updateData: { products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity: 1 }] },
+    },
+  });
+  assert.equal(editSource.success, false);
+  assert.match(editSource.errMsg, /退货登记或换机补发/);
+
+  // 纯虚拟货品原单不可补发
+  app.tables.orders.virtual = {
+    ...app.tables.orders.source,
+    _id: 'virtual',
+    afterSaleReshipOrderIds: [],
+    products: [{ brand: '虚拟产品', productName: '全部转租赁2', specification: '默认', quantity: 1 }],
+  };
+  const virtualAttempt = await main({
+    data: {
+      action: 'create',
+      sourceOrderId: 'virtual',
+      requestId: 'virtual-reship',
+      products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity: 1 }],
+      needsOutbound: false,
+      consignee: '',
+      consigneePhone: '',
+      consigneeAddress: '',
+      shippingFee: '',
+      customerRemark: '',
+    },
+  });
+  assert.equal(virtualAttempt.success, false);
+  assert.match(virtualAttempt.errMsg, /无可补发的实体货品/);
+});
+
+test('历史补发单反查保护原单与列表徽标；租赁2补发单不写旧归还状态且拒绝关联缺失时调增', async () => {
+  const { app } = setup();
+  const updateOrderApi = endpoint('updateOrder', app);
+  const afterSaleApi = endpoint('manageAfterSaleOrders', app);
+
+  // 1) 历史数据：仅子单指向原单，原单无 afterSaleReshipOrderIds
+  app.tables.orders.legacy_reship = {
+    _id: 'legacy_reship',
+    serialNumber: 20,
+    orderAttribute: 'rental2',
+    orderType: 'postRentalShip',
+    importSource: 'manual-after-sale',
+    afterSaleSourceOrderId: 'source',
+    status: 'shipped',
+    returnStatus: 'notReturned',
+    products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity: 3, unitPrice: 0, amount: 0 }],
+  };
+  const editLegacySource = await updateOrderApi({
+    data: {
+      _id: 'source',
+      updateData: { products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity: 1 }] },
+    },
+  });
+  assert.equal(editLegacySource.success, false);
+  assert.match(editLegacySource.errMsg, /退货登记或换机补发/);
+
+  // 1b) queryOrders 查询列表时也能反查历史补发单补齐原单的 afterSaleReshipOrderIds，且未退回筛选排除手工补发单
+  const queryOrdersApi = endpoint('queryOrders', app);
+  const listRes = await queryOrdersApi({ data: { limit: 20 } });
+  assert.equal(listRes.success, true, JSON.stringify(listRes));
+  const listedSource = listRes.data.find(item => item._id === 'source');
+  assert.ok(listedSource.afterSaleReshipOrderIds.includes('legacy_reship'));
+  const unreturnedRes = await queryOrdersApi({ data: { abnormalStatus: 'unreturned', limit: 20 } });
+  assert.equal(unreturnedRes.success, true, JSON.stringify(unreturnedRes));
+  assert.equal(unreturnedRes.data.some(item => item._id === 'legacy_reship'), false);
+
+  // 2) 新建补发单默认 returnStatus 为空，且禁止通过 updateOrder 改写旧归还状态
+  const created = await afterSaleApi({
+    data: {
+      action: 'create',
+      sourceOrderId: 'source',
+      requestId: 'new-reship-return-status',
+      products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity: 1 }],
+      needsOutbound: false,
+      consignee: '',
+      consigneePhone: '',
+      consigneeAddress: '',
+      shippingFee: '',
+      customerRemark: '',
+    },
+  });
+  assert.equal(created.success, true, JSON.stringify(created));
+  assert.equal(created.order.returnStatus, '');
+
+  const tryOldInboundConfirm = await updateOrderApi({
+    data: {
+      _id: created.orderId,
+      updateData: { returnStatus: 'returned', returnTrackingNumbers: 'SF999', customerRemark: 'SF999' },
+    },
+  });
+  assert.equal(tryOldInboundConfirm.success, false);
+  assert.match(tryOldInboundConfirm.errMsg, /原订单「退货 \/ 换机」/);
+
+  // 3) 关联退货登记缺失或原单缺失时，补发单调增数量一律拒绝（Fail-Closed）
+  app.tables.orders[created.orderId].afterSaleReturnId = 'missing-return-id';
+  const missingReturnIncrease = await updateOrderApi({
+    data: {
+      _id: created.orderId,
+      updateData: { products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity: 2, unitPrice: 0, amount: 0 }] },
+    },
+  });
+  assert.equal(missingReturnIncrease.success, false);
+  assert.match(missingReturnIncrease.errMsg, /关联的退货登记不存在/);
+
+  app.tables.orders[created.orderId].afterSaleReturnId = '';
+  app.tables.orders[created.orderId].afterSaleSourceOrderId = 'deleted-source';
+  const missingSourceIncrease = await updateOrderApi({
+    data: {
+      _id: created.orderId,
+      updateData: { products: [{ brand: 'Apple', productName: 'iPhone', specification: '128G', quantity: 2, unitPrice: 0, amount: 0 }] },
+    },
+  });
+  assert.equal(missingSourceIncrease.success, false);
+  assert.match(missingSourceIncrease.errMsg, /原订单不存在或已删除/);
+});

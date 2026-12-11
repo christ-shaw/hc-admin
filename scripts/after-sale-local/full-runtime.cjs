@@ -49,6 +49,28 @@ async function createFullRuntime() {
     if (handlers[name]) return handlers[name]({ ...payload, data });
     if (name === 'getUserRole') return { success: true, initialized: true, status: 'ready', data: { roleId: 'role', roleName: '本地测试管理员', roleCode: 'local', pagePermissions: pages, actionPermissions: ['*'] } };
     if (name === 'getDictionaries') return { success: true, groups: [], data: {} };
+    if (name === 'manageProductModels' && data.action === 'getProductTree') {
+      return {
+        success: true,
+        data: [
+          {
+            brand: '苹果',
+            enabled: true,
+            products: [
+              { name: 'iPhone 15', enabled: true, specs: [{ name: '128G', enabled: true }, { name: '256G', enabled: true }] },
+              { name: 'iPhone 16 Pro', enabled: true, specs: [{ name: '256G', enabled: true }, { name: '512G', enabled: true }] },
+            ],
+          },
+          {
+            brand: '华为',
+            enabled: true,
+            products: [
+              { name: 'Mate 60', enabled: true, specs: [{ name: '256G', enabled: true }, { name: '512G', enabled: true }] },
+            ],
+          },
+        ],
+      };
+    }
     if (name === 'queryOrders') {
       let rows = Object.values(app.tables.orders);
       if (!data.orderId && data.cancellationState !== 'all') {
@@ -56,14 +78,20 @@ async function createFullRuntime() {
           ? row.cancellationState === data.cancellationState : row.cancellationState !== 'cancelled');
       }
       if (data.action === 'dynamicMessages') {
-        const pending = rows.filter(row => row.returnStatus === 'notReturned' && !row.afterSaleCaseId);
+        const pending = rows.filter(row => row.returnStatus === 'notReturned' && !row.afterSaleCaseId && row.importSource !== 'manual-after-sale');
         return { success: true, data: { unreturned: { total: pending.length, orders: clone(pending) }, unreceived: { total: 0, orders: [] } } };
       }
+      const allOrders = Object.values(app.tables.orders);
       rows = rows.filter(row => (!data.orderId || row._id === data.orderId) && (!data.serialNumber || row.serialNumber === Number(data.serialNumber))
         && (!data.customerName || row.customerName.includes(data.customerName)) && (!data.onlineOrderNumber || (row.onlineOrderNumber || '').includes(data.onlineOrderNumber))
         && (!data.startDate || row.date >= data.startDate) && (!data.endDate || row.date <= data.endDate)
         && ['orderAttribute', 'orderType', 'orderSource', 'status', 'returnStatus', 'salesChannel', 'salesperson', 'outboundRecordId'].every(key => !data[key] || row[key] === data[key]));
-      return paginate(rows.sort((a,b) => b.serialNumber - a.serialNumber), data);
+      const enriched = rows.sort((a, b) => b.serialNumber - a.serialNumber).map(row => {
+        if (!['rental2', '租赁2'].includes(row.orderAttribute) || !['newBusiness', '新增业务', '新业务'].includes(row.orderType) || row.afterSaleSourceOrderId) return row;
+        const childIds = allOrders.filter(item => item.afterSaleSourceOrderId === row._id).map(item => item._id);
+        return childIds.length ? { ...row, afterSaleReshipOrderIds: Array.from(new Set([...(row.afterSaleReshipOrderIds || []), ...childIds])) } : row;
+      });
+      return paginate(enriched, data);
     }
     if (name === 'queryRecords') return data.action === 'customerReconciliation' ? queryRecords({ data }) : records(data);
     if (name === 'getAndIncrementCounter') {

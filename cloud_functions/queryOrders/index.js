@@ -132,6 +132,7 @@ exports.main = async (event, context) => {
     let finalCondition = conditions;
     if (abnormalStatus === 'unreturned') {
       conditions.returnStatus = _.in(['notReturned', 'inTransit']);
+      conditions.importSource = _.neq('manual-after-sale');
     } else if (abnormalStatus === 'unreceived') {
       // 收款为订单级字段，旧数据可能在货品级；paymentSplits 为 JSON 字符串的极旧数据无法在库端匹配（前端红行仍会标出）
       finalCondition = _.and([
@@ -171,6 +172,35 @@ exports.main = async (event, context) => {
     const result = await resultQuery.skip(skipCount).limit(maxLimit).get();
 
     const records = result.data;
+    const rental2SourceIds = records
+      .filter(item => ['rental2', '租赁2'].includes(item.orderAttribute)
+        && ['newBusiness', '新增业务', '新业务'].includes(item.orderType)
+        && !item.afterSaleSourceOrderId)
+      .map(item => item._id)
+      .filter(Boolean);
+    if (rental2SourceIds.length > 0) {
+      const childMap = new Map();
+      for (let offset = 0; offset < 10000; offset += 100) {
+        const childPage = (await db.collection('orders')
+          .where({ afterSaleSourceOrderId: _.in(rental2SourceIds) })
+          .field({ _id: true, afterSaleSourceOrderId: true })
+          .skip(offset)
+          .limit(100)
+          .get()).data || [];
+        for (const child of childPage) {
+          if (!child.afterSaleSourceOrderId || !child._id) continue;
+          if (!childMap.has(child.afterSaleSourceOrderId)) childMap.set(child.afterSaleSourceOrderId, []);
+          childMap.get(child.afterSaleSourceOrderId).push(child._id);
+        }
+        if (childPage.length < 100) break;
+      }
+      for (const record of records) {
+        const discovered = childMap.get(record._id);
+        if (discovered && discovered.length > 0) {
+          record.afterSaleReshipOrderIds = Array.from(new Set([...(record.afterSaleReshipOrderIds || []), ...discovered]));
+        }
+      }
+    }
     const nextSkip = skipCount + records.length;
     const hasMore = nextSkip < total;
 

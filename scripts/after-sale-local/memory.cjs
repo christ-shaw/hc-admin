@@ -43,6 +43,7 @@ function memory(initial = {}) {
         return {
           skip(n) { offset = n; return this; }, limit(n) { limit = n; return this; }, orderBy(field, direction) { sort = [field, direction]; return this; },
           field(projection) { fields = Object.keys(projection).filter(key => projection[key]); return this; },
+          async count() { return { total: Object.values(tables[name] || {}).filter(row => matches(row, condition)).length }; },
           async get() {
             let data = Object.values(tables[name] || {}).filter(row => matches(row, condition));
             if (sort) data.sort((a,b) => String(a[sort[0]]).localeCompare(String(b[sort[0]])) * (sort[1] === 'desc' ? -1 : 1));

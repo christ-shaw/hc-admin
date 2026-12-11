@@ -47,14 +47,17 @@ export function Login() {
       const { error } = await signIn(username, password);
       if (error) throw error;
       authenticated = true;
-      await refreshPermissions();
+      if (!await refreshPermissions()) {
+        MessagePlugin.error('账号已验证，但会话或权限加载失败，请重新登录');
+        return;
+      }
       void recordLogin(username, true);
-      MessagePlugin.success('登录成功');
       const returnTo = location.state?.from;
       const rawFrom = returnTo?.pathname || '/';
       // 避免跳回禁止访问页或登录页本身
       const from = ['/forbidden', '/login'].includes(rawFrom) ? '/' : rawFrom;
       navigate({ pathname: from, search: from === '/orders' ? returnTo?.search : '' }, { replace: true, state: { restoreWorkspace: from === '/' } });
+      MessagePlugin.success('登录成功');
     } catch (error) {
       const message = authenticated ? '账号已验证，但权限加载失败，请重试' : loginErrorMessage(error);
       if (!authenticated) void recordLogin(username, false, message);

@@ -336,6 +336,21 @@ export interface SaleReturn {
   pastShortages?: { detail: string; token: string; confirmedAt: string }[];
 }
 
+export interface SaleReshipSummary {
+  canReship: boolean;
+  cannotReshipReason: string;
+  sourceTotalQuantity: number;
+  activeOrderCount: number;
+  activeQuantity: number;
+  shippedQuantity: number;
+  availableQuantity: number;
+}
+
+export interface SaleReshipOrder extends OrderRecord {
+  outboundStatus?: string;
+  outboundTrackingNumber?: string;
+}
+
 /** 订单记录 —— 对齐 Excel「订单明细」工作表 25 列 */
 export interface OrderRecord {
   sourceOrderItemNo?: string;
@@ -404,6 +419,8 @@ export interface OrderRecord {
   afterSaleFlowVersion?: number;
   afterSaleHasCases?: boolean;
   afterSaleReturns?: SaleReturn[];
+  afterSaleReshipOrderIds?: string[]; // 原订单关联的换机补发订单 ID 列表
+  afterSaleReturnId?: string;       // 补发订单关联的原单退货登记 ID（先补发再收旧机时为空）
   afterSaleSourceOrderId?: string;  // 手工售后订单关联的原订单 ID
   afterSaleSourceSerialNumber?: number; // 原订单序号快照（原订单删除后仍可追溯）
   afterSaleRequestId?: string;      // 售后创建请求 ID（提交重试幂等）

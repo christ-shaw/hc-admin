@@ -108,16 +108,50 @@ function isRental2(value) {
   return value === 'rental2' || value === '租赁2';
 }
 
+function isNewBusiness(value) {
+  return ['newBusiness', '新增业务', '新业务'].includes(value);
+}
+
 function isShipped(value) {
   return value === 'shipped' || value === '已发货';
+}
+
+function isActiveReshipOrder(order) {
+  return Boolean(order) && order.cancellationState !== 'cancelled' && !order.afterSaleReshipCancellationTaskId;
+}
+
+function getOrderPhysicalQuantity(order) {
+  const rows = Array.isArray(order?.products) && order.products.length > 0 ? order.products : [order];
+  let total = 0;
+  for (const item of rows) {
+    if (!item || item.brand === '虚拟产品') continue;
+    const qty = Number(item.quantity);
+    if (Number.isSafeInteger(qty) && qty > 0) total += qty;
+  }
+  return total;
+}
+
+function getOrderProductsQuantity(order) {
+  const rows = Array.isArray(order?.products) && order.products.length > 0 ? order.products : [order];
+  let total = 0;
+  for (const item of rows) {
+    const qty = Number(item && item.quantity);
+    if (Number.isSafeInteger(qty) && qty > 0) total += qty;
+  }
+  return total;
 }
 
 function validateSourceOrder(order) {
   if (!order) throw new Error('原订单不存在或已删除');
   if (!isRental2(order.orderAttribute)) throw new Error('仅租赁2订单支持生成售后订单');
+  if (!isNewBusiness(order.orderType)) throw new Error('仅租赁2新增业务原订单支持安排换机补发');
   if (!isShipped(order.status)) throw new Error('仅已发货订单支持生成售后订单');
-  if (trim(order.afterSaleSourceOrderId) || order.importSource === 'manual-after-sale') {
+  if (trim(order.afterSaleSourceOrderId) || trim(order.afterSaleCaseId) || trim(order.renewalSourceOrderId)
+    || ['manual-after-sale', 'hc-order-assist-after-sale'].includes(order.importSource || '')) {
     throw new Error('售后订单不能再次生成售后订单');
+  }
+  if (getOrderPhysicalQuantity(order) <= 0) {
+    throw new Error('原订单无可补发的实体货品');
   }
 }
 
@@ -159,6 +193,7 @@ function normalizeCreatePayload(payload) {
   return {
     sourceOrderId,
     requestId,
+    afterSaleReturnId: trim(payload.afterSaleReturnId),
     products,
     needsOutbound,
     consignee,
@@ -186,22 +221,98 @@ function getTimestamp(value) {
   return new Date(value).getTime() || 0;
 }
 
-async function findExistingRequest(orderId, sourceOrderId, requestId) {
+async function findExistingRequest(orderId, sourceOrderId, requestId, afterSaleReturnId = '') {
   const existing = await getOrder(orderId);
   if (!existing) return null;
-  if (existing.afterSaleSourceOrderId !== sourceOrderId || existing.afterSaleRequestId !== requestId) {
+  if (existing.afterSaleSourceOrderId !== sourceOrderId || existing.afterSaleRequestId !== requestId
+    || trim(existing.afterSaleReturnId) !== trim(afterSaleReturnId)) {
     throw new Error('售后请求标识冲突，请关闭窗口后重试');
   }
   return existing;
 }
 
+async function querySourceReshipOrders(sourceOrderId) {
+  const orders = [];
+  const pageSize = 100;
+  let offset = 0;
+  while (offset < 10000) {
+    const result = await db.collection(ORDERS)
+      .where({ afterSaleSourceOrderId: sourceOrderId })
+      .skip(offset)
+      .limit(pageSize)
+      .get();
+    const page = result.data || [];
+    orders.push(...page);
+    if (page.length < pageSize) break;
+    offset += page.length;
+  }
+  orders.sort((a, b) => getTimestamp(b.createTime) - getTimestamp(a.createTime));
+  return orders;
+}
+
+async function getDocSafe(store, collectionName, id) {
+  if (!trim(id)) return null;
+  try {
+    const result = await store.collection(collectionName).doc(id).get();
+    return result.data || null;
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+}
+
+async function enrichReshipOrders(orders) {
+  const outboundIds = unique(orders.map(item => trim(item.outboundRecordId)));
+  const outbounds = new Map();
+  for (const outboundId of outboundIds) {
+    const doc = await getDocSafe(db, 'outbound_records', outboundId);
+    if (doc) outbounds.set(outboundId, doc);
+  }
+  return orders.map(order => {
+    const outbound = outbounds.get(trim(order.outboundRecordId));
+    return {
+      ...order,
+      outboundStatus: outbound?.outboundStatus || '',
+      outboundTrackingNumber: trim(outbound?.trackingNumber),
+    };
+  });
+}
+
+function buildReshipSummary(source, reshipOrders) {
+  const sourceTotalQuantity = source ? getOrderPhysicalQuantity(source) : 0;
+  const shipped = Boolean(source && isShipped(source.status));
+  const activeOrders = (reshipOrders || []).filter(isActiveReshipOrder);
+  const activeQuantity = activeOrders.reduce((sum, item) => sum + getOrderProductsQuantity(item), 0);
+  const shippedQuantity = activeOrders
+    .filter(item => isShipped(item.status) || item.outboundStatus === 'completed')
+    .reduce((sum, item) => sum + getOrderProductsQuantity(item), 0);
+  const canReship = Boolean(source && shipped && sourceTotalQuantity > 0
+    && (!source.cancellationState || source.cancellationState === 'active'));
+  const cannotReshipReason = !source ? '原订单不存在'
+    : !shipped ? '原订单尚未发货，发货后才可安排换机补发'
+      : sourceTotalQuantity <= 0 ? '原订单无可补发的实体货品'
+        : '';
+  return {
+    canReship,
+    cannotReshipReason,
+    sourceTotalQuantity,
+    activeOrderCount: activeOrders.length,
+    activeQuantity,
+    shippedQuantity,
+    availableQuantity: Math.max(0, sourceTotalQuantity - activeQuantity),
+  };
+}
+
 async function createAfterSale(payload, currentUser) {
   const input = normalizeCreatePayload(payload);
   const orderId = getRequestOrderId(input.requestId);
-  const existing = await findExistingRequest(orderId, input.sourceOrderId, input.requestId);
+  const existing = await findExistingRequest(orderId, input.sourceOrderId, input.requestId, input.afterSaleReturnId);
   if (existing) {
     return { success: true, duplicated: true, orderId, order: { _id: orderId, ...existing }, errMsg: '售后订单已存在' };
   }
+
+  const discoveredIds = (await querySourceReshipOrders(input.sourceOrderId)).map(item => item._id);
+  const requestedQuantity = getOrderProductsQuantity({ products: input.products });
 
   for (let attempt = 1; attempt <= MAX_RETRY; attempt += 1) {
     const transaction = await db.startTransaction();
@@ -210,6 +321,36 @@ async function createAfterSale(payload, currentUser) {
       const source = sourceResult.data || null;
       if (source?.cancellationState && source.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
       validateSourceOrder(source);
+
+      const candidateIds = unique([...discoveredIds, ...(source.afterSaleReshipOrderIds || [])]);
+      const existingReships = [];
+      for (const id of candidateIds) {
+        if (id === orderId) continue;
+        const doc = await getDocSafe(transaction, ORDERS, id);
+        if (doc && doc.afterSaleSourceOrderId === input.sourceOrderId) existingReships.push(doc);
+      }
+      const activeReships = existingReships.filter(isActiveReshipOrder);
+      const sourceTotalQuantity = getOrderPhysicalQuantity(source);
+      const sourceActiveQuantity = activeReships.reduce((sum, item) => sum + getOrderProductsQuantity(item), 0);
+
+      if (input.afterSaleReturnId) {
+        const returnRecord = (source.afterSaleReturns || []).find(item => item.id === input.afterSaleReturnId);
+        if (!returnRecord) throw new Error('关联的退货登记不存在');
+        if (returnRecord.status === '已取消') throw new Error('关联的退货登记已取消，不能安排补发');
+        const returnExpectedQuantity = (returnRecord.lines || []).reduce((sum, line) => sum + Number(line.quantity || 0), 0);
+        const returnActiveQuantity = activeReships
+          .filter(item => trim(item.afterSaleReturnId) === input.afterSaleReturnId)
+          .reduce((sum, item) => sum + getOrderProductsQuantity(item), 0);
+        if (returnActiveQuantity + requestedQuantity > returnExpectedQuantity) {
+          const remaining = Math.max(0, returnExpectedQuantity - returnActiveQuantity);
+          throw new Error(`本次补发数量（${requestedQuantity}台）超出该退货登记剩余可补发数量（剩余 ${remaining} 台，应退 ${returnExpectedQuantity} 台）`);
+        }
+      }
+
+      if (sourceActiveQuantity + requestedQuantity > sourceTotalQuantity) {
+        const remaining = Math.max(0, sourceTotalQuantity - sourceActiveQuantity);
+        throw new Error(`本次补发数量（${requestedQuantity}台）超出原订单剩余可补发数量（原单 ${sourceTotalQuantity} 台，剩余 ${remaining} 台）`);
+      }
 
       let counterValue = 0;
       let counterExists = true;
@@ -261,13 +402,14 @@ async function createAfterSale(payload, currentUser) {
         paidRent: 0,
         transferItems: '',
         attachments: [],
-        returnStatus: 'notReturned',
+        returnStatus: '',
         returnTrackingNumbers: '',
         needsOutbound: input.needsOutbound,
         outboundRecordId: '',
         importSource: 'manual-after-sale',
         afterSaleSourceOrderId: input.sourceOrderId,
         afterSaleSourceSerialNumber: Number(source.serialNumber) || 0,
+        afterSaleReturnId: input.afterSaleReturnId,
         afterSaleRequestId: input.requestId,
         afterSaleCreatedBy: currentUser && currentUser.id || '',
         createTime: now,
@@ -276,6 +418,9 @@ async function createAfterSale(payload, currentUser) {
       const prepared = await customerOrders.prepareOrder(order, currentUser, transaction);
       Object.assign(order, prepared);
       await transaction.collection(ORDERS).add({ data: order });
+      await transaction.collection(ORDERS).doc(input.sourceOrderId).update({
+        data: { afterSaleReshipOrderIds: unique([...candidateIds, orderId]) },
+      });
       await transaction.commit();
       await customerOrders.ingestOrder(orderId, currentUser);
       const savedOrder = await getOrder(orderId).catch(() => null);
@@ -284,7 +429,7 @@ async function createAfterSale(payload, currentUser) {
     } catch (error) {
       try { await transaction.rollback(); } catch (_) { /* ignore */ }
 
-      const concurrentExisting = await findExistingRequest(orderId, input.sourceOrderId, input.requestId).catch(() => null);
+      const concurrentExisting = await findExistingRequest(orderId, input.sourceOrderId, input.requestId, input.afterSaleReturnId).catch(() => null);
       if (concurrentExisting) {
         return { success: true, duplicated: true, orderId, order: { _id: orderId, ...concurrentExisting }, errMsg: '售后订单已存在' };
       }
@@ -301,22 +446,10 @@ async function listBySource(sourceOrderId) {
   const id = trim(sourceOrderId);
   if (!id) throw new Error('缺少原订单 ID');
   const source = await getOrder(id);
-  const orders = [];
-  const pageSize = 100;
-  let offset = 0;
-  while (offset < 10000) {
-    const result = await db.collection(ORDERS)
-      .where({ afterSaleSourceOrderId: id })
-      .skip(offset)
-      .limit(pageSize)
-      .get();
-    const page = result.data || [];
-    orders.push(...page);
-    if (page.length < pageSize) break;
-    offset += page.length;
-  }
-  orders.sort((a, b) => getTimestamp(b.createTime) - getTimestamp(a.createTime));
-  return { success: true, source: source ? { _id: id, ...source } : null, orders, errMsg: '查询成功' };
+  const rawOrders = await querySourceReshipOrders(id);
+  const orders = await enrichReshipOrders(rawOrders);
+  const reshipSummary = buildReshipSummary(source, orders);
+  return { success: true, source: source ? { _id: id, ...source } : null, orders, reshipSummary, errMsg: '查询成功' };
 }
 
 async function getRelation(orderId) {
@@ -349,7 +482,11 @@ exports.main = async (event) => {
     if (Object.hasOwn(saleReturns.permissions, action)) {
       const auth = await requirePermission(saleReturns.permissions[action]);
       if (!auth.allowed) return { success: false, code: auth.code, errMsg: auth.errMsg };
-      return { success: true, ...await saleReturns.handle(db, action, data, auth.currentUser) };
+      const returnView = await saleReturns.handle(db, action, data, auth.currentUser);
+      const source = await getOrder(trim(data.orderId));
+      const reshipments = source ? await enrichReshipOrders(await querySourceReshipOrders(source._id)) : [];
+      const reshipSummary = buildReshipSummary(source, reshipments);
+      return { success: true, ...returnView, reshipments, reshipSummary };
     }
     if (!['create', 'listBySource', 'getRelation'].includes(action)) {
       return { success: false, code: 'INVALID_ACTION', errMsg: '不支持的售后订单操作' };

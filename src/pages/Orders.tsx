@@ -442,7 +442,14 @@ const OUTBOUND_STATUS_LABELS: Record<string, { label: string; theme: 'warning' |
   cancelled: { label: '已取消', theme: 'default' },
 };
 
+function isRental2ReshipOrder(record: OrderRecord): boolean {
+  return ['rental2', '租赁2'].includes(record.orderAttribute)
+    && Boolean(record.afterSaleSourceOrderId)
+    && record.importSource === 'manual-after-sale';
+}
+
 function shouldShowAfterSaleInboundConfirm(record: OrderRecord): boolean {
+  if (isRental2ReshipOrder(record)) return false;
   const needsReturnConfirm = ['postRentalShip', 'postRentalReturn', '租后发货', '租后退货', '售后发货'].includes(record.orderType);
   return needsReturnConfirm && !record.afterSaleCaseId && record.returnStatus !== 'returned';
 }
@@ -1914,9 +1921,11 @@ export function Orders() {
       const { status } = getEffectiveShipmentFields(editForm);
     }
     if (editStep === 5) {
-      const needReturnStatus = editForm.orderType === 'postRentalShip' || editForm.orderType === 'postRentalReturn';
+      const editingRecord = orders.getAllRecords().find(r => r._id === editId);
+      const hideReturn = Boolean(editingRecord && isRental2ReshipOrder(editingRecord));
+      const needReturnStatus = !hideReturn && (editForm.orderType === 'postRentalShip' || editForm.orderType === 'postRentalReturn');
       if (needReturnStatus && !editForm.returnStatus) { MessagePlugin.warning('请选择归还状态'); return; }
-      if (editForm.returnStatus === 'inTransit' && !editForm.returnTrackingNumbers.trim()) { MessagePlugin.warning('运输途中请填写归还物流单号'); return; }
+      if (needReturnStatus && editForm.returnStatus === 'inTransit' && !editForm.returnTrackingNumbers.trim()) { MessagePlugin.warning('运输途中请填写归还物流单号'); return; }
     }
     setEditStep(prev => Math.min(prev + 1, 6));
   };
@@ -2020,10 +2029,19 @@ export function Orders() {
     { colKey: 'salesperson', title: '人员', width: 60, cell: ({ row }: { row: OrderRecord }) => row.salesperson || '-' },
     { colKey: 'customerName', title: '客户名称', width: 145, cell: ({ row }: { row: OrderRecord }) => (
       <div>{row.customerName}
-        {!!row.afterSaleReturns?.length && <button className="block text-xs text-blue-600 mt-1" onClick={event => {
+        {!!row.afterSaleReturns?.length && <button className="block text-xs text-blue-600 mt-1 text-left" onClick={event => {
           event.stopPropagation();
           setReturnOrder(row);
         }}>退货 · {orderReturnProgress(row.afterSaleReturns)}</button>}
+        {!!row.afterSaleReshipOrderIds?.length && <button className="block text-xs text-indigo-600 mt-0.5 text-left" onClick={event => {
+          event.stopPropagation();
+          setReturnOrder(row);
+        }}>换机补发 · {row.afterSaleReshipOrderIds.length} 单</button>}
+        {row.afterSaleSourceOrderId && (
+          <span className="block text-xs text-gray-500 mt-0.5">
+            换机补发 · 原单 #{row.afterSaleSourceSerialNumber || '-'}
+          </span>
+        )}
       </div>
     ) },
     { colKey: 'orderAttribute', title: '订单属性', width: 80, cell: ({ row }: { row: OrderRecord }) => getDictLabel(ORDER_ATTRIBUTE_MAP, row.orderAttribute) || '-' },
@@ -2053,7 +2071,7 @@ export function Orders() {
         if (row.afterSaleReshipCancellationTaskId) return <StatusPill theme="default" label="补发已取消" />;
         const theme = STATUS_TAG_THEME[row.status] || 'default';
         const isUnreceived = hasUnreceivedPayment(row);
-        const isUnreturned = !row.afterSaleCaseId && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
+        const isUnreturned = !row.afterSaleCaseId && !isRental2ReshipOrder(row) && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
         return (
           <div>
             <StatusPill theme={theme} label={getDictLabel(ORDER_STATUS_MAP, row.status) || '--'} />
@@ -2110,7 +2128,7 @@ export function Orders() {
                 ...(row.outboundRecordId ? [{ content: '出库单', value: 'viewOutbound' }] : []),
               ];
               const afterSaleActions: DropdownOption[] = [
-                ...(canRegisterReturn(row) ? [{ content: '退货登记', value: 'saleReturn' }] : []),
+                ...(canRegisterReturn(row) ? [{ content: '退货 / 换机', value: 'saleReturn' }] : []),
                 ...(shouldShowAfterSaleInboundConfirm(row) ? [{ content: '售后回库确认', value: 'afterSaleInbound' }] : []),
               ];
               const actionGroups = [
@@ -2211,7 +2229,17 @@ export function Orders() {
         </div>
       </div>
 
-      {returnOrder && <SaleReturnDialog order={returnOrder} onClose={() => setReturnOrder(null)} onChanged={() => { void orders.fetchRecords(null, orders.filters); }} />}
+      {returnOrder && (
+        <SaleReturnDialog
+          order={returnOrder}
+          productModelBrands={productModels.brands}
+          onClose={() => setReturnOrder(null)}
+          onChanged={() => { void orders.fetchRecords(null, orders.filters); }}
+          onViewOrder={reship => { setReturnOrder(null); handleDetail(reship); }}
+          onViewOutbound={reship => { setReturnOrder(null); void handleViewOutbound(reship); }}
+          onCancelOrder={reship => { setReturnOrder(null); setCancelTarget(reship); }}
+        />
+      )}
 
       {/* 筛选栏 */}
       <div className="glass-card p-4 order-filter-panel">
@@ -2318,7 +2346,7 @@ export function Orders() {
             stripe
             rowClassName={({ row }: { row: OrderRecord }) => {
               const isUnreceived = hasUnreceivedPayment(row);
-              const isUnreturned = !row.afterSaleCaseId && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
+              const isUnreturned = !row.afterSaleCaseId && !isRental2ReshipOrder(row) && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
               return (isUnreceived || isUnreturned) ? 'order-row-unreceived' : '';
             }}
           />
@@ -2398,7 +2426,7 @@ export function Orders() {
         footer={<Button onClick={() => setDetailVisible(false)}>关闭</Button>}>
         {currentRecord && (
           <div className="space-y-2 text-sm">
-            {canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货登记</Button>}
+            {canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
             {currentRecord.cancellationState && currentRecord.cancellationState !== 'active' && <DetailRow label="撤销状态" value={currentRecord.cancellationState === 'cancelled' ? '已撤销' : '撤销中'} />}
             {can('orders:cancel') && <Button variant="outline" onClick={() => { setDetailVisible(false); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
             <DetailRow label="序号" value={currentRecord.serialNumber} />
@@ -2468,7 +2496,7 @@ export function Orders() {
             } />
             <DetailRow label="客服备注" value={currentRecord.customerRemark} />
             {/* 归还状态（租后发货/租后退货） */}
-            {(currentRecord.orderType === 'postRentalShip' || currentRecord.orderType === 'postRentalReturn') && currentRecord.returnStatus && (
+            {(currentRecord.orderType === 'postRentalShip' || currentRecord.orderType === 'postRentalReturn') && !isRental2ReshipOrder(currentRecord) && currentRecord.returnStatus && (
               <>
                 <DetailRow label="归还状态" value={getDictLabel(RETURN_STATUS_MAP, currentRecord.returnStatus)} />
                 {currentRecord.returnStatus === 'inTransit' && (
@@ -2979,6 +3007,7 @@ export function Orders() {
           productModelBrands={productModels.brands}
           productModelLoading={productModels.loading}
           productModelLoadError={productModels.loadError}
+          hideReturnStatus={Boolean(orders.getAllRecords().find(r => r._id === editId && isRental2ReshipOrder(r)))}
         />
       </Dialog>
 
@@ -3217,11 +3246,12 @@ export function Orders() {
 
 /** 新增订单 6 步向导 */
 function AddOrderWizard({
-  step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft,
+  step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft, hideReturnStatus = false,
 }: {
   step: number;
   archivePlan?: OrderCustomerArchivePlan;
   renewalDraft?: boolean;
+  hideReturnStatus?: boolean;
   form: OrderFormData;
   attachFiles: File[];
   attachInputRef: React.RefObject<HTMLInputElement>;
@@ -3423,10 +3453,10 @@ function AddOrderWizard({
     return form.products.some(p => p.productName === '部分转租赁2' || p.productName === '全部转租赁2');
   }, [form.products.map(p => p.productName).join(',')]);
 
-  // 是否显示归还状态（订单类型为租后发货或租后退货时）
+  // 是否显示归还状态（订单类型为租后发货或租后退货时；租赁2换机补发单由原单退货登记追踪，不展示旧归还状态）
   const showReturnStatus = useMemo(() => {
-    return form.orderType === 'postRentalShip' || form.orderType === 'postRentalReturn';
-  }, [form.orderType]);
+    return !hideReturnStatus && (form.orderType === 'postRentalShip' || form.orderType === 'postRentalReturn');
+  }, [hideReturnStatus, form.orderType]);
 
   const virtualProductOrder = useMemo(() => {
     return isVirtualProductOrder(form.products);

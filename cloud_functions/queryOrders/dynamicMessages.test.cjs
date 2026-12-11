@@ -14,6 +14,7 @@ function database(rows) {
         : typeof rule === 'function' ? rule(value) : value === rule));
   const db = {
     command: { in: list => value => list.includes(value), neq: target => value => value !== target,
+      and: list => row => list.every(condition => match(row, condition)),
       or: list => row => list.some(condition => match(row, condition)) },
     RegExp: ({ regexp, options }) => new RegExp(regexp, options),
     collection(name) {
@@ -85,4 +86,15 @@ test('query failure is not presented as zero pending orders', async () => {
   const { db } = database([]);
   db.collection = () => { throw new Error('database unavailable'); };
   await assert.rejects(queryDynamicMessages(db), /database unavailable/);
+});
+test('manual-after-sale rental2 reshipment orders are excluded from legacy unreturned messages', async () => {
+  const rows = [
+    { _id: 'r1', date: '2026-12-07', serialNumber: 1, orderType: 'postRentalShip', returnStatus: 'notReturned', importSource: 'hc-order-assist-after-sale' },
+    { _id: 'r2-old', date: '2026-12-07', serialNumber: 2, orderType: 'postRentalShip', returnStatus: 'notReturned', importSource: 'manual-after-sale' },
+    { _id: 'r2-new', date: '2026-12-07', serialNumber: 3, orderType: 'postRentalShip', returnStatus: '', importSource: 'manual-after-sale' },
+  ];
+  const { db } = database(rows);
+  const { data } = await queryDynamicMessages(db);
+  assert.equal(data.unreturned.total, 1);
+  assert.deepEqual(data.unreturned.orders.map(r => r._id), ['r1']);
 });

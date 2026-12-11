@@ -286,16 +286,43 @@ async function reconcile(db, orderId, decision, actor) {
   }
 }
 
+async function discoverReshipIds(db, orderId) {
+  const ids = [];
+  for (let offset = 0; offset < 10000; offset += 100) {
+    const page = (await db.collection('orders').where({ afterSaleSourceOrderId: orderId }).skip(offset).limit(100).get()).data || [];
+    ids.push(...page.map(item => item._id).filter(Boolean));
+    if (page.length < 100) break;
+  }
+  return ids;
+}
+
+async function ensureNoActiveLinkedReshipment(tx, order, returnId, discoveredIds) {
+  const ids = [...new Set([...(discoveredIds || []), ...(order.afterSaleReshipOrderIds || [])].filter(Boolean))];
+  for (const id of ids) {
+    let doc = null;
+    try { doc = (await tx.collection('orders').doc(id).get()).data || null; } catch { doc = null; }
+    if (!doc) continue;
+    if (doc.afterSaleSourceOrderId !== order._id) continue;
+    if (doc.afterSaleReturnId !== returnId) continue;
+    if (doc.cancellationState === 'cancelled' || doc.afterSaleReshipCancellationTaskId) continue;
+    throw new Error('这条退货登记已关联有效补发订单，请先撤销或取消对应补发后再取消登记');
+  }
+}
+
 async function handle(db, action, input, user) {
   const actor = user.id || user.uid || user.userId || user.openid || '';
   if (action === 'getReturns') return view(await readOrder(db, input.orderId));
   if (action === 'reconcileReturns') return reconcile(db, input.orderId);
   if (action === 'confirmReturnException' || action === 'acknowledgeShortage') return reconcile(db, input.orderId, { ...input, action }, actor);
+  const discoveredReshipIds = action === 'cancelReturn' ? await discoverReshipIds(db, input.orderId) : [];
   const tx = await db.startTransaction();
   let order;
   try {
     order = await readOrder(tx, input.orderId);
-    if (action === 'cancelReturn') cancelReturn(order, input.returnId, actor);
+    if (action === 'cancelReturn') {
+      await ensureNoActiveLinkedReshipment(tx, order, input.returnId, discoveredReshipIds);
+      cancelReturn(order, input.returnId, actor);
+    }
     else if (action === 'appendReturnTracking') order.afterSaleReturns = appendTracking(order, input);
     else order.afterSaleReturns = register(order, input, actor);
     await tx.collection('orders').doc(input.orderId).update({ data: { afterSaleReturns: order.afterSaleReturns } });

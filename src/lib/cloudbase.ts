@@ -63,15 +63,21 @@ export async function getSession() {
 
 /** 用户名密码登录 */
 export async function signIn(username: string, password: string) {
-  const result = await auth.signInWithPassword({ username, password });
-  if (!(result as any).error) {
-    window.dispatchEvent(new CustomEvent(AUTH_STATE_CHANGED_EVENT));
+  // 旧请求及其登出清理不能覆盖本次登录建立的会话。
+  sessionRevision++;
+  pendingSignIns++;
+  try {
+    await clearingExpiredSession;
+    return await auth.signInWithPassword({ username, password });
+  } finally {
+    pendingSignIns--;
+    sessionRevision++;
   }
-  return result;
 }
 
 /** 登出 */
 export async function signOut() {
+  sessionRevision++;
   // 传入空参数会走 SDK 的容错登出流程：即使 refresh token 已失效，
   // SDK 也会在服务端返回 unauthenticated 后清除本地凭据。
   const result = await auth.signOut({});
@@ -81,8 +87,9 @@ export async function signOut() {
 
 /** 获取当前用户信息 */
 export async function getCurrentUser() {
-  const { data } = await auth.getUser();
-  return data?.user || null;
+  // SDK 在登录时已读取用户资料。页面展示和权限请求共用当前会话的资料。
+  const session = await getSession();
+  return session?.user || null;
 }
 
 /** 提供给权限云函数的当前用户展示资料，真正身份仍由云函数侧登录态校验 */
@@ -104,7 +111,7 @@ export function getPermissionCurrentUserPayload(user: any) {
 
 export async function getCurrentPermissionUserPayload() {
   const user = await getCurrentUser();
-  return getPermissionCurrentUserPayload(user);
+  return user?.is_anonymous ? null : getPermissionCurrentUserPayload(user);
 }
 
 /** 获取当前操作人名称（优先昵称，其次用户名，最后用户ID） */
@@ -147,7 +154,8 @@ function isAuthError(err: any): boolean {
   for (const candidate of candidates) {
     const text = String(candidate || '').toLowerCase();
     if (
-      text.includes('auth_expired')
+      text.includes('login_required')
+      || text.includes('auth_expired')
       || text.includes('auth expired')
       || text.includes('token_expired')
       || text.includes('token expired')
@@ -163,25 +171,66 @@ function isAuthError(err: any): boolean {
 }
 
 let clearingExpiredSession: Promise<void> | null = null;
+let sessionRevision = 0;
+let pendingSignIns = 0;
+let expiredRevision = -1;
+
+function isOnLoginRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location?.hash || '';
+  const path = window.location?.pathname || '';
+  return hash === '#/login' || hash.startsWith('#/login?') || path === '/login';
+}
+
+function purgeStaleLocalAuthCache() {
+  if (typeof window === 'undefined' || !ENV_ID) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.includes(ENV_ID)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage access errors
+  }
+}
 
 /** 清理已失效的 CloudBase 本地凭据，避免后续请求重复使用坏的 refresh token */
-function clearExpiredSession() {
+function clearExpiredSession(targetRevision: number) {
   if (clearingExpiredSession) return clearingExpiredSession;
 
   clearingExpiredSession = auth.signOut({})
-    .then(() => undefined)
-    .catch(() => undefined)
+    .then((res: any) => {
+      if (res?.error && targetRevision === sessionRevision && !pendingSignIns) {
+        purgeStaleLocalAuthCache();
+      }
+    })
+    .catch(() => {
+      if (targetRevision === sessionRevision && !pendingSignIns) {
+        purgeStaleLocalAuthCache();
+      }
+    })
     .finally(() => {
-      window.dispatchEvent(new CustomEvent(AUTH_STATE_CHANGED_EVENT));
       clearingExpiredSession = null;
     });
 
   return clearingExpiredSession;
 }
 
-/** 触发认证过期事件 */
-function emitAuthExpired() {
-  void clearExpiredSession();
+/** 触发认证过期事件（同一会话版本最多触发一次；在登录页仅静默清本地死缓存、绝不请求远端 signOut，彻底防止循环触发限流） */
+function emitAuthExpired(targetRevision: number) {
+  if (expiredRevision === targetRevision) return;
+  expiredRevision = targetRevision;
+  if (isOnLoginRoute()) {
+    purgeStaleLocalAuthCache();
+    return;
+  }
+  void clearExpiredSession(targetRevision);
   window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
 }
 
@@ -205,18 +254,20 @@ export function offAuthStateChanged(handler: () => void) {
 
 /** 调用云函数（带认证错误检测） */
 export async function callFunction<T = any>(name: string, data?: Record<string, unknown>): Promise<T> {
+  const revision = sessionRevision;
+  const skipAuthRedirect = name === 'manageLoginLogs';
   try {
     const result = await app.callFunction({ name, data });
     const res = result.result as any;
     // 检查返回结果中的认证错误
-    if (isAuthError(res)) {
-      emitAuthExpired();
+    if (!pendingSignIns && revision === sessionRevision && !skipAuthRedirect && isAuthError(res)) {
+      emitAuthExpired(revision);
     }
     return res as T;
   } catch (err: any) {
     // 检查异常中的认证错误
-    if (isAuthError(err)) {
-      emitAuthExpired();
+    if (!pendingSignIns && revision === sessionRevision && !skipAuthRedirect && isAuthError(err)) {
+      emitAuthExpired(revision);
     }
     throw err;
   }

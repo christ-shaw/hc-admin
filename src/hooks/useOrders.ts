@@ -22,6 +22,7 @@ interface SaveResult {
 export interface CreateAfterSaleInput {
   sourceOrderId: string;
   requestId: string;
+  afterSaleReturnId?: string;
   products: OrderRecord['products'];
   needsOutbound: boolean;
   consignee: string;

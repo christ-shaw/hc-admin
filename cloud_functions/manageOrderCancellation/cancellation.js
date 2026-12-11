@@ -108,6 +108,9 @@ async function inspect(db, store, order) {
   for (const other of reship ? [] : sameNumber) {
     if (other._id === id || other.cancellationState === 'cancelled') continue;
     if (afterSaleOrder && other._id === order.afterSaleSourceOrderId) continue;
+    if (afterSaleOrder && order.importSource === 'manual-after-sale' && order.afterSaleSourceOrderId
+      && other.importSource === 'manual-after-sale' && other.afterSaleSourceOrderId === order.afterSaleSourceOrderId
+      && !hasFinancialEvidence(other) && !other.afterSaleCaseId && !other.afterSaleHasCases) continue;
     if (hasFinancialEvidence(other) || other.afterSaleCaseId || other.afterSaleHasCases ||
         (order.importSource && order.importSource === other.importSource)) {
       reasons.push('相同网店订单号存在财务、售后或导入归属待核实的订单：' + other._id);

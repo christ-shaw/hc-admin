@@ -4,6 +4,8 @@ import { canAccessCustomerPage } from '../utils/customerPermissions';
 import {
   callFunction,
   getCurrentPermissionUserPayload,
+  onAuthExpired,
+  offAuthExpired,
   onAuthStateChanged,
   offAuthStateChanged,
 } from '../lib/cloudbase';
@@ -46,7 +48,7 @@ interface PermissionContextType {
   errorMessage: string;
   canAccessPage: (path: string) => boolean;
   can: (permission: string) => boolean;
-  refreshPermissions: () => Promise<void>;
+  refreshPermissions: () => Promise<boolean>;
 }
 
 const PermissionContext = createContext<PermissionContextType | null>(null);
@@ -97,15 +99,15 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
     setStatus('loading');
     try {
       const currentUser = await getCurrentPermissionUserPayload().catch(() => null);
-      if (requestId !== refreshRequestRef.current) return;
+      if (requestId !== refreshRequestRef.current) return false;
       if (!currentUser) {
         clearPermissions();
         setErrorMessage('请先登录');
         setStatus('forbidden');
-        return;
+        return false;
       }
       const result = await callFunction<GetUserRoleResult>('getUserRole', { currentUser });
-      if (requestId !== refreshRequestRef.current) return;
+      if (requestId !== refreshRequestRef.current) return false;
       const nextStatus = result.status || (result.success ? 'ready' : 'error');
       const data = result.data || null;
 
@@ -118,11 +120,13 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
       setActionPermissions(unique(data?.actionPermissions));
       setErrorMessage(getStatusMessage(nextStatus, result.errMsg));
       setStatus(nextStatus);
+      return nextStatus !== 'error' && result.code !== 'LOGIN_REQUIRED';
     } catch (error) {
-      if (requestId !== refreshRequestRef.current) return;
+      if (requestId !== refreshRequestRef.current) return false;
       clearPermissions();
       setErrorMessage(error instanceof Error ? error.message : '权限加载失败，请稍后重试');
       setStatus('error');
+      return false;
     }
   }, [clearPermissions]);
 
@@ -134,9 +138,20 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
     const handleAuthStateChanged = () => {
       refreshPermissions();
     };
+    const handleAuthExpired = () => {
+      // 作废未完成的权限查询，避免退出后再次用失效会话请求权限。
+      refreshRequestRef.current += 1;
+      clearPermissions();
+      setErrorMessage('请先登录');
+      setStatus('forbidden');
+    };
     onAuthStateChanged(handleAuthStateChanged);
-    return () => offAuthStateChanged(handleAuthStateChanged);
-  }, [refreshPermissions]);
+    onAuthExpired(handleAuthExpired);
+    return () => {
+      offAuthStateChanged(handleAuthStateChanged);
+      offAuthExpired(handleAuthExpired);
+    };
+  }, [clearPermissions, refreshPermissions]);
 
   const canAccessPage = useCallback((path: string) => {
     const normalizedPath = normalizePath(path);
