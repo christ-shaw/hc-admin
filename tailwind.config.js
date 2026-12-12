@@ -15,6 +15,10 @@ export default {
           hover: '#266FE8',
           light: '#4787F0',
         },
+        canvas: '#F5F6F8',
+        ink: '#1F2733',
+        muted: '#596579',
+        line: '#E7EAF0',
         sidebar: {
           DEFAULT: '#1B2838',
           hover: '#243447',

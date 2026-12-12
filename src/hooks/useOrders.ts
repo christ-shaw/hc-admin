@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { callFunction } from '../lib/cloudbase';
 import { OrderRecord, OrderFilters } from '../types';
 import { PAGE_SIZE } from '../utils/constants';
@@ -9,6 +9,7 @@ interface QueryResult {
   data: OrderRecord[];
   cursor: string | null;
   hasMore: boolean;
+  total?: number;
 }
 
 interface SaveResult {
@@ -76,7 +77,9 @@ export function useOrders() {
     loading: false,
   });
 
+  const latestQuery = useRef(0);
   const fetchRecords = useCallback(async (cursor?: string | null, filters?: OrderFilters) => {
+    const requestId = ++latestQuery.current;
     setState(prev => ({ ...prev, loading: true }));
     const currentFilters = filters ?? state.filters;
 
@@ -88,6 +91,7 @@ export function useOrders() {
 
     try {
       const result = await callFunction<QueryResult>('queryOrders', { data: requestData });
+      if (requestId !== latestQuery.current) return null;
       const records = result.data || [];
       const nextCursor = result.cursor;
       const hasMore = result.hasMore !== undefined ? result.hasMore : !!nextCursor;
@@ -100,7 +104,7 @@ export function useOrders() {
           cursor: nextCursor,
           hasMore,
           currentPage: cursor ? Math.min(prev.currentPage + 1, totalPages) : 1,
-          totalRecords: newRecords.length,
+          totalRecords: result.total ?? newRecords.length,
           filters: currentFilters,
           loading: false,
         };
@@ -108,6 +112,7 @@ export function useOrders() {
 
       return { records, nextCursor, hasMore };
     } catch (err) {
+      if (requestId !== latestQuery.current) return null;
       console.error('查询订单失败:', err);
       setState(prev => ({ ...prev, loading: false }));
       return null;

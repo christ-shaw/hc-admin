@@ -1,19 +1,18 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Layout as TLayout, MessagePlugin } from 'tdesign-react';
+import { useState, useEffect, useRef } from 'react';
+import { Dropdown, Layout as TLayout, MessagePlugin } from 'tdesign-react';
 import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
-  LogOut,
+  Receipt,
   User,
   ChevronDown,
-  ChevronRight,
   X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { getCurrentUser, signOut, callFunction } from '../lib/cloudbase';
 import { usePermission } from '../contexts/PermissionContext';
-import { appNavigation, isAppNavGroup, type AppNavItem } from '../routes/appRoutes';
+import { appNavigation } from '../routes/appRoutes';
 import { useTabWorkspace } from '../contexts/TabWorkspaceContext';
 
 const { Header, Content, Aside } = TLayout;
@@ -37,7 +36,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const { status: permissionStatus, canInitialize, canAccessPage } = usePermission();
   const [collapsed, setCollapsed] = useState(false);
   const sidebarToggleLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
-  const [expandedMenus, setExpandedMenus] = useState<string[]>(['发票']);
+  const activeTabButton = useRef<HTMLButtonElement>(null);
   const [currentUser, setCurrentUser] = useState<{ id?: string; user_metadata?: { username?: string; nickName?: string } } | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
@@ -49,42 +48,27 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  /** 获取待开票数量 */
-  const fetchPendingCount = useCallback(async () => {
-    try {
-      const result = await callFunction<{ success?: boolean; total: number }>('countPendingInvoices');
-      if (result.success) {
-        setPendingCount(result.total);
+  const canViewInvoices = permissionStatus === 'ready' && canAccessPage('/invoices');
+  useEffect(() => {
+    setPendingCount(0);
+    if (!canViewInvoices) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await callFunction<{ success?: boolean; total: number }>('countPendingInvoices');
+        if (active && result.success) setPendingCount(result.total);
+      } catch {
+        // 数量暂不可用时，用户仍可从侧栏进入开票页。
       }
-    } catch {
-      // 静默失败，不影响主界面
-    }
-  }, []);
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [canViewInvoices]);
 
   useEffect(() => {
-    fetchPendingCount();
-    const timer = setInterval(fetchPendingCount, 60000);
-    return () => clearInterval(timer);
-  }, [fetchPendingCount]);
-
-  useEffect(() => {
-    const group = appNavigation.find(item => isAppNavGroup(item) && item.children.some(child => child.path === activePath));
-    if (group) setExpandedMenus(previous => previous.includes(group.label) ? previous : [...previous, group.label]);
+    activeTabButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [activePath]);
-
-  const toggleMenu = (label: string) => {
-    if (collapsed) {
-      setCollapsed(false);
-      setExpandedMenus(previous => previous.includes(label) ? previous : [...previous, label]);
-      return;
-    }
-    setExpandedMenus(prev =>
-      prev.includes(label) ? prev.filter(l => l !== label) : [...prev, label]
-    );
-  };
-
-  const isGroupActive = (children: { path: string }[]) =>
-    children.some(c => activePath === c.path);
 
   const handleLogout = async () => {
     await signOut();
@@ -92,25 +76,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     navigate('/login', { replace: true });
   };
 
-  const visibleNavItems = appNavigation
-    .map((item): AppNavItem | null => {
-      if (permissionStatus === 'loading') return null;
-
-      if (permissionStatus === 'uninitialized') {
-        return canInitialize && !isAppNavGroup(item) && item.path === '/settings' ? item : null;
-      }
-
-      if (permissionStatus !== 'ready') return null;
-
-      if (isAppNavGroup(item)) {
-        const children = item.children.filter(child => canAccessPage(child.path));
-        if (children.length === 0) return null;
-        return { ...item, children };
-      }
-
-      return canAccessPage(item.path) ? item : null;
-    })
-    .filter((item): item is AppNavItem => !!item);
+  const visibleGroups = appNavigation.map(group => ({
+    ...group,
+    children: group.children.filter(({ path }) => permissionStatus === 'uninitialized'
+      ? canInitialize && path === '/settings'
+      : permissionStatus === 'ready' && canAccessPage(path)),
+  })).filter(group => group.children.length);
 
   useEffect(() => {
     if (!tabMenu) return;
@@ -127,111 +98,47 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     <TLayout className="h-screen">
       {/* 侧边栏 */}
       <Aside
-        className="!bg-sidebar !border-r-0"
-        width={collapsed ? '64px' : '220px'}
+        className="!bg-white border-r border-line"
+        width={collapsed ? '64px' : '216px'}
       >
         <div className="flex flex-col h-full">
           {/* Logo */}
-          <div className="flex items-center gap-3 px-4 h-16 border-b border-white/10">
+          <div className="flex items-center gap-3 px-4 h-[50px] shrink-0 border-b border-line">
             <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center flex-shrink-0">
               <Package size={18} className="text-white" />
             </div>
             {!collapsed && (
-              <span className="text-white font-semibold text-base whitespace-nowrap">
+              <span className="text-ink font-semibold text-base whitespace-nowrap">
                 租赁综合管理
               </span>
             )}
           </div>
 
           {/* 导航列表 */}
-          <nav className="min-h-0 flex-1 overflow-y-auto pt-4 px-2 space-y-1">
-            {visibleNavItems.map((item) => {
-              // 带子菜单的分组
-              if (isAppNavGroup(item)) {
-                const groupActive = isGroupActive(item.children);
-                const expanded = expandedMenus.includes(item.label);
-                return (
-                  <div key={item.label}>
-                    <button
-                      onClick={() => toggleMenu(item.label)}
-                      aria-expanded={expanded && !collapsed}
-                      aria-label={item.label}
-                      title={collapsed ? item.label : undefined}
-                      className={`w-full relative flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer ${
-                        groupActive
-                          ? 'text-white bg-white/15'
-                          : 'text-white/60 hover:text-white hover:bg-white/10'
-                      }`}
-                    >
-                      <item.Icon size={18} className="flex-shrink-0" />
-                      {item.label === '发票' && pendingCount > 0 && (
-                        <span className="absolute top-2 right-2 bg-red-500 rounded-full w-2 h-2" />
-                      )}
-                      {!collapsed && (
-                        <>
-                          <span className="text-sm whitespace-nowrap flex-1 text-left">{item.label}</span>
-                          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                        </>
-                      )}
-                    </button>
-                    {expanded && !collapsed && (
-                      <div className="ml-5 mt-1 space-y-1">
-                        {item.children.map((child) => {
-                          const isActive = activePath === child.path;
-                          return (
-                            <button
-                              key={child.path}
-                              onClick={() => openTab(child.path)}
-                              aria-label={child.label}
-                              className={`w-full relative flex items-center gap-3 px-4 py-2.5 rounded-lg cursor-pointer ${
-                                isActive
-                                  ? 'text-white bg-white/15'
-                                  : 'text-white/50 hover:text-white hover:bg-white/10'
-                              }`}
-                            >
-                              <child.Icon size={16} className="flex-shrink-0" />
-                              <span className="text-sm whitespace-nowrap flex-1 text-left">{child.label}</span>
-                              {child.path === '/invoices' && pendingCount > 0 && (
-                                <span className="bg-red-500 text-white text-xs font-bold rounded-full min-w-[20px] h-5 flex items-center justify-center px-1.5 leading-none">
-                                  {pendingCount > 99 ? '99+' : pendingCount}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              }
-
-              // 普通菜单项
-              const { path, label, Icon } = item;
-              const isActive = activePath === path;
-              return (
-                <button
-                  key={path}
-                  onClick={() => openTab(path)}
-                  aria-label={label}
-                  title={collapsed ? label : undefined}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer ${
-                    isActive
-                      ? 'text-white bg-white/15'
-                      : 'text-white/60 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <Icon size={18} className="flex-shrink-0" />
-                  {!collapsed && <span className="text-sm whitespace-nowrap">{label}</span>}
-                </button>
-              );
-            })}
+          <nav aria-label="业务导航" className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+            {visibleGroups.map(group => (
+              <section key={group.label} aria-label={group.label} className="mt-3">
+                {collapsed ? <hr className="mx-3 mb-2 border-line" /> :
+                  <h2 className="mb-1 px-3 text-[11px] font-medium text-muted">{group.label}</h2>}
+                {group.children.map(({ path, label, Icon }) => (
+                  <button key={path} type="button" onClick={() => openTab(path)}
+                    aria-current={activePath === path ? 'page' : undefined}
+                    title={collapsed ? label : undefined} aria-label={label}
+                    className={`sidebar-item ${activePath === path ? 'sidebar-item-active' : ''} ${collapsed ? 'justify-center' : ''}`}>
+                    <Icon size={17} />
+                    {!collapsed && <span className="grow text-left">{label}</span>}
+                    {!collapsed && path === '/invoices' && pendingCount > 0 && <span className="text-xs tabular-nums">{pendingCount}</span>}
+                  </button>
+                ))}
+              </section>
+            ))}
           </nav>
         </div>
       </Aside>
 
       <TLayout className="min-h-0 min-w-0">
         {/* 顶栏 */}
-        <Header className="!bg-white/95 border-b border-gray-100 !h-14 flex items-center justify-between px-6">
+        <Header className="!bg-white border-b border-line !h-[50px] shrink-0 flex min-w-0 items-center gap-2 px-3">
           <button
             onClick={() => setCollapsed(!collapsed)}
             className="text-gray-500 hover:text-primary"
@@ -241,30 +148,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             {collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
           </button>
 
-          {/* 用户信息 + 退出 */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 text-sm text-gray-600">
-              <User size={16} className="text-gray-400" />
-              <span className="text-gray-500">用户名:</span>
-              <span className="font-medium text-gray-800">
-                {currentUserName || '--'}
-              </span>
-            </div>
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-500 hover:text-danger hover:bg-red-50 rounded-lg cursor-pointer"
-            >
-              <LogOut size={16} />
-              <span>退出</span>
-            </button>
-          </div>
-        </Header>
-
-        <div className="relative z-[3000] flex h-11 min-w-0 items-end border-b border-gray-200 bg-white px-2">
-          <div className="workspace-tabs-scroll flex min-w-0 flex-1 gap-1 overflow-x-auto pb-1">
+          <span className="h-5 border-l border-line" />
+          <div className="workspace-tabs-scroll flex min-w-0 flex-1 gap-1 overflow-x-auto">
             {tabs.map(tab => (
               <button
                 key={tab.path}
+                ref={tab.path === activePath ? activeTabButton : undefined}
                 type="button"
                 onClick={() => openTab(tab.path)}
                 onContextMenu={event => {
@@ -300,7 +189,19 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               </button>
             ))}
           </div>
-        </div>
+          {canViewInvoices && pendingCount > 0 && (
+            <button className="flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-primary"
+              onClick={() => openTab('/invoices', { state: { pendingInvoices: true } })} aria-label={`待开票 ${pendingCount} 条`}>
+              <Receipt size={15} /> 待开票 {pendingCount}
+            </button>
+          )}
+          <Dropdown trigger="click" options={[{ content: '退出登录', value: 'logout' }]} onClick={handleLogout}>
+            <button aria-label="用户菜单" className="flex shrink-0 items-center gap-2 px-2 text-sm text-ink">
+              <User size={18} className="rounded bg-blue-50 p-0.5 text-primary" />
+              <span className="max-w-28 truncate">{currentUserName || '用户'}</span><ChevronDown size={14} />
+            </button>
+          </Dropdown>
+        </Header>
 
         {tabMenu && (
           <div
@@ -316,7 +217,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         )}
 
         {/* 各标签页拥有独立滚动容器，切换时保持滚动位置 */}
-        <Content className="!bg-gray-50 min-h-0 min-w-0 flex-1 overflow-hidden">
+        <Content className="!bg-canvas min-h-0 min-w-0 flex-1 overflow-hidden">
           {children}
         </Content>
       </TLayout>

@@ -7,7 +7,6 @@ import {
   ClipboardList,
   FileText,
   LayoutDashboard,
-  Receipt,
   Settings,
   ShoppingCart,
   Smartphone,
@@ -71,14 +70,6 @@ export const appRoutes: AppRouteMeta[] = [
   { path: '/settings', label: '系统设置', Icon: Settings, Component: SettingsPage, closable: true },
 ];
 
-export interface AppNavGroup {
-  label: string;
-  Icon: LucideIcon;
-  children: AppRouteMeta[];
-}
-
-export type AppNavItem = AppRouteMeta | AppNavGroup;
-
 const routeMap = new Map(appRoutes.map(route => [route.path, route]));
 
 export function getAppRoute(path: string) {
@@ -90,23 +81,11 @@ function route(path: string) {
   return routeMap.get(path)!;
 }
 
-export const appNavigation: AppNavItem[] = [
-  route('/'),
-  route('/inbound'),
-  route('/outbound'),
-  route('/inventory'),
-  { label: '统计分析', Icon: BarChart3, children: [route('/stats/reconciliation'), route('/stats/trends'), route('/stats/models')] },
-  route('/logs'),
-  route('/models'),
-  route('/orders'),
-  route('/customers'),
-  route('/sf-express'),
-  route('/purchases'),
-  { label: '拍机堂钱包', Icon: Wallet, children: [route('/paijitang/movement')] },
-  { label: '发票', Icon: Receipt, children: [route('/invoices'), route('/companies')] },
-  route('/settings'),
+export const appNavigation = [
+  { label: '工作台', children: [route('/')] },
+  { label: '订单履约', children: [route('/orders'), route('/customers'), route('/sf-express')] },
+  { label: '仓储库存', children: [route('/inbound'), route('/outbound'), route('/inventory'), route('/models')] },
+  { label: '采购资金', children: [route('/purchases'), route('/paijitang/movement')] },
+  { label: '财务发票', children: [route('/invoices'), route('/companies')] },
+  { label: '数据与系统', children: [route('/stats/reconciliation'), route('/stats/trends'), route('/stats/models'), route('/logs'), route('/settings')] },
 ];
-
-export function isAppNavGroup(item: AppNavItem): item is AppNavGroup {
-  return 'children' in item;
-}

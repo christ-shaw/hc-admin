@@ -16,15 +16,6 @@
   }
 }
 
-@keyframes dashboardMessageRoll {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(-50%);
-  }
-}
-
 @layer base {
   html,
   :host {
@@ -40,20 +31,24 @@
 
 @layer components {
   .glass-card {
-    @apply bg-white shadow-sm rounded-2xl border border-gray-100;
+    @apply bg-white rounded-xl border border-[#EEF0F2];
   }
   
   .sidebar-item {
-    @apply flex items-center gap-3 px-4 py-3 rounded-xl text-white/60 
-           hover:text-white hover:bg-white/10 cursor-pointer;
+    @apply relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-gray-50 hover:text-ink;
   }
-  
+
   .sidebar-item-active {
-    @apply text-white bg-white/15;
+    @apply bg-[#EBF2FF] font-medium text-primary hover:bg-[#EBF2FF] hover:text-primary;
   }
-  
+
+  .sidebar-item-active::before {
+    content: '';
+    @apply absolute left-0 h-4 w-[3px] rounded-r bg-primary;
+  }
+
   .stat-card {
-    @apply glass-card p-6;
+    @apply glass-card p-4;
   }
   
   .gradient-text {
@@ -63,26 +58,24 @@
   /* 异常订单行（未收款/未退回）：红色背景标识，异常原因由状态列小字提示传达 */
   .order-row-unreceived,
   .order-row-unreceived td {
-    background-color: #fef2f2 !important;
+    background-color: #fff7f7 !important;
   }
 
-  .dashboard-message-roll {
-    animation: dashboardMessageRoll var(--message-roll-duration, 24s) linear infinite;
-    will-change: transform;
-  }
-
-  .dashboard-message-roll:hover {
-    animation-play-state: paused;
-  }
+  .order-row-unreceived td:first-child { box-shadow: inset 3px 0 #E34D59; }
+  .order-table .t-table th { @apply bg-[#F7F8FA] text-xs font-medium text-muted; }
+  .order-table .t-table td { @apply text-[13px] tabular-nums; }
+  .order-form-dialog .t-dialog { @apply rounded-2xl; }
+  .order-form-dialog .t-input, .order-form-dialog .t-button,
+  .order-filter-panel .t-button { @apply h-9 rounded-lg; }
 
   .order-filter-panel .t-input,
   .order-filter-date-input {
-    height: 40px;
+    height: 36px;
     border-radius: 8px !important;
   }
 
   .order-filter-panel .t-input__inner {
-    height: 38px;
+    height: 34px;
   }
 
   .order-filter-panel .t-select,
@@ -100,12 +93,12 @@
 
   .order-basic-date-input,
   .order-basic-form-field .t-input {
-    height: 40px;
+    height: 36px;
     border-radius: 8px !important;
   }
 
   .order-basic-form-field .t-input__inner {
-    height: 38px;
+    height: 34px;
   }
 
   .order-basic-form-field .t-select,
@@ -125,5 +118,11 @@
   .workspace-tabs-scroll::-webkit-scrollbar-thumb {
     background: #d1d5db;
     border-radius: 9999px;
+  }
+}
+
+@layer components {
+  .dashboard-shortcut {
+    @apply inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm text-muted hover:border-primary hover:text-primary;
   }
 }

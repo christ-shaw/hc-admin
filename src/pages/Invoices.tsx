@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Table, Button, Input, Select, Tag, Dialog, MessagePlugin, Pagination, Textarea } from 'tdesign-react';
 import { Search, RotateCcw, Plus, Eye, Download, Upload, X, ChevronRight, ChevronLeft, Check } from 'lucide-react';
 import { InvoiceRecord, InvoiceFilters, CompanyTemplate, InvoiceFile, InvoicePhoneProduct, dictToOptions, getDictLabel } from '../types';
@@ -208,9 +209,19 @@ export function Invoices() {
     '开票管理',
   );
 
+  const location = useLocation();
+  const lastQueryKey = useRef('');
   useEffect(() => {
-    invoices.fetchRecords();
-  }, []);
+    if (location.pathname !== '/invoices' || lastQueryKey.current === location.key) return;
+    if (location.state?.pendingInvoices) {
+      const pendingFilter = { status: 'unpaid' };
+      setFilters(pendingFilter);
+      void invoices.fetchRecords(1, pendingFilter);
+    } else if (!lastQueryKey.current) {
+      void invoices.fetchRecords();
+    }
+    lastQueryKey.current = location.key;
+  }, [location.pathname, location.key, location.state, invoices.fetchRecords]);
 
   // 点击外部关闭建议列表
   useEffect(() => {

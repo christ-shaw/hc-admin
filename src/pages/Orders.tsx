@@ -1,9 +1,12 @@
 import { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Table, Button, Input, Select, Tag, Dialog, Dropdown, MessagePlugin, Textarea, Switch } from 'tdesign-react';
+import { Table, Button, Input, Select, Tag, Dialog, Drawer, Dropdown, MessagePlugin, Textarea, Switch } from 'tdesign-react';
 import type { DropdownOption } from 'tdesign-react';
 import { Search, RotateCcw, Upload, Plus, Pencil, Trash2, Minus, X, ChevronRight, ChevronLeft, FileDown, Check } from 'lucide-react';
 import { OrderRecord, OrderFilters, InboundRecord, OutboundRecord, PhoneBrand, PhoneModelItem, ProductItem, TransferProductItem, OrderAttachment, PaymentSplit, dictToOptions, getDictLabel } from '../types';
+import { StatusPill } from '../components/ui/StatusPill';
+import { PageHeader } from '../components/ui/PageHeader';
+import { DataTableCard, FilterCard } from '../components/ui/TableCards';
 import { useOrders } from '../hooks/useOrders';
 import { usePhoneModels } from '../hooks/usePhoneModels';
 import { formatDate, getTotalQuantity } from '../utils/format';
@@ -229,28 +232,6 @@ const STATUS_TAG_THEME: Record<string, 'success' | 'warning' | 'danger' | 'defau
   unshipped: 'warning',
   unknown: 'default',
 };
-
-// 状态胶囊配色（取自设计稿 Records Redesign）
-const STATUS_PILL_COLORS: Record<'success' | 'warning' | 'danger' | 'default', { fg: string; bg: string }> = {
-  success: { fg: '#00854A', bg: '#E3F6EA' },
-  warning: { fg: '#B85C00', bg: '#FDEEDD' },
-  danger: { fg: '#C23616', bg: '#FDE8E8' },
-  default: { fg: '#6B7785', bg: '#F0F1F3' },
-};
-
-/** 圆点胶囊状态标签（设计稿样式：圆角胶囊 + currentColor 圆点） */
-function StatusPill({ theme, label }: { theme: 'success' | 'warning' | 'danger' | 'default'; label: string }) {
-  const colors = STATUS_PILL_COLORS[theme];
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap"
-      style={{ backgroundColor: colors.bg, color: colors.fg }}
-    >
-      <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
-      {label}
-    </span>
-  );
-}
 
 function isPendingShipmentStatus(status: string | undefined): boolean {
   return status === 'unknown' || status === '--' || status === 'unshipped';
@@ -936,7 +917,6 @@ export function Orders() {
     const hasNavigationFilter = !!state?.filter;
     if (hasNavigationFilter && handledLocationKeysRef.current.has(location.key)) return;
     if (!hasNavigationFilter && ordersInitialLoadedRef.current) return;
-    handledLocationKeysRef.current.add(location.key);
     ordersInitialLoadedRef.current = true;
     const stateFilter = state?.filter || {};
     const initialFilters: OrderFilters = {};
@@ -964,7 +944,9 @@ export function Orders() {
     setFilters(initialFilters);
     let cancelled = false;
     void orders.fetchRecords(null, initialFilters).then(result => {
-      if (cancelled || !state?.focusOrderId) return;
+      if (cancelled) return;
+      handledLocationKeysRef.current.add(location.key);
+      if (!state?.focusOrderId) return;
       const target = result?.records.find(record => record._id === state.focusOrderId);
       if (target) {
         setCurrentRecord(target);
@@ -994,7 +976,7 @@ export function Orders() {
   };
 
   // 折叠区内生效的筛选数，收起时在「更多筛选」按钮上提示，避免隐藏筛选无感知
-  const moreFilterCount = [filters.serialNumber, filters.salesperson, filters.orderType, filters.status, filters.cancellationState, filters.abnormalStatus].filter(Boolean).length;
+  const moreFilterCount = [orders.filters.serialNumber, orders.filters.salesperson, orders.filters.cancellationState !== 'current' && orders.filters.cancellationState, orders.filters.abnormalStatus].filter(Boolean).length;
 
   const handleDetail = useCallback((record: OrderRecord) => {
     setCurrentRecord(record);
@@ -1240,6 +1222,15 @@ export function Orders() {
     setAddStep(1);
     setAddVisible(true);
   };
+
+  const createLocationKey = useRef('');
+  useEffect(() => {
+    if (location.pathname !== '/orders' || !location.state?.createOrder || !can('orders:create')) return;
+    if (createLocationKey.current === location.key) return;
+    createLocationKey.current = location.key;
+    if (addVisible || editVisible) return;
+    void handleAddOpen();
+  }, [location.pathname, location.key, location.state, can, addVisible, editVisible]);
 
   /** 从已有订单预填新增向导；不复制任何订单标识、物流或出库历史。 */
   const handleCopyOpen = useCallback((record: OrderRecord) => {
@@ -2032,7 +2023,7 @@ export function Orders() {
         {!!row.afterSaleReturns?.length && <button className="block text-xs text-blue-600 mt-1 text-left" onClick={event => {
           event.stopPropagation();
           setReturnOrder(row);
-        }}>退货 · {orderReturnProgress(row.afterSaleReturns)}</button>}
+        }}><StatusPill theme="warning" label={`退货 · ${orderReturnProgress(row.afterSaleReturns)}`} /></button>}
         {!!row.afterSaleReshipOrderIds?.length && <button className="block text-xs text-indigo-600 mt-0.5 text-left" onClick={event => {
           event.stopPropagation();
           setReturnOrder(row);
@@ -2090,19 +2081,13 @@ export function Orders() {
       },
     },
     {
-      colKey: 'op', title: '操作', width: 240, fixed: 'right' as const,
+      colKey: 'op', title: '操作', width: 162, fixed: 'right' as const,
       cell: ({ row }: { row: OrderRecord }) => (
         <div className="flex gap-1 flex-wrap">
           <Button variant="text" theme="primary" size="small"
             onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleDetail(row); }}>
             详情
           </Button>
-          {(!row.cancellationState || row.cancellationState === 'active') && row.needsOutbound && isPendingShipmentStatus(row.status) && !row.outboundRecordId && (
-            <Button variant="text" theme="primary" size="small"
-              onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleGenerateOutboundOpen(row); }}>
-              生成出库单
-            </Button>
-          )}
           {(!row.cancellationState || row.cancellationState === 'active') && isPendingShipmentStatus(row.status) && (
             <Button variant="text" theme="primary" size="small"
               onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleShipOpen(row); }}>
@@ -2110,7 +2095,7 @@ export function Orders() {
             </Button>
           )}
           {(!row.cancellationState || row.cancellationState === 'active') && <Dropdown
-            trigger="hover"
+            trigger="click"
             options={((): DropdownOption[] => {
               // 按业务场景分组，最后一项的 divider 会显示在该组下方。
               const basicActions: DropdownOption[] = [
@@ -2124,6 +2109,7 @@ export function Orders() {
                 ...(can('orders:create') ? [{ content: '复制订单', value: 'copy' }] : []),
               ];
               const deliveryActions: DropdownOption[] = [
+                ...(row.needsOutbound && isPendingShipmentStatus(row.status) && !row.outboundRecordId ? [{ content: '生成出库单', value: 'generateOutbound' }] : []),
                 { content: '修改快递单号', value: 'manualTracking' },
                 ...(row.outboundRecordId ? [{ content: '出库单', value: 'viewOutbound' }] : []),
               ];
@@ -2152,6 +2138,7 @@ export function Orders() {
               if (item.value === 'edit') handleEditOpen(row);
               if (item.value === 'saleReturn') setReturnOrder(row);
               if (item.value === 'manualTracking') handleManualTrackingOpen(row);
+              if (item.value === 'generateOutbound') handleGenerateOutboundOpen(row);
               if (item.value === 'viewOutbound') handleViewOutbound(row);
               if (item.value === 'afterSaleInbound') handleAfterSaleInboundOpen(row);
               if (item.value === 'cancel') setCancelTarget(row);
@@ -2191,43 +2178,37 @@ export function Orders() {
           <OrderCustomerArchiveRetry key={record._id} orderId={record._id} serialNumber={record.serialNumber}
             onComplete={() => { void orders.fetchRecords(null, orders.filters); }} />)}</div>
       </details>}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">订单管理</h1>
-          <p className="text-gray-500 mt-1">管理所有订单</p>
-        </div>
-        <div className="flex flex-wrap justify-end gap-2">
-          {selectedRowKeys.length >= 2 && (
-            <Button theme="primary" variant="outline" onClick={handleMergeGenerateOpen}>
-              合并生成出库单（{selectedRowKeys.length}）
-            </Button>
-          )}
-          <Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
-            新增订单
+      <PageHeader title="订单管理" summary={`当前筛选共 ${orders.totalRecords} 条订单`}>
+        {selectedRowKeys.length >= 2 && (
+          <Button theme="primary" variant="outline" onClick={handleMergeGenerateOpen}>
+            合并生成出库单（{selectedRowKeys.length}）
           </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls"
-            className="hidden"
-            title="导入订单 Excel"
-            aria-label="导入订单 Excel"
-            onChange={handleFileSelect}
-          />
-          <Dropdown
-            options={[
-              { content: '导入 Excel', value: 'import' },
-              { content: '导出 Excel', value: 'export' },
-            ]}
-            onClick={(item: DropdownOption) => {
-              if (item.value === 'import') fileInputRef.current?.click();
-              else handleExport();
-            }}
-          >
-            <Button theme="default" icon={<Upload size={16} />}>导入 / 导出</Button>
-          </Dropdown>
-        </div>
-      </div>
+        )}
+        <Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
+          新增订单
+        </Button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx,.xls"
+          className="hidden"
+          title="导入订单 Excel"
+          aria-label="导入订单 Excel"
+          onChange={handleFileSelect}
+        />
+        <Dropdown
+          options={[
+            { content: '导入 Excel', value: 'import' },
+            { content: '导出 Excel', value: 'export' },
+          ]}
+          onClick={(item: DropdownOption) => {
+            if (item.value === 'import') fileInputRef.current?.click();
+            else handleExport();
+          }}
+        >
+          <Button theme="default" icon={<Upload size={16} />}>导入 / 导出</Button>
+        </Dropdown>
+      </PageHeader>
 
       {returnOrder && (
         <SaleReturnDialog
@@ -2242,18 +2223,18 @@ export function Orders() {
       )}
 
       {/* 筛选栏 */}
-      <div className="glass-card p-4 order-filter-panel">
+      <FilterCard>
         {(filters.orderId || filters.outboundRecordId) && (
           <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700">
             <span>
               {filters.orderId
-                ? '已精确定位该出库记录的关联订单，修改货品后待出库型号会自动同步。'
+                ? '当前显示指定订单。'
                 : '当前显示合并出库记录的全部关联订单。'}
             </span>
             <Button size="small" variant="text" theme="primary" onClick={handleReset}>退出关联查看</Button>
           </div>
         )}
-        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(19rem,1.5fr)_auto]">
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
           <div className="min-w-0">
             <label className="block text-xs text-gray-500 mb-1">网店订单号</label>
             <Input placeholder="请输入网店订单号" value={filters.onlineOrderNumber || ''}
@@ -2264,7 +2245,7 @@ export function Orders() {
             <Input placeholder="请输入客户名称" value={filters.customerName || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, customerName: val as string }))} />
           </div>
-          <div className="min-w-0 sm:col-span-2 xl:col-span-1">
+          <div className="min-w-0 sm:col-span-2 lg:col-span-1">
             <label className="block text-xs text-gray-500 mb-1">日期</label>
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1">
               <input type="date" className="order-filter-date-input w-full min-w-0 px-3 border border-gray-300 text-sm focus:outline-none focus:border-blue-500"
@@ -2278,7 +2259,19 @@ export function Orders() {
                 onChange={(e) => setFilters(prev => ({ ...prev, endDate: e.target.value }))} />
             </div>
           </div>
-          <div className="flex flex-wrap items-end gap-2 sm:col-span-2 xl:col-span-1 xl:justify-end xl:flex-nowrap">
+          <div className="min-w-0">
+            <label className="block text-xs text-gray-500 mb-1">订单类型</label>
+            <Select placeholder="请选择订单类型" value={filters.orderType || ''}
+              onChange={(val) => setFilters(prev => ({ ...prev, orderType: val as string }))}
+              options={ORDER_TYPE_OPTIONS} />
+          </div>
+          <div className="min-w-0">
+            <label className="block text-xs text-gray-500 mb-1">订单状态</label>
+            <Select placeholder="请选择订单状态" value={filters.status || ''}
+              onChange={(val) => setFilters(prev => ({ ...prev, status: val as string }))}
+              options={FILTER_ORDER_STATUS_OPTIONS} />
+          </div>
+          <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-1 xl:justify-end xl:flex-nowrap">
             <Button theme="primary" icon={<Search size={16} />} onClick={handleSearch}>查询</Button>
             <Button variant="outline" icon={<RotateCcw size={16} />} onClick={handleReset}>重置</Button>
             <Button variant="text" theme="primary" onClick={() => setShowMoreFilters(v => !v)}>
@@ -2306,18 +2299,6 @@ export function Orders() {
                 options={FILTER_SALESPERSON_OPTIONS} />
             </div>
             <div className="w-40">
-              <label className="block text-xs text-gray-500 mb-1">订单类型</label>
-              <Select placeholder="请选择订单类型" value={filters.orderType || ''}
-                onChange={(val) => setFilters(prev => ({ ...prev, orderType: val as string }))}
-                options={ORDER_TYPE_OPTIONS} />
-            </div>
-            <div className="w-40">
-              <label className="block text-xs text-gray-500 mb-1">订单状态</label>
-              <Select placeholder="请选择订单状态" value={filters.status || ''}
-                onChange={(val) => setFilters(prev => ({ ...prev, status: val as string }))}
-                options={FILTER_ORDER_STATUS_OPTIONS} />
-            </div>
-            <div className="w-40">
               <label className="block text-xs text-gray-500 mb-1">异常状态</label>
               <Select placeholder="请选择异常状态" value={filters.abnormalStatus || ''}
                 onChange={(val) => setFilters(prev => ({ ...prev, abnormalStatus: val as string }))}
@@ -2329,30 +2310,9 @@ export function Orders() {
             </div>
           </div>
         )}
-      </div>
+      </FilterCard>
 
-      {/* 表格 */}
-      <div className="glass-card min-w-0 overflow-hidden">
-        <div className="max-w-full overflow-x-auto">
-          <Table
-            data={displayRecords}
-            columns={columns}
-            loading={orders.loading}
-            rowKey="_id"
-            tableLayout="fixed"
-            selectedRowKeys={selectedRowKeys}
-            onSelectChange={(keys: Array<string | number>) => setSelectedRowKeys(keys)}
-            hover
-            stripe
-            rowClassName={({ row }: { row: OrderRecord }) => {
-              const isUnreceived = hasUnreceivedPayment(row);
-              const isUnreturned = !row.afterSaleCaseId && !isRental2ReshipOrder(row) && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
-              return (isUnreceived || isUnreturned) ? 'order-row-unreceived' : '';
-            }}
-          />
-        </div>
-        {/* 分页 */}
-        <div className="flex justify-center items-center gap-2 py-4 border-t border-gray-100">
+      <DataTableCard pagination={<>
           <Button size="small" variant="outline" disabled={orders.currentPage <= 1}
             onClick={handlePrevPage}>
             上一页
@@ -2363,8 +2323,25 @@ export function Orders() {
             下一页
           </Button>
           <span className="text-sm text-gray-400">共 {orders.totalRecords} 条</span>
-        </div>
-      </div>
+        </>}>
+        <Table
+          data={displayRecords}
+          columns={columns}
+          size="small"
+          loading={orders.loading}
+          rowKey="_id"
+          tableLayout="fixed"
+          selectedRowKeys={selectedRowKeys}
+          onSelectChange={(keys: Array<string | number>) => setSelectedRowKeys(keys)}
+          hover
+          stripe
+          rowClassName={({ row }: { row: OrderRecord }) => {
+            const isUnreceived = hasUnreceivedPayment(row);
+            const isUnreturned = !row.afterSaleCaseId && !isRental2ReshipOrder(row) && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
+            return (isUnreceived || isUnreturned) ? 'order-row-unreceived' : '';
+          }}
+        />
+      </DataTableCard>
 
       {/* 简介预览弹窗 */}
       <Dialog
@@ -2421,121 +2398,133 @@ export function Orders() {
         )}
       </Dialog>
 
-      {/* 详情弹窗 */}
-      <Dialog header="订单详情" visible={detailVisible} onClose={() => setDetailVisible(false)} width="700px"
-        footer={<Button onClick={() => setDetailVisible(false)}>关闭</Button>}>
+      <Drawer header="订单详情" visible={detailVisible} onClose={() => setDetailVisible(false)} size="min(720px, 96vw)"
+        footer={<div className="flex flex-wrap justify-end gap-2">
+          {currentRecord && canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
+          {currentRecord && can('orders:cancel') && <Button variant="outline" onClick={() => { setDetailVisible(false); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
+          <Button onClick={() => setDetailVisible(false)}>关闭</Button>
+        </div>}>
         {currentRecord && (
-          <div className="space-y-2 text-sm">
-            {canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
-            {currentRecord.cancellationState && currentRecord.cancellationState !== 'active' && <DetailRow label="撤销状态" value={currentRecord.cancellationState === 'cancelled' ? '已撤销' : '撤销中'} />}
-            {can('orders:cancel') && <Button variant="outline" onClick={() => { setDetailVisible(false); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
-            <DetailRow label="序号" value={currentRecord.serialNumber} />
-            <DetailRow label="日期" value={formatDate(currentRecord.date, false)} />
-            <DetailRow label="订单来源" value={getDictLabel(ORDER_SOURCE_MAP, currentRecord.orderSource)} />
-            <DetailRow label="订单属性" value={getDictLabel(ORDER_ATTRIBUTE_MAP, currentRecord.orderAttribute)} />
-            <DetailRow label="订单类型" value={getDictLabel(ORDER_TYPE_MAP, currentRecord.orderType)} />
-            {currentRecord.afterSaleSourceOrderId && (
-              <DetailRow
-                label="来源订单"
-                value={(
-                  <Button
-                    variant="text"
-                    theme="primary"
-                    size="small"
-                    onClick={() => handleAfterSaleSourceOpen(currentRecord)}
-                  >
-                    序号 {currentRecord.afterSaleSourceSerialNumber || '-'}
-                  </Button>
-                )}
-              />
-            )}
-            {currentRecord.renewalSourceOrderId && (
-              <DetailRow label="续租来源订单" value={`序号 ${currentRecord.renewalSourceSerialNumber || '-'}`} />
-            )}
-            {currentRecord.rental2TransferSourceOrderId && (
-              <DetailRow
-                label="转租赁2来源订单"
-                value={`序号 ${currentRecord.rental2TransferSourceSerialNumber || '-'}（${currentRecord.rental2TransferMode === 'partial' ? '部分转换' : '全部转换'}）`}
-              />
-            )}
-            <DetailRow label="销售渠道" value={getDictLabel(SALES_CHANNEL_MAP, currentRecord.salesChannel)} />
-            <DetailRow label="人员" value={dictionaries.getLabel(DICT_CODES.salesperson, currentRecord.salesperson)} />
-            <DetailRow label="渠道类别" value={getDictLabel(CHANNEL_CATEGORY_MAP, currentRecord.channelCategory)} />
-            {currentRecord.channelCategory === 'platform' && <DetailRow label="网店订单号" value={currentRecord.onlineOrderNumber} />}
-            {getOrderProducts(currentRecord).map((product, index, items) => {
-              const showPayment = shouldShowProductPaymentFields(currentRecord.orderSource, currentRecord.orderType, currentRecord.orderAttribute, product.brand);
-              return (
-                <div key={index} className={items.length > 1 ? 'border-l-2 border-green-300 pl-3 my-1' : ''}>
-                  {items.length > 1 && <div className="text-xs text-green-600 font-medium mb-1">货品 {index + 1}</div>}
-                  <DetailRow label="品牌" value={getBrandLabel(product.brand)} />
-                  <DetailRow label="货品名称" value={getProductLabel(product.productName)} />
-                  <DetailRow label="规格" value={product.specification} />
-                  <DetailRow label="数量" value={product.quantity} />
-                  {showPayment && <DetailRow label="单价" value={product.unitPrice ? `¥${product.unitPrice}` : '-'} />}
-                  {showPayment && <DetailRow label="金额" value={product.amount ? `¥${product.amount}` : '-'} />}
-                </div>
-              );
-            })}
-            {/* 收款在订单级；旧数据货品级收款由 getOrderPaymentSplits 自动折算展示 */}
-            {shouldShowOrderPaymentSection({ ...currentRecord, products: getOrderProducts(currentRecord) }) && (() => {
-              const splits = getOrderPaymentSplits(currentRecord);
-              const text = splits.length === 0
-                ? '-'
-                : splits.length === 1
-                  ? (splits[0].account || '-')
-                  : splits.map(split => `${split.account || '-'} ¥${split.amount || 0}`).join('；');
-              return <DetailRow label="收款账户" value={text} />;
-            })()}
-            <DetailRow label="收货人名称" value={currentRecord.consignee} />
-            <DetailRow label="收货人电话" value={currentRecord.consigneePhone} />
-            <DetailRow label="收货人地址" value={currentRecord.consigneeAddress} />
-            {currentRecord.status === 'shipped' && <DetailRow label="邮寄结算方式" value={getDictLabel(SHIPPING_FEE_MAP, currentRecord.shippingFee)} />}
-            {currentRecord.status === 'shipped' && <DetailRow label="物流单号" value={currentRecord.trackingNumber} />}
-            <DetailRow label="订单状态" value={
+          <div className="space-y-4 text-sm tabular-nums">
+            <div className="flex items-center justify-between rounded-xl bg-blue-50 p-4">
+              <div><span className="text-xs text-muted">订单金额</span><p className="text-2xl font-semibold text-ink">¥{getOrderTotalAmount(currentRecord)}</p></div>
               <StatusPill theme={STATUS_TAG_THEME[currentRecord.status] || 'default'} label={getDictLabel(ORDER_STATUS_MAP, currentRecord.status) || '--'} />
-            } />
-            <DetailRow label="客服备注" value={currentRecord.customerRemark} />
-            {/* 归还状态（租后发货/租后退货） */}
-            {(currentRecord.orderType === 'postRentalShip' || currentRecord.orderType === 'postRentalReturn') && !isRental2ReshipOrder(currentRecord) && currentRecord.returnStatus && (
-              <>
-                <DetailRow label="归还状态" value={getDictLabel(RETURN_STATUS_MAP, currentRecord.returnStatus)} />
-                {currentRecord.returnStatus === 'inTransit' && (
-                  <DetailRow label="归还物流单号" value={currentRecord.returnTrackingNumbers || '-'} />
-                )}
-              </>
-            )}
-            {/* 转租赁2多组展示 */}
-            {(() => {
-              let items: TransferProductItem[] = [];
-              if (currentRecord.transferItems) {
-                try { items = JSON.parse(currentRecord.transferItems); } catch { /* ignore */ }
-              }
-              if (items.length === 0 && (currentRecord.transferBrand || currentRecord.transferProductName)) {
-                items = [{
-                  brand: currentRecord.transferBrand || '',
-                  productName: currentRecord.transferProductName || '',
-                  specification: currentRecord.transferSpecification || '',
-                  paidPeriod: currentRecord.paidPeriod || 0,
-                  paidRent: currentRecord.paidRent || 0,
-                }];
-              }
-              if (items.length > 0) {
-                return items.map((t, i) => (
-                  <div key={i} className="border-l-2 border-blue-300 pl-3 my-1">
-                    {items.length > 1 && <div className="text-xs text-blue-500 font-medium mb-1">转租赁2 - 第{i + 1}组</div>}
-                    <DetailRow label="转租赁2品牌" value={getBrandLabel(t.brand)} />
-                    <DetailRow label="转租赁2货品名称" value={getProductLabel(t.productName)} />
-                    <DetailRow label="转租赁2规格" value={t.specification} />
-                    <DetailRow label="已交租期" value={t.paidPeriod || '-'} />
-                    <DetailRow label="已交租金" value={t.paidRent ? `¥${t.paidRent}` : '-'} />
-                  </div>
-                ));
-              }
-              return null;
-            })()}
+            </div>
+            <section className="glass-card p-4">
+              <h3 className="mb-2 font-semibold">订单信息</h3>
+              {currentRecord.cancellationState && currentRecord.cancellationState !== 'active' && <DetailRow label="撤销状态" value={currentRecord.cancellationState === 'cancelled' ? '已撤销' : '撤销中'} />}
+              <DetailRow label="序号" value={currentRecord.serialNumber} />
+              <DetailRow label="日期" value={formatDate(currentRecord.date, false)} />
+              <DetailRow label="订单来源" value={getDictLabel(ORDER_SOURCE_MAP, currentRecord.orderSource)} />
+              <DetailRow label="订单属性" value={getDictLabel(ORDER_ATTRIBUTE_MAP, currentRecord.orderAttribute)} />
+              <DetailRow label="订单类型" value={getDictLabel(ORDER_TYPE_MAP, currentRecord.orderType)} />
+              {currentRecord.afterSaleSourceOrderId && (
+                <DetailRow
+                  label="来源订单"
+                  value={(
+                    <Button
+                      variant="text"
+                      theme="primary"
+                      size="small"
+                      onClick={() => handleAfterSaleSourceOpen(currentRecord)}
+                    >
+                      序号 {currentRecord.afterSaleSourceSerialNumber || '-'}
+                    </Button>
+                  )}
+                />
+              )}
+              {currentRecord.renewalSourceOrderId && (
+                <DetailRow label="续租来源订单" value={`序号 ${currentRecord.renewalSourceSerialNumber || '-'}`} />
+              )}
+              {currentRecord.rental2TransferSourceOrderId && (
+                <DetailRow
+                  label="转租赁2来源订单"
+                  value={`序号 ${currentRecord.rental2TransferSourceSerialNumber || '-'}（${currentRecord.rental2TransferMode === 'partial' ? '部分转换' : '全部转换'}）`}
+                />
+              )}
+              <DetailRow label="销售渠道" value={getDictLabel(SALES_CHANNEL_MAP, currentRecord.salesChannel)} />
+              <DetailRow label="人员" value={dictionaries.getLabel(DICT_CODES.salesperson, currentRecord.salesperson)} />
+              <DetailRow label="渠道类别" value={getDictLabel(CHANNEL_CATEGORY_MAP, currentRecord.channelCategory)} />
+              {currentRecord.channelCategory === 'platform' && <DetailRow label="网店订单号" value={currentRecord.onlineOrderNumber} />}
+            </section>
+            <section className="glass-card overflow-hidden">
+              <h3 className="p-4 font-semibold">货品明细</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-[#F7F8FA] text-xs text-muted"><tr>
+                    {['品牌', '货品名称', '规格', '数量', '单价', '金额'].map(label => <th className="px-3 py-2" key={label}>{label}</th>)}
+                  </tr></thead>
+                  <tbody>{getOrderProducts(currentRecord).map((product, index) => {
+                    const showPayment = shouldShowProductPaymentFields(currentRecord.orderSource, currentRecord.orderType, currentRecord.orderAttribute, product.brand);
+                    return <tr key={index} className="border-t border-line">
+                      {[getBrandLabel(product.brand), getProductLabel(product.productName), product.specification, product.quantity,
+                        showPayment && product.unitPrice ? `¥${product.unitPrice}` : '—', showPayment && product.amount ? `¥${product.amount}` : '—'
+                      ].map((value, column) => <td key={column} className="px-3 py-2">{value ?? '—'}</td>)}
+                    </tr>;
+                  })}</tbody>
+                </table>
+              </div>
+            </section>
+            <section className="glass-card p-4">
+              <h3 className="mb-2 font-semibold">收款与履约</h3>
+              {/* 收款在订单级；旧数据货品级收款由 getOrderPaymentSplits 自动折算展示 */}
+              {shouldShowOrderPaymentSection({ ...currentRecord, products: getOrderProducts(currentRecord) }) && (() => {
+                const splits = getOrderPaymentSplits(currentRecord);
+                const text = splits.length === 0
+                  ? '-'
+                  : splits.length === 1
+                    ? (splits[0].account || '-')
+                    : splits.map(split => `${split.account || '-'} ¥${split.amount || 0}`).join('；');
+                return <DetailRow label="收款账户" value={text} />;
+              })()}
+              <DetailRow label="收货人名称" value={currentRecord.consignee} />
+              <DetailRow label="收货人电话" value={currentRecord.consigneePhone} />
+              <DetailRow label="收货人地址" value={currentRecord.consigneeAddress} />
+              {currentRecord.status === 'shipped' && <DetailRow label="邮寄结算方式" value={getDictLabel(SHIPPING_FEE_MAP, currentRecord.shippingFee)} />}
+              {currentRecord.status === 'shipped' && <DetailRow label="物流单号" value={currentRecord.trackingNumber} />}
+              <DetailRow label="客服备注" value={currentRecord.customerRemark} />
+              {/* 归还状态（租后发货/租后退货） */}
+              {(currentRecord.orderType === 'postRentalShip' || currentRecord.orderType === 'postRentalReturn') && !isRental2ReshipOrder(currentRecord) && currentRecord.returnStatus && (
+                <>
+                  <DetailRow label="归还状态" value={getDictLabel(RETURN_STATUS_MAP, currentRecord.returnStatus)} />
+                  {currentRecord.returnStatus === 'inTransit' && (
+                    <DetailRow label="归还物流单号" value={currentRecord.returnTrackingNumbers || '-'} />
+                  )}
+                </>
+              )}
+              {/* 转租赁2多组展示 */}
+              {(() => {
+                let items: TransferProductItem[] = [];
+                if (currentRecord.transferItems) {
+                  try { items = JSON.parse(currentRecord.transferItems); } catch { /* ignore */ }
+                }
+                if (items.length === 0 && (currentRecord.transferBrand || currentRecord.transferProductName)) {
+                  items = [{
+                    brand: currentRecord.transferBrand || '',
+                    productName: currentRecord.transferProductName || '',
+                    specification: currentRecord.transferSpecification || '',
+                    paidPeriod: currentRecord.paidPeriod || 0,
+                    paidRent: currentRecord.paidRent || 0,
+                  }];
+                }
+                if (items.length > 0) {
+                  return items.map((t, i) => (
+                    <div key={i} className="border-l-2 border-blue-300 pl-3 my-1">
+                      {items.length > 1 && <div className="text-xs text-blue-500 font-medium mb-1">转租赁2 - 第{i + 1}组</div>}
+                      <DetailRow label="转租赁2品牌" value={getBrandLabel(t.brand)} />
+                      <DetailRow label="转租赁2货品名称" value={getProductLabel(t.productName)} />
+                      <DetailRow label="转租赁2规格" value={t.specification} />
+                      <DetailRow label="已交租期" value={t.paidPeriod || '-'} />
+                      <DetailRow label="已交租金" value={t.paidRent ? `¥${t.paidRent}` : '-'} />
+                    </div>
+                  ));
+                }
+                return null;
+              })()}
+            </section>
           </div>
         )}
-      </Dialog>
+      </Drawer>
 
       {/* 关联出库单详情弹窗 */}
       <Dialog
@@ -2907,6 +2896,7 @@ export function Orders() {
           : addRental2TransferSource
             ? `创建${addRental2TransferSource.mode === 'partial' ? '部分' : '全部'}转租赁2订单（来源序号：${addRental2TransferSource.serialNumber}）`
             : (addCopySourceSerial === null ? '新增订单' : `复制订单（来源序号：${addCopySourceSerial}）`)}
+        className="order-form-dialog"
         visible={addVisible}
         onClose={handleRequestCloseAdd}
         width="760px"
@@ -2974,6 +2964,7 @@ export function Orders() {
       {/* 编辑订单弹窗 — 6 步向导 */}
       <Dialog
         header="编辑订单"
+        className="order-form-dialog"
         visible={editVisible}
         onClose={() => { setEditVisible(false); setEditStep(1); setEditAttachFiles([]); }}
         width="760px"
