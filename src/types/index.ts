@@ -72,6 +72,14 @@ export interface OutboundRecord {
   consigneePhone?: string;                    // 收货人电话
   consigneeAddress?: string;                  // 收货人地址
   sfExpressOrderRecordId?: string;             // 关联的顺丰实际包裹记录（第一阶段只读）
+  completedAt?: unknown;
+  completedDate?: string;
+  orderLines?: unknown[];
+  linkedOrderId?: string;
+  orderId?: string;
+  afterSaleCaseId?: string;
+  afterSaleLinked?: boolean;
+  cancellationTaskId?: string;
   createTime?: { $date: string };
 }
 

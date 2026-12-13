@@ -173,6 +173,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
 
   return (
     <Dialog
+      className="order-form-dialog"
       header="编辑记录"
       visible={visible}
       onClose={onClose}
@@ -186,17 +187,17 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
     >
       <div className="space-y-4">
         <div>
-          <label className="block text-sm font-medium text-gray-600 mb-1">客户名称</label>
+          <label className="block text-xs font-medium text-muted mb-1">客户名称</label>
           <Input value={customerName} onChange={(val) => setCustomerName(val as string)} placeholder="请输入客户名称" />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-gray-600 mb-1">
+          <label className="block text-xs font-medium text-muted mb-1">
             {isInbound ? '入库日期' : '出库日期'}
           </label>
           <input
             type="date"
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary"
+            className="order-basic-date-input w-full px-3 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary"
             value={date}
             onChange={(e) => setDate(e.target.value)}
           />
@@ -205,7 +206,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
         {isInbound && (
           <>
             <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1">渠道类型</label>
+              <label className="block text-xs font-medium text-muted mb-1">渠道类型</label>
               <Select
                 value={channelType}
                 onChange={(val) => setChannelType(val as string)}
@@ -214,20 +215,20 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1">渠道名称</label>
+              <label className="block text-xs font-medium text-muted mb-1">渠道名称</label>
               <Input value={shopName} onChange={(val) => setShopName(val as string)} placeholder="请输入渠道名称" />
             </div>
           </>
         )}
         <div>
-          <label className="block text-sm font-medium text-gray-600 mb-1">快递单号</label>
+          <label className="block text-xs font-medium text-muted mb-1">快递单号</label>
           <Input value={trackingNumber} onChange={(val) => setTrackingNumber(val as string)} placeholder="请输入快递单号" />
         </div>
 
         {/* 手机型号列表 */}
         <div>
           <div className="flex items-center justify-between mb-2">
-            <label className="text-sm font-medium text-gray-600">手机型号</label>
+            <label className="text-xs font-medium text-muted">手机型号</label>
             {!isOrderLinkedOutbound && (
               <button onClick={addModelRow} className="text-primary text-sm flex items-center gap-1 hover:underline cursor-pointer">
                 <Plus size={14} /> 添加型号
@@ -290,8 +291,10 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
                     style={{ width: 80 }}
                   />
                   <button
+                    type="button"
+                    aria-label="删除型号行"
                     onClick={() => removeModelRow(index)}
-                    className="text-gray-400 hover:text-danger p-1 cursor-pointer"
+                    className="text-muted hover:text-danger p-1 cursor-pointer"
                   >
                     <Trash2 size={16} />
                   </button>

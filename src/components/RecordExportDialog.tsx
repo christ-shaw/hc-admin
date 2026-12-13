@@ -13,12 +13,20 @@ function getDefaultDateRange() {
   return { startDate: formatLocalDate(start), endDate: formatLocalDate(today) };
 }
 
+export interface ExportFilterSummaryItem {
+  label: string;
+  value: string;
+}
+
 export function RecordExportDialog({
   visible,
   recordLabel,
   exporting,
   personFilterLabel = '姓名',
   initialPersonName = '',
+  initialStartDate = '',
+  initialEndDate = '',
+  extraFilterSummary = [],
   onClose,
   onExport,
 }: {
@@ -27,6 +35,9 @@ export function RecordExportDialog({
   exporting: boolean;
   personFilterLabel?: string;
   initialPersonName?: string;
+  initialStartDate?: string;
+  initialEndDate?: string;
+  extraFilterSummary?: ExportFilterSummaryItem[];
   onClose: () => void;
   onExport: (startDate: string, endDate: string, personName: string) => Promise<void>;
 }) {
@@ -37,14 +48,23 @@ export function RecordExportDialog({
 
   useEffect(() => {
     if (!visible) return;
-    const range = getDefaultDateRange();
     setStep(1);
-    setStartDate(range.startDate);
-    setEndDate(range.endDate);
+    const trimmedStart = initialStartDate.trim();
+    const trimmedEnd = initialEndDate.trim();
+    if (!trimmedStart && !trimmedEnd) {
+      const range = getDefaultDateRange();
+      setStartDate(range.startDate);
+      setEndDate(range.endDate);
+    } else {
+      setStartDate(trimmedStart);
+      setEndDate(trimmedEnd);
+    }
     setPersonName(initialPersonName.trim());
-  }, [initialPersonName, visible]);
+  }, [initialEndDate, initialPersonName, initialStartDate, visible]);
 
   const validateDateRange = (): string | null => {
+    if (!startDate && endDate) return '请补齐开始日期';
+    if (startDate && !endDate) return '请补齐结束日期';
     if (!startDate || !endDate) return '请选择完整的日期范围';
     const start = new Date(startDate);
     const end = new Date(endDate);
@@ -69,57 +89,73 @@ export function RecordExportDialog({
     setEndDate(formatLocalDate(today));
   };
 
+  const hasSingleEndDate = (!!startDate && !endDate) || (!startDate && !!endDate);
+
   return (
-    <Dialog header={`导出${recordLabel}`} visible={visible} onClose={onClose} width="560px" footer={null}>
+    <Dialog
+      className="order-form-dialog"
+      header={`导出${recordLabel}`}
+      visible={visible}
+      onClose={onClose}
+      width="560px"
+      footer={null}
+    >
       <div className="space-y-4">
         <div className="flex items-center justify-center gap-0 mb-2">
           {[1, 2].map(item => (
             <div key={item} className="flex items-center">
               <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                item <= step ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-500'
+                item <= step ? 'bg-primary text-white' : 'bg-[#EEF0F2] text-muted'
               }`}>
                 {item < step ? '✓' : item}
               </div>
-              {item < 2 && <div className={`w-20 h-0.5 mx-1 ${item < step ? 'bg-blue-500' : 'bg-gray-200'}`} />}
+              {item < 2 && <div className={`w-20 h-0.5 mx-1 ${item < step ? 'bg-primary' : 'bg-[#E7EAF0]'}`} />}
             </div>
           ))}
         </div>
-        <div className="text-center text-xs text-gray-400 mb-4">
-          {step === 1 ? '选择日期范围' : '确认导出信息'}
+        <div className="text-center text-xs text-muted mb-4">
+          {step === 1 ? '选择日期范围与人员条件' : '确认导出信息'}
         </div>
 
         {step === 1 && (
           <div className="space-y-3">
-            <p className="text-sm text-gray-500">可自选开始和结束日期，导出范围包含首尾两天。</p>
+            <p className="text-sm text-muted">可自选开始和结束日期，导出范围包含首尾两天；此处修改仅对本次导出生效。</p>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-gray-500 mb-1">开始日期 <span className="text-red-500">*</span></label>
+                <label className="block text-xs font-medium text-muted mb-1">
+                  开始日期 <span className="text-[#AD3040]">*</span>
+                </label>
                 <input
                   type="date"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-blue-500"
+                  className="order-basic-date-input w-full px-3 border border-gray-300 rounded-lg text-sm tabular-nums focus:outline-none focus:border-primary"
                   value={startDate}
                   onChange={event => setStartDate(event.target.value)}
                 />
               </div>
               <div>
-                <label className="block text-xs text-gray-500 mb-1">结束日期 <span className="text-red-500">*</span></label>
+                <label className="block text-xs font-medium text-muted mb-1">
+                  结束日期 <span className="text-[#AD3040]">*</span>
+                </label>
                 <input
                   type="date"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-blue-500"
+                  className="order-basic-date-input w-full px-3 border border-gray-300 rounded-lg text-sm tabular-nums focus:outline-none focus:border-primary"
                   value={endDate}
                   onChange={event => setEndDate(event.target.value)}
                 />
               </div>
             </div>
+            {hasSingleEndDate && (
+              <p className="text-xs text-[#904507]">已带入列表中的单端日期，请补齐另一端日期后再继续。</p>
+            )}
             <div>
-              <label className="block text-xs text-gray-500 mb-1">{personFilterLabel}（可选）</label>
+              <label className="block text-xs font-medium text-muted mb-1">{personFilterLabel}（可选）</label>
               <Input
                 clearable
                 value={personName}
                 onChange={value => setPersonName(String(value))}
                 placeholder={`输入${personFilterLabel}，支持部分名称`}
               />
-              <p className="mt-1 text-xs text-gray-400">留空时导出日期范围内的全部人员记录。</p>
+              <p className="mt-1 text-xs text-muted">留空时导出日期范围内的全部{personFilterLabel}记录。</p>
             </div>
             <div className="flex gap-2 flex-wrap">
               {[{ label: '近 1 个月', days: 30 }, { label: '近 3 个月', days: 90 }, { label: '近半年', days: 183 }].map(option => (
@@ -133,36 +169,42 @@ export function RecordExportDialog({
 
         {step === 2 && (
           <div className="space-y-3">
-            <p className="text-sm text-gray-500">请确认本次导出范围，系统将导出范围内的全部记录。</p>
-            <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4 text-sm">
+            <p className="text-sm text-muted">请确认本次导出条件，系统将导出全部匹配页的记录。</p>
+            <div className="rounded-xl border border-[#DCE8FF] bg-[#F5F9FF] p-4 text-sm space-y-1">
               <div className="flex justify-between gap-4 py-1">
-                <span className="text-gray-500">数据类型</span>
-                <span className="font-medium text-gray-800">{recordLabel}</span>
+                <span className="text-muted shrink-0">数据类型</span>
+                <span className="font-medium text-ink text-right">{recordLabel}</span>
               </div>
               <div className="flex justify-between gap-4 py-1">
-                <span className="text-gray-500">日期范围</span>
-                <span className="font-medium text-gray-800">{startDate} 至 {endDate}</span>
+                <span className="text-muted shrink-0">日期范围</span>
+                <span className="font-medium tabular-nums text-ink text-right">{startDate} 至 {endDate}</span>
               </div>
               <div className="flex justify-between gap-4 py-1">
-                <span className="text-gray-500">{personFilterLabel}</span>
-                <span className="font-medium text-gray-800">{personName.trim() || '全部'}</span>
+                <span className="text-muted shrink-0">{personFilterLabel}</span>
+                <span className="font-medium text-ink text-right">{personName.trim() || '全部'}</span>
               </div>
-              <div className="flex justify-between gap-4 py-1">
-                <span className="text-gray-500">文件格式</span>
-                <span className="font-medium text-gray-800">Excel（.xlsx）</span>
+              {extraFilterSummary.map(item => (
+                <div key={item.label} className="flex justify-between gap-4 py-1">
+                  <span className="text-muted shrink-0">{item.label}</span>
+                  <span className="font-medium text-ink text-right break-all">{item.value}</span>
+                </div>
+              ))}
+              <div className="flex justify-between gap-4 py-1 border-t border-[#DCE8FF] pt-2 mt-1">
+                <span className="text-muted shrink-0">文件格式</span>
+                <span className="font-medium text-ink text-right">Excel（.xlsx）</span>
               </div>
             </div>
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-4 border-t border-gray-100">
+        <div className="flex items-center justify-between pt-4 border-t border-[#EEF0F2]">
           <div>
             {step === 2 && (
               <Button variant="outline" icon={<ChevronLeft size={14} />} onClick={() => setStep(1)}>上一步</Button>
             )}
           </div>
           <div className="flex gap-2">
-            <Button disabled={exporting} onClick={onClose}>取消</Button>
+            <Button variant="outline" disabled={exporting} onClick={onClose}>取消</Button>
             {step === 1 ? (
               <Button theme="primary" icon={<ChevronRight size={14} />} onClick={handleNext}>下一步</Button>
             ) : (

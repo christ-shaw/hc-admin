@@ -129,7 +129,7 @@ export function Dashboard() {
   const [dailyStatsLoading, setDailyStatsLoading] = useState(false);
   const shipmentTrend = stats?.shipmentTrend ?? [];
   const topShippedModels = stats?.topShippedModels ?? [];
-  const { can, canAccessPage } = usePermission();
+  const { status: permissionStatus, can, canAccessPage } = usePermission();
 
   const loadDailyShipmentStats = async () => {
     setDailyStatsLoading(true);
@@ -160,8 +160,8 @@ export function Dashboard() {
           onClick={() => navigate('/orders', { state: { createOrder: true } })}>新建订单</button>}
         {canAccessPage('/inbound') && <button className="dashboard-shortcut" onClick={() => navigate('/inbound')}>入库记录</button>}
         {canAccessPage('/outbound') && <button className="dashboard-shortcut" onClick={() => navigate('/outbound')}>出库记录</button>}
-        {canAccessPage('/invoices') && <button className="dashboard-shortcut"
-          onClick={() => navigate('/invoices', { state: { pendingInvoices: true } })}>待开票处理</button>}
+        {permissionStatus === 'ready' && canAccessPage('/invoices') && <button className="dashboard-shortcut"
+          onClick={() => navigate('/invoices', { state: { invoiceView: 'pending' } })}>待开票处理</button>}
       </PageHeader>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {DEFAULT_STATS.map(stat => (
@@ -341,7 +341,7 @@ function OrderTasks() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="truncate text-sm font-medium text-gray-800">{message.title}</p>
-                    <span className="flex-shrink-0 text-xs text-gray-400">{formatDate(message.date, false)}</span>
+                    <span className="flex-shrink-0 text-xs tabular-nums text-muted">{formatDate(message.date, false)}</span>
                   </div>
                   <div className="mt-1 flex min-w-0 items-center gap-2">
                     <span className="flex-shrink-0 rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">

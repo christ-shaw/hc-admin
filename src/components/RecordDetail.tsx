@@ -1,10 +1,13 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Dialog, Tag, Loading } from 'tdesign-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Button, Dialog, Drawer, Loading } from 'tdesign-react';
+import { History, RotateCw } from 'lucide-react';
 import { InboundRecord, OutboundRecord } from '../types';
+import { OUTBOUND_STATUS_MAP } from '../data/dict';
 import { formatDate, getOutboundRecipientName, getTotalQuantity } from '../utils/format';
 import { useLogs } from '../hooks/useLogs';
 import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
 import { getCloudFileURLs } from '../lib/cloudbase';
+import { StatusPill } from './ui/StatusPill';
 
 interface RecordDetailProps {
   visible: boolean;
@@ -15,18 +18,43 @@ interface RecordDetailProps {
   onDelete?: () => void;
 }
 
+export function getNormalizedOutboundStatus(record: Pick<OutboundRecord, 'outboundStatus'>): 'pending' | 'completed' | 'cancelled' {
+  return record.outboundStatus || 'completed';
+}
+
+export function getOutboundStatusPillTheme(status: 'pending' | 'completed' | 'cancelled'): 'success' | 'warning' | 'default' {
+  if (status === 'cancelled') return 'default';
+  if (status === 'pending') return 'warning';
+  return 'success';
+}
+
 export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete }: RecordDetailProps) {
   const { fetchRecordHistory } = useLogs();
   const dictionaries = useDictionaries();
-  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  const [imageUrls, setImageUrls] = useState<Record<string, string | null>>({});
   const [imagesLoading, setImagesLoading] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyData, setHistoryData] = useState<Array<Record<string, unknown>>>([]);
   const [previewVisible, setPreviewVisible] = useState(false);
   const [previewSrc, setPreviewSrc] = useState('');
+  const historyRequestIdRef = useRef(0);
+  const activeRecordIdRef = useRef<string | undefined>(record?._id);
+  activeRecordIdRef.current = record?._id;
 
   const isInbound = type === 'inbound';
+
+  // 切换记录时清空前一条修改历史，避免串单显示
+  useEffect(() => {
+    historyRequestIdRef.current += 1;
+    setHistoryData([]);
+    setHistoryError(null);
+    setHistoryLoading(false);
+    setHistoryVisible(false);
+    setPreviewVisible(false);
+    setPreviewSrc('');
+  }, [record?._id]);
 
   // 当 record 变化时，重置并加载图片
   useEffect(() => {
@@ -48,13 +76,20 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
       try {
         const fileList = await getCloudFileURLs(allPhotos);
         if (cancelled) return;
-        const urls = Object.fromEntries(
-          fileList.map(item => [item.fileID, item.tempFileURL || item.fileID])
-        );
+        const resolvedMap = new Map(fileList.map(item => [item.fileID, item.tempFileURL || '']));
+        const urls: Record<string, string | null> = {};
+        for (const photo of allPhotos) {
+          const url = resolvedMap.get(photo) || (/^https?:\/\//i.test(photo) ? photo : '');
+          urls[photo] = url || null;
+        }
         setImageUrls(urls);
       } catch {
         if (!cancelled) {
-          setImageUrls(Object.fromEntries(allPhotos.map(photo => [photo, photo])));
+          const fallback: Record<string, string | null> = {};
+          for (const photo of allPhotos) {
+            fallback[photo] = /^https?:\/\//i.test(photo) ? photo : null;
+          }
+          setImageUrls(fallback);
         }
       } finally {
         if (!cancelled) setImagesLoading(false);
@@ -65,146 +100,253 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
   }, [record?._id, isInbound]);
 
   const loadHistory = useCallback(async () => {
-    if (!record?._id) return;
+    const targetRecordId = record?._id;
+    if (!targetRecordId) return;
+    const requestId = ++historyRequestIdRef.current;
     setHistoryVisible(true);
     setHistoryLoading(true);
-    const result = await fetchRecordHistory(record._id);
-    if (result?.success) {
-      setHistoryData((result.data || []) as Array<Record<string, unknown>>);
+    setHistoryError(null);
+    setHistoryData([]);
+    try {
+      const result = await fetchRecordHistory(targetRecordId);
+      if (requestId !== historyRequestIdRef.current || activeRecordIdRef.current !== targetRecordId) return;
+      if (result?.success) {
+        setHistoryData((result.data || []) as Array<Record<string, unknown>>);
+      } else {
+        setHistoryError('历史加载失败');
+      }
+    } catch {
+      if (requestId !== historyRequestIdRef.current || activeRecordIdRef.current !== targetRecordId) return;
+      setHistoryError('历史加载失败');
+    } finally {
+      if (requestId === historyRequestIdRef.current && activeRecordIdRef.current === targetRecordId) {
+        setHistoryLoading(false);
+      }
     }
-    setHistoryLoading(false);
   }, [record?._id, fetchRecordHistory]);
 
   if (!record) return null;
 
   const packagePhotos = isInbound ? (record as InboundRecord).packagePhotos || [] : [];
   const phonePhotos = record.phonePhotos || [];
+  const outboundStatus = isInbound ? null : getNormalizedOutboundStatus(record as OutboundRecord);
+  const totalQuantity = getTotalQuantity(record);
+  const titleName = isInbound ? (record.customerName || '-') : (getOutboundRecipientName(record as OutboundRecord) || '-');
 
   return (
     <>
-      <Dialog
-        header="记录详情"
+      <Drawer
+        header={isInbound ? '入库记录详情' : '出库记录详情'}
         visible={visible}
         onClose={onClose}
-        width="600px"
+        size="min(580px, 92vw)"
         footer={
-          <div className="flex gap-2">
-            <button onClick={loadHistory} className="text-primary text-sm hover:underline cursor-pointer">
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="text"
+              theme="primary"
+              icon={<History size={15} />}
+              onClick={loadHistory}
+            >
               修改历史
-            </button>
-            <div className="flex-1" />
-            {onEdit && <button onClick={onEdit} className="px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary-hover cursor-pointer">
-              编辑
-            </button>}
-            {onDelete && <button onClick={onDelete} className="px-4 py-2 bg-danger text-white rounded-lg hover:bg-red-400 cursor-pointer">
-              删除
-            </button>}
+            </Button>
+            <div className="flex items-center gap-2">
+              {onEdit && (
+                <Button theme="primary" className="h-9 rounded-lg" onClick={onEdit}>
+                  编辑
+                </Button>
+              )}
+              {onDelete && (
+                <Button theme="danger" variant="outline" className="h-9 rounded-lg" onClick={onDelete}>
+                  删除
+                </Button>
+              )}
+            </div>
           </div>
         }
       >
-        <div className="space-y-3">
-          <DetailItem
-            label={isInbound ? '客户名称' : '收件人'}
-            value={isInbound ? record.customerName : getOutboundRecipientName(record as OutboundRecord)}
-          />
-          <DetailItem label={isInbound ? '入库时间' : '出库时间'} value={formatDate(isInbound ? (record as InboundRecord).inboundDate : (record as OutboundRecord).outboundDate, 'record')} />
-          {isInbound && (
-            <>
-              <DetailItem label="渠道类型" value={dictionaries.getLabel(DICT_CODES.channelType, (record as InboundRecord).type) || '-'} />
-              <DetailItem label="渠道名称" value={(record as InboundRecord).shopName || '-'} />
-            </>
-          )}
-          <DetailItem label="快递单号" value={(isInbound ? (record as InboundRecord).trackingNumber : (record as OutboundRecord).trackingNumber) || '-'} />
-          <DetailItem label="手机型号" value={
-            <div className="space-y-1">
-              {record.phoneModels?.map((m, i) => (
-                <div key={i} className="flex gap-2 text-sm">
-                  <span>{m.model}</span>
-                  <Tag theme="primary" variant="light">x{m.quantity}</Tag>
+        <div className="space-y-4">
+          {/* 顶部摘要条 */}
+          <div className="rounded-xl border border-[#DCE8FF] bg-[#F5F9FF] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-muted">{isInbound ? '客户名称' : '收件人'}</p>
+                <p className="mt-1 text-base font-semibold text-ink break-all">{titleName}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {outboundStatus && (
+                    <StatusPill
+                      theme={getOutboundStatusPillTheme(outboundStatus)}
+                      label={OUTBOUND_STATUS_MAP[outboundStatus]}
+                    />
+                  )}
+                  <StatusPill
+                    theme={record.hasIssue ? 'danger' : 'default'}
+                    label={record.hasIssue ? '有异常' : '正常'}
+                  />
                 </div>
-              )) || '-'}
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-xs text-muted">手机总数</p>
+                <p className="mt-1 text-2xl font-bold tabular-nums text-primary">
+                  {totalQuantity}
+                  <span className="ml-1 text-xs font-normal text-muted">台</span>
+                </p>
+              </div>
             </div>
-          } />
-          <DetailItem label="手机总数" value={String(getTotalQuantity(record))} />
-          <DetailItem label="异常状态" value={
-            record.hasIssue
-              ? <Tag theme="danger" variant="light">有异常</Tag>
-              : <Tag theme="success" variant="light">正常</Tag>
-          } />
-          {record.remark && <DetailItem label="备注" value={record.remark} />}
+          </div>
 
-          {/* 包裹照片 */}
-          {isInbound && packagePhotos.length > 0 && (
-            <div>
-              <span className="text-sm text-gray-500">包裹照片：</span>
-              {imagesLoading && Object.keys(imageUrls).length === 0 ? (
-                <div className="flex items-center gap-2 py-4"><Loading size="small" /><span className="text-xs text-gray-400">加载中...</span></div>
-              ) : (
-                <div className="grid grid-cols-4 gap-2 mt-2">
-                  {packagePhotos.map((photo, i) => (
-                    <PhotoItem key={`pkg-${i}`} photo={photo} imageUrls={imageUrls} onPreview={(src) => { setPreviewSrc(src); setPreviewVisible(true); }} />
-                  ))}
+          {/* 基本信息 */}
+          <section className="glass-card p-4">
+            <h3 className="mb-2 text-sm font-semibold text-ink">基本信息</h3>
+            <DetailRow
+              label={isInbound ? '入库时间' : '出库时间'}
+              value={<span className="tabular-nums">{formatDate(isInbound ? (record as InboundRecord).inboundDate : (record as OutboundRecord).outboundDate, 'record')}</span>}
+            />
+            {isInbound && (
+              <>
+                <DetailRow label="渠道类型" value={dictionaries.getLabel(DICT_CODES.channelType, (record as InboundRecord).type) || '-'} />
+                <DetailRow label="渠道名称" value={(record as InboundRecord).shopName || '-'} />
+              </>
+            )}
+            <DetailRow
+              label="快递单号"
+              value={<span className="tabular-nums break-all">{record.trackingNumber || '-'}</span>}
+            />
+          </section>
+
+          {/* 手机型号明细 */}
+          <section className="glass-card overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[#EEF0F2]">
+              <h3 className="text-sm font-semibold text-ink">手机型号明细</h3>
+              <span className="text-xs tabular-nums text-muted">共 {record.phoneModels?.length || 0} 项 · {totalQuantity} 台</span>
+            </div>
+            {record.phoneModels && record.phoneModels.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                  <thead className="bg-[#F7F8FA] text-xs font-medium text-muted">
+                    <tr>
+                      <th className="px-4 py-2">手机型号</th>
+                      <th className="px-4 py-2 text-right w-24">数量</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#EEF0F2]">
+                    {record.phoneModels.map((m, i) => (
+                      <tr key={`${m.model}-${i}`}>
+                        <td className="px-4 py-2 text-ink">{m.model || '-'}</td>
+                        <td className="px-4 py-2 text-right font-medium tabular-nums text-ink">{m.quantity}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="px-4 py-4 text-sm text-muted">暂无型号明细</p>
+            )}
+          </section>
+
+          {/* 现场照片 */}
+          {((isInbound && packagePhotos.length > 0) || phonePhotos.length > 0) && (
+            <section className="glass-card p-4 space-y-4">
+              <h3 className="text-sm font-semibold text-ink">现场照片</h3>
+              {isInbound && packagePhotos.length > 0 && (
+                <div>
+                  <p className="text-xs font-medium text-muted mb-2">包裹照片（{packagePhotos.length}）</p>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    {packagePhotos.map((photo, i) => (
+                      <PhotoItem
+                        key={`pkg-${record._id}-${i}`}
+                        photo={photo}
+                        loading={imagesLoading && !(photo in imageUrls)}
+                        src={imageUrls[photo]}
+                        onPreview={(src) => { setPreviewSrc(src); setPreviewVisible(true); }}
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
-            </div>
-          )}
 
-          {/* 手机照片 */}
-          {phonePhotos.length > 0 && (
-            <div>
-              <span className="text-sm text-gray-500">手机照片：</span>
-              {imagesLoading && Object.keys(imageUrls).length === 0 ? (
-                <div className="flex items-center gap-2 py-4"><Loading size="small" /><span className="text-xs text-gray-400">加载中...</span></div>
-              ) : (
-                <div className="grid grid-cols-4 gap-2 mt-2">
-                  {phonePhotos.map((photo, i) => (
-                    <PhotoItem key={`phone-${i}`} photo={photo} imageUrls={imageUrls} onPreview={(src) => { setPreviewSrc(src); setPreviewVisible(true); }} />
-                  ))}
+              {phonePhotos.length > 0 && (
+                <div>
+                  <p className="text-xs font-medium text-muted mb-2">手机照片（{phonePhotos.length}）</p>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                    {phonePhotos.map((photo, i) => (
+                      <PhotoItem
+                        key={`phone-${record._id}-${i}`}
+                        photo={photo}
+                        loading={imagesLoading && !(photo in imageUrls)}
+                        src={imageUrls[photo]}
+                        onPreview={(src) => { setPreviewSrc(src); setPreviewVisible(true); }}
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
-            </div>
+            </section>
+          )}
+
+          {/* 备注（空备注省略卡片） */}
+          {record.remark && record.remark.trim() !== '' && (
+            <section className="glass-card p-4">
+              <h3 className="mb-1.5 text-sm font-semibold text-ink">备注</h3>
+              <p className="text-sm text-ink whitespace-pre-wrap break-words leading-6">{record.remark}</p>
+            </section>
           )}
         </div>
-      </Dialog>
+      </Drawer>
 
       {/* 修改历史弹窗 */}
       <Dialog
+        className="order-form-dialog"
         header="修改历史"
         visible={historyVisible}
         onClose={() => setHistoryVisible(false)}
-        width="600px"
+        width="620px"
         footer={null}
       >
         {historyLoading ? (
-          <div className="flex justify-center py-8"><Loading /></div>
+          <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted">
+            <Loading size="small" />
+            <span>正在加载修改历史...</span>
+          </div>
+        ) : historyError ? (
+          <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+            <p className="text-sm text-[#AD3040]">{historyError}</p>
+            <Button size="small" variant="outline" icon={<RotateCw size={14} />} onClick={loadHistory}>
+              重试
+            </Button>
+          </div>
         ) : historyData.length === 0 ? (
-          <p className="text-center text-gray-400 py-8">暂无修改历史</p>
+          <p className="text-center text-sm text-muted py-8">暂无修改历史</p>
         ) : (
           <div className="space-y-4 max-h-[60vh] overflow-auto">
             {historyData.map((item, i) => (
-              <div key={i} className="border border-gray-200 rounded-lg overflow-hidden">
-                <div className="bg-gray-50 px-4 py-2 text-sm flex gap-4">
-                  <span className="text-primary font-medium">#{i + 1}</span>
-                  <span className="text-gray-500">{formatDate(item.operationTime as string)}</span>
-                  <span className="text-success">{item.operator as string}</span>
+              <div key={i} className="border border-[#E7EAF0] rounded-xl overflow-hidden">
+                <div className="bg-[#F7F8FA] px-4 py-2 text-xs flex flex-wrap items-center gap-3">
+                  <span className="text-primary font-semibold tabular-nums">#{i + 1}</span>
+                  <span className="text-muted tabular-nums">
+                    {formatDate((item.operationTime || item.modifiedAt) as string | { $date: string })}
+                  </span>
+                  <span className="text-[#006747] font-medium">
+                    {(item.operator || item.modifiedBy || '-') as string}
+                  </span>
                 </div>
                 {(item.changes as Array<Record<string, unknown>>)?.length > 0 && (
-                  <table className="w-full text-sm">
+                  <table className="w-full text-xs">
                     <thead>
-                      <tr className="bg-gray-50">
-                        <th className="px-3 py-2 text-left">字段</th>
-                        <th className="px-3 py-2 text-left">旧值</th>
-                        <th className="px-3 py-2 text-left">新值</th>
+                      <tr className="bg-[#F7F8FA] text-muted border-t border-[#EEF0F2]">
+                        <th className="px-3 py-2 text-left font-medium">字段</th>
+                        <th className="px-3 py-2 text-left font-medium">旧值</th>
+                        <th className="px-3 py-2 text-left font-medium">新值</th>
                       </tr>
                     </thead>
                     <tbody>
                       {(item.changes as Array<Record<string, unknown>>).map((change, j) => (
-                        <tr key={j} className="border-t">
-                          <td className="px-3 py-2 font-medium">{change.field as string}</td>
-                          <td className="px-3 py-2 text-danger bg-red-50">
+                        <tr key={j} className="border-t border-[#EEF0F2]">
+                          <td className="px-3 py-2 font-medium text-ink">{change.field as string}</td>
+                          <td className="px-3 py-2 text-[#AD3040] bg-[#FDECEC]/60">
                             <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(change.oldValue, null, 2)}</pre>
                           </td>
-                          <td className="px-3 py-2 text-success bg-green-50">
+                          <td className="px-3 py-2 text-[#006747] bg-[#E8F8F2]/60">
                             <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(change.newValue, null, 2)}</pre>
                           </td>
                         </tr>
@@ -225,6 +367,8 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
           onClick={() => setPreviewVisible(false)}
         >
           <button
+            type="button"
+            aria-label="关闭照片预览"
             className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/20 hover:bg-white/40 flex items-center justify-center text-white text-xl cursor-pointer z-10"
             onClick={() => setPreviewVisible(false)}
           >
@@ -242,35 +386,60 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
   );
 }
 
-function DetailItem({ label, value }: { label: string; value: React.ReactNode }) {
+function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex py-2 border-b border-gray-50">
-      <span className="w-24 text-sm text-gray-500 flex-shrink-0">{label}</span>
-      <div className="text-sm text-gray-800">{value}</div>
+    <div className="flex items-start gap-3 py-2 border-b border-[#EEF0F2] last:border-b-0">
+      <span className="w-20 text-xs text-muted flex-shrink-0 pt-0.5">{label}</span>
+      <div className="min-w-0 flex-1 text-[13px] text-ink">{value}</div>
     </div>
   );
 }
 
-function PhotoItem({ photo, imageUrls, onPreview }: { photo: string; imageUrls: Record<string, string>; onPreview: (src: string) => void }) {
-  const src = imageUrls[photo];
-  const isLoaded = !!src;
-  return (
-    <div className="relative group">
-      {isLoaded ? (
-        <img
-          src={src}
-          alt="照片"
-          onClick={() => onPreview(src)}
-          onError={(e) => {
-            (e.target as HTMLImageElement).style.display = 'none';
-            (e.target as HTMLImageElement).nextElementSibling?.classList.remove('hidden');
-          }}
-          className="w-full h-20 object-cover rounded-lg border border-gray-200 hover:opacity-80 cursor-zoom-in"
-        />
-      ) : null}
-      <div className={`w-full h-20 rounded-lg border border-gray-200 bg-gray-100 flex items-center justify-center text-gray-400 text-xs ${isLoaded ? 'hidden' : ''}`}>
+function PhotoItem({
+  photo,
+  loading,
+  src,
+  onPreview,
+}: {
+  photo: string;
+  loading: boolean;
+  src: string | null | undefined;
+  onPreview: (src: string) => void;
+}) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [photo, src]);
+
+  if (loading) {
+    return (
+      <div className="w-full h-20 rounded-lg border border-[#E7EAF0] bg-[#F7F8FA] flex items-center justify-center text-muted text-xs">
         加载中...
       </div>
-    </div>
+    );
+  }
+
+  if (!src || imgError) {
+    return (
+      <div className="w-full h-20 rounded-lg border border-[#F5C2C7] bg-[#FFF7F7] flex items-center justify-center text-[#AD3040] text-xs px-2 text-center">
+        照片加载失败
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onPreview(src)}
+      className="block w-full h-20 overflow-hidden rounded-lg border border-[#E7EAF0] hover:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+    >
+      <img
+        src={src}
+        alt="现场照片"
+        onError={() => setImgError(true)}
+        className="w-full h-full object-cover hover:opacity-90 cursor-zoom-in"
+      />
+    </button>
   );
 }

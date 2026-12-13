@@ -2322,7 +2322,7 @@ export function Orders() {
             onClick={handleNextPage}>
             下一页
           </Button>
-          <span className="text-sm text-gray-400">共 {orders.totalRecords} 条</span>
+          <span className="text-sm tabular-nums text-muted">共 {orders.totalRecords} 条</span>
         </>}>
         <Table
           data={displayRecords}

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Table, Button, Input, MessagePlugin, Dialog, Tag, Select } from 'tdesign-react';
-import { Search, RotateCcw, FileDown } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Table, Button, Input, MessagePlugin, Dialog, Select } from 'tdesign-react';
+import { Search, RotateCcw, FileDown, ChevronDown, ChevronUp, RotateCw } from 'lucide-react';
 import { OutboundRecord, OutboundFilters } from '../types';
 import { OUTBOUND_STATUS_MAP } from '../data/dict';
 import { useOutbound } from '../hooks/useOutbound';
@@ -8,11 +8,34 @@ import { useLogs } from '../hooks/useLogs';
 import { useStorage } from '../hooks/useStorage';
 import { formatDate, getOutboundRecipientName, getTotalQuantity } from '../utils/format';
 import { getCurrentOperatorName } from '../lib/cloudbase';
-import { RecordDetail } from '../components/RecordDetail';
+import {
+  RecordDetail,
+  getNormalizedOutboundStatus,
+  getOutboundStatusPillTheme,
+} from '../components/RecordDetail';
 import { RecordEdit } from '../components/RecordEdit';
 import { exportOutboundRecordsExcel } from '../utils/recordExcel';
-import { RecordExportDialog } from '../components/RecordExportDialog';
+import { RecordExportDialog, type ExportFilterSummaryItem } from '../components/RecordExportDialog';
 import { useTabDirty, useTabWorkspace } from '../contexts/TabWorkspaceContext';
+import { PageHeader } from '../components/ui/PageHeader';
+import { DataTableCard, FilterCard } from '../components/ui/TableCards';
+import { StatusPill } from '../components/ui/StatusPill';
+
+/** 仅允许删除无业务关联的手工待出库记录；缺少状态的历史单按已出库处理。 */
+function canDeleteOutboundRecord(record: OutboundRecord | null): boolean {
+  if (!record) return false;
+  if (getNormalizedOutboundStatus(record) !== 'pending') return false;
+  if (record.completedAt || record.completedDate) return false;
+  if (record.trackingNumber && record.trackingNumber.trim() !== '') return false;
+  if (record.source === 'order') return false;
+  if ((record.orderIds?.length || 0) > 0) return false;
+  if ((record.orderLines?.length || 0) > 0) return false;
+  if (record.linkedOrderId || record.orderId) return false;
+  if (record.afterSaleCaseId || record.afterSaleLinked) return false;
+  if (record.cancellationTaskId) return false;
+  if (record.sfExpressOrderRecordId) return false;
+  return true;
+}
 
 export function OutboundList() {
   const { openTab } = useTabWorkspace();
@@ -25,6 +48,7 @@ export function OutboundList() {
   const [currentRecord, setCurrentRecord] = useState<OutboundRecord | null>(null);
   const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
   const [filters, setFilters] = useState<OutboundFilters>({});
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [exportVisible, setExportVisible] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [editDirty, setEditDirty] = useState(false);
@@ -46,6 +70,10 @@ export function OutboundList() {
   const handleReset = () => {
     setFilters({});
     outbound.fetchRecords(null, {});
+  };
+
+  const handleRetry = () => {
+    outbound.changePage(outbound.currentPage);
   };
 
   const handleExport = async (startDate: string, endDate: string, personName: string) => {
@@ -107,27 +135,67 @@ export function OutboundList() {
         setDetailVisible(false);
         outbound.fetchRecords(null, outbound.filters);
       } else {
+        setDeleteConfirmVisible(false);
         MessagePlugin.error('删除失败');
       }
     } catch (err) {
+      // 服务端因跨集合反向关联拒绝删除时保留记录并展示返回原因
+      setDeleteConfirmVisible(false);
       MessagePlugin.error('删除失败: ' + (err instanceof Error ? err.message : String(err)));
     }
   };
 
+  const moreFilterCount = useMemo(() => {
+    return outbound.filters.model ? 1 : 0;
+  }, [outbound.filters]);
+
+  const exportExtraSummary = useMemo<ExportFilterSummaryItem[]>(() => {
+    const committed = outbound.filters;
+    const items: ExportFilterSummaryItem[] = [];
+    if (committed.trackingNumber) items.push({ label: '快递单号', value: committed.trackingNumber });
+    if (committed.outboundStatus) {
+      items.push({
+        label: '出库状态',
+        value: (OUTBOUND_STATUS_MAP as Record<string, string>)[committed.outboundStatus] || committed.outboundStatus,
+      });
+    }
+    if (committed.model) items.push({ label: '手机型号', value: committed.model });
+    return items;
+  }, [outbound.filters]);
+
+  const headerSummary = outbound.loading
+    ? '正在查询出库记录...'
+    : outbound.error
+      ? '查询失败，请重试'
+      : `当前筛选共 ${outbound.totalRecords} 条出库记录`;
+
+  const paginationTotalText = outbound.loading
+    ? '查询中...'
+    : outbound.error
+      ? '查询失败'
+      : `共 ${outbound.totalRecords} 条`;
+
   const columns = [
-    { colKey: 'outboundDate', title: '出库时间', width: 180, cell: ({ row }: { row: OutboundRecord }) => formatDate(row.outboundDate, 'record') },
-    { colKey: 'outboundStatus', title: '状态', width: 80, cell: ({ row }: { row: OutboundRecord }) => {
-      const st = row.outboundStatus || 'completed';
-      return <Tag theme={st === 'cancelled' ? 'default' : st === 'pending' ? 'warning' : 'success'} variant="light">{OUTBOUND_STATUS_MAP[st]}</Tag>;
-    } },
-    { colKey: 'customerName', title: '收件人', width: 140, ellipsis: true, cell: ({ row }: { row: OutboundRecord }) => getOutboundRecipientName(row) },
-    { colKey: 'trackingNumber', title: '快递单号', width: 140, cell: ({ row }: { row: OutboundRecord }) => row.trackingNumber || '-' },
-    { colKey: 'phoneModels', title: '手机型号', width: 200, cell: ({ row }: { row: OutboundRecord }) =>
-      row.phoneModels?.map(m => `${m.model} x${m.quantity}`).join(', ') || '-'
+    { colKey: 'outboundDate', title: '出库时间', width: 170, cell: ({ row }: { row: OutboundRecord }) => formatDate(row.outboundDate, 'record') },
+    {
+      colKey: 'outboundStatus', title: '状态', width: 92,
+      cell: ({ row }: { row: OutboundRecord }) => {
+        const st = getNormalizedOutboundStatus(row);
+        return <StatusPill theme={getOutboundStatusPillTheme(st)} label={OUTBOUND_STATUS_MAP[st]} />;
+      },
     },
-    { colKey: 'totalQuantity', title: '数量', width: 70, cell: ({ row }: { row: OutboundRecord }) => getTotalQuantity(row) },
-    { colKey: 'hasIssue', title: '异常', width: 60, cell: ({ row }: { row: OutboundRecord }) =>
-      row.hasIssue ? <span className="text-danger">是</span> : <span className="text-gray-400">否</span>
+    { colKey: 'customerName', title: '收件人', width: 140, ellipsis: true, cell: ({ row }: { row: OutboundRecord }) => getOutboundRecipientName(row) },
+    { colKey: 'trackingNumber', title: '快递单号', width: 145, ellipsis: true, cell: ({ row }: { row: OutboundRecord }) => row.trackingNumber || '-' },
+    {
+      colKey: 'phoneModels', title: '手机型号', width: 200, ellipsis: true,
+      cell: ({ row }: { row: OutboundRecord }) => row.phoneModels?.map(m => `${m.model} x${m.quantity}`).join(', ') || '-',
+    },
+    { colKey: 'totalQuantity', title: '数量', width: 68, cell: ({ row }: { row: OutboundRecord }) => getTotalQuantity(row) },
+    {
+      colKey: 'hasIssue', title: '异常', width: 88,
+      cell: ({ row }: { row: OutboundRecord }) => (
+        <StatusPill theme={row.hasIssue ? 'danger' : 'default'} label={row.hasIssue ? '有异常' : '正常'} />
+      ),
     },
     {
       colKey: 'op', title: '操作', width: 80, fixed: 'right' as const,
@@ -139,78 +207,160 @@ export function OutboundList() {
     },
   ];
 
+  const currentStatus = currentRecord ? getNormalizedOutboundStatus(currentRecord) : null;
+  const allowEdit = currentStatus !== 'cancelled';
+  const allowDelete = canDeleteOutboundRecord(currentRecord);
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">出库记录</h1>
-          <p className="text-gray-500 mt-1">管理所有出库记录</p>
-        </div>
-        <Button variant="outline" icon={<FileDown size={16} />} onClick={() => setExportVisible(true)}>导出 Excel</Button>
-      </div>
+    <div className="min-w-0 space-y-4">
+      <PageHeader title="出库记录" summary={headerSummary}>
+        <Button variant="outline" className="h-9 rounded-lg" icon={<FileDown size={16} />} onClick={() => setExportVisible(true)}>
+          导出 Excel
+        </Button>
+      </PageHeader>
 
       {/* 筛选栏 */}
-      <div className="glass-card p-4">
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
-          <Input placeholder="收件人（支持部分名称）" clearable value={filters.customerName || ''}
-            onChange={(val) => setFilters(prev => ({ ...prev, customerName: val as string }))} onEnter={handleSearch} />
-          <Input placeholder="快递单号" value={filters.trackingNumber || ''} onChange={(val) => setFilters(prev => ({ ...prev, trackingNumber: val as string }))} />
-          <Input placeholder="手机型号" value={filters.model || ''} onChange={(val) => setFilters(prev => ({ ...prev, model: val as string }))} />
-          <Select placeholder="出库状态" clearable value={filters.outboundStatus || ''}
-            onChange={(val) => setFilters(prev => ({ ...prev, outboundStatus: (val as string) || '' }))}
-            options={[
-              { label: '全部', value: '' },
-              { label: OUTBOUND_STATUS_MAP.pending, value: 'pending' },
-              { label: OUTBOUND_STATUS_MAP.completed, value: 'completed' },
-              { label: OUTBOUND_STATUS_MAP.cancelled, value: 'cancelled' },
-            ]} />
-          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" placeholder="开始日期" value={filters.startDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, startDate: e.target.value }))} />
-          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" placeholder="结束日期" value={filters.endDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, endDate: e.target.value }))} />
-          <div className="flex gap-2">
+      <FilterCard>
+        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[148px_minmax(0,1fr)_116px] xl:grid-cols-[148px_minmax(12.5rem,1.4fr)_112px_minmax(15rem,1.35fr)_auto]">
+          <div className="min-w-0">
+            <label className="block text-xs text-muted mb-1">收件人</label>
+            <Input
+              placeholder="收件人姓名"
+              clearable
+              value={filters.customerName || ''}
+              onChange={(val) => setFilters(prev => ({ ...prev, customerName: val as string }))}
+              onEnter={handleSearch}
+            />
+          </div>
+          <div className="min-w-0">
+            <label className="block text-xs text-muted mb-1">快递单号</label>
+            <Input
+              placeholder="请输入快递单号"
+              clearable
+              value={filters.trackingNumber || ''}
+              onChange={(val) => setFilters(prev => ({ ...prev, trackingNumber: val as string }))}
+              onEnter={handleSearch}
+            />
+          </div>
+          <div className="min-w-0">
+            <label className="block text-xs text-muted mb-1">出库状态</label>
+            <Select
+              placeholder="全部状态"
+              clearable
+              value={filters.outboundStatus || ''}
+              onChange={(val) => setFilters(prev => ({ ...prev, outboundStatus: (val as string) || '' }))}
+              options={[
+                { label: '全部', value: '' },
+                { label: OUTBOUND_STATUS_MAP.pending, value: 'pending' },
+                { label: OUTBOUND_STATUS_MAP.completed, value: 'completed' },
+                { label: OUTBOUND_STATUS_MAP.cancelled, value: 'cancelled' },
+              ]}
+            />
+          </div>
+          <div className="min-w-0 sm:col-span-2 lg:col-span-2 xl:col-span-1">
+            <label className="block text-xs text-muted mb-1">出库日期</label>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1">
+              <input
+                type="date"
+                aria-label="开始日期"
+                className="order-filter-date-input w-full min-w-0 px-3 border border-gray-300 text-sm tabular-nums focus:outline-none focus:border-primary"
+                value={filters.startDate || ''}
+                onChange={(e) => setFilters(prev => ({ ...prev, startDate: e.target.value }))}
+              />
+              <span className="px-1 text-xs text-muted">至</span>
+              <input
+                type="date"
+                aria-label="结束日期"
+                className="order-filter-date-input w-full min-w-0 px-3 border border-gray-300 text-sm tabular-nums focus:outline-none focus:border-primary"
+                value={filters.endDate || ''}
+                onChange={(e) => setFilters(prev => ({ ...prev, endDate: e.target.value }))}
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-1 xl:justify-end xl:flex-nowrap">
             <Button theme="primary" icon={<Search size={16} />} loading={outbound.loading} onClick={handleSearch}>查询</Button>
             <Button variant="outline" icon={<RotateCcw size={16} />} onClick={handleReset}>重置</Button>
+            <Button variant="text" theme="primary" onClick={() => setShowMoreFilters(v => !v)}>
+              <span className="inline-flex items-center gap-1">
+                更多筛选{moreFilterCount > 0 ? ` (${moreFilterCount})` : ''}
+                {showMoreFilters ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </span>
+            </Button>
           </div>
         </div>
-      </div>
+
+        {showMoreFilters && (
+          <div className="mt-3 pt-3 border-t border-[#EEF0F2] grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 [&>*]:min-w-0">
+            <div>
+              <label className="block text-xs text-muted mb-1">手机型号</label>
+              <Input
+                placeholder="请输入手机型号"
+                clearable
+                value={filters.model || ''}
+                onChange={(val) => setFilters(prev => ({ ...prev, model: val as string }))}
+                onEnter={handleSearch}
+              />
+            </div>
+          </div>
+        )}
+      </FilterCard>
 
       {/* 表格 */}
-      <div className="glass-card">
-        {outbound.error && <div role="alert" className="p-4 text-sm text-danger">查询失败：{outbound.error}。请重新查询。</div>}
+      <DataTableCard
+        pagination={
+          <>
+            <Button
+              size="small"
+              variant="outline"
+              disabled={outbound.loading || outbound.currentPage <= 1}
+              onClick={() => outbound.changePage(outbound.currentPage - 1)}
+            >
+              上一页
+            </Button>
+            <span className="text-sm tabular-nums text-muted">第 {outbound.currentPage} 页</span>
+            <Button
+              size="small"
+              variant="outline"
+              disabled={outbound.loading || !outbound.hasMore}
+              onClick={() => outbound.changePage(outbound.currentPage + 1)}
+            >
+              下一页
+            </Button>
+            <span className="text-sm tabular-nums text-muted">{paginationTotalText}</span>
+          </>
+        }
+      >
+        {outbound.error && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F5C2C7] bg-[#FFF7F7] px-4 py-2.5 text-sm text-[#AD3040]">
+            <span>查询失败：{outbound.error}</span>
+            <Button size="small" variant="outline" theme="danger" icon={<RotateCw size={14} />} onClick={handleRetry}>
+              重试
+            </Button>
+          </div>
+        )}
         <Table
           key={JSON.stringify([outbound.filters, outbound.currentPage])}
           data={outbound.records}
           columns={columns}
+          size="small"
           loading={outbound.loading}
           empty={outbound.error ? '查询失败，请重试' : '未找到匹配的出库记录'}
           rowKey="_id"
           tableLayout="fixed"
           hover
           stripe
-
+          rowClassName={({ row }: { row: OutboundRecord }) => (row.hasIssue ? 'order-row-unreceived' : '')}
         />
-        <div className="flex justify-center items-center gap-2 py-4 border-t border-gray-100">
-          <Button size="small" variant="outline" disabled={outbound.loading || outbound.currentPage <= 1}
-            onClick={() => outbound.changePage(outbound.currentPage - 1)}>
-            上一页
-          </Button>
-          <span className="text-sm text-gray-500">第 {outbound.currentPage} 页</span>
-          <Button size="small" variant="outline" disabled={outbound.loading || !outbound.hasMore}
-            onClick={() => outbound.changePage(outbound.currentPage + 1)}>
-            下一页
-          </Button>
-          <span className="text-sm text-gray-400">共 {outbound.totalRecords} 条</span>
-        </div>
-      </div>
+      </DataTableCard>
 
-      {/* 详情弹窗 */}
+      {/* 详情抽屉 */}
       <RecordDetail
         visible={detailVisible}
         record={currentRecord}
         type="outbound"
         onClose={() => setDetailVisible(false)}
-        onEdit={currentRecord?.outboundStatus === 'cancelled' ? undefined : handleEdit}
-        onDelete={currentRecord?.outboundStatus === 'completed' || currentRecord?.trackingNumber || currentRecord?.source === 'order' || currentRecord?.orderIds?.length || currentRecord?.sfExpressOrderRecordId || currentRecord?.outboundStatus === 'cancelled'
-          ? undefined : () => setDeleteConfirmVisible(true)}
+        onEdit={allowEdit ? handleEdit : undefined}
+        onDelete={allowDelete ? () => setDeleteConfirmVisible(true) : undefined}
       />
 
       {/* 编辑弹窗 */}
@@ -252,12 +402,13 @@ export function OutboundList() {
 
       {/* 删除确认 */}
       <Dialog
+        className="order-form-dialog"
         header="确认删除"
         visible={deleteConfirmVisible}
         onClose={() => setDeleteConfirmVisible(false)}
         onConfirm={handleDelete}
       >
-        <p>确定要删除这条出库记录吗？此操作不可撤销。</p>
+        <p className="text-sm text-ink">确定要删除这条出库记录吗？此操作不可撤销。</p>
       </Dialog>
 
       <RecordExportDialog
@@ -266,6 +417,9 @@ export function OutboundList() {
         exporting={exporting}
         personFilterLabel="收件人"
         initialPersonName={outbound.filters.customerName || ''}
+        initialStartDate={outbound.filters.startDate || ''}
+        initialEndDate={outbound.filters.endDate || ''}
+        extraFilterSummary={exportExtraSummary}
         onClose={() => setExportVisible(false)}
         onExport={handleExport}
       />

@@ -324,6 +324,11 @@
       "runtime": "Nodejs18.15",
       "timeout": 120,
       "memorySize": 512
+    },
+    {
+      "name": "getRecordHistory",
+      "handler": "index.main",
+      "runtime": "Nodejs16.13"
     }
   ],
   "framework": {
