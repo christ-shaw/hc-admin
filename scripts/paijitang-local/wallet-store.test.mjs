@@ -156,3 +156,32 @@ test('历史文件的实测余额按采集日保存，完整无流水日可跨�
   await upload([['2026-02-02',80,-80]],'2026-02-06T02:00:00.000Z');
   assert.ok((await month('2026-01')).every(d=>d.close===undefined));
 });
+
+test('采购按公司和入账日筛型号，次日补扣可查，重叠采集不重复，余额角色不可读',async()=>{
+  const {call,role}=harness();
+  const start='2026-01-31',end='2026-02-01';
+  const rows=[start,end].map(day=>({...days[0],day}));
+  const item={day:end,time:end+' 00:01:00',purchaseDate:start+' 23:58:00',type:'交易',
+    name:'苹果 iPhone 15 Pro 256GB',product:'001',imei:'0123',price:-20000,service:-100,net:-20100};
+  async function save(company,entries,items,capturedAt,fromFile){
+    const last=entries.at(-1).day;
+    const report={source:'transactionBill',days:entries,orders:[{id:'OD1',items}],unmatched:[],
+      ...(fromFile && {statementFile:{start:entries[0].day,end:last,sha256:'a'.repeat(64)}})};
+    const saved=await call({view:'movement',action:'sync',company,reportDay:last,capturedAt,packed:gzipSync(JSON.stringify(report)).toString('base64')});
+    assert.ok(saved.success,saved.errMsg);
+  }
+  await save('甲',rows,[{...item,day:start},{...item,product:'obsolete'}],'2026-02-01T02:00:00.000Z',false);
+  await save('乙',rows,[item],'2026-02-02T01:00:00.000Z',true);
+  await save('甲',rows.slice(1),[item,{...item,type:'退款',net:20100},{...item,name:'iPhone 16'}],'2026-02-02T02:00:00.000Z',true);
+  const query={view:'movement',action:'purchases',company:'甲',model:'ＩＰｈｏｎｅ15pro',start,end};
+  const result=await call(query);
+  assert.equal(result.total,3);
+  assert.equal(result.coveredDays,2);
+  assert.deepEqual(result.records.map(r=>r.product),['001','001','001']);
+  assert.equal((await call({...query,start:end})).total,2);
+  assert.equal((await call({...query,company:'乙'})).total,1);
+  assert.equal((await call({...query,start:'2026-02-30'})).success,false);
+  role.pagePermissions=['/paijitang/balance'];
+  assert.equal((await call(query)).success,false);
+  assert.equal((await call({...query,view:'balance'})).success,false);
+});

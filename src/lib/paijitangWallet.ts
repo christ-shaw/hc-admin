@@ -16,12 +16,21 @@ interface Order {id:string; items:Item[]; shipping:Shipping[]; net:number}
 export interface Movement {statementFile?:{start:string;end:string;sha256:string}; source?:string; orderError?:string; yesterdayPurchases:{orders:number;units:number;lateDebits:number;unknown:number}; days:WalletDay[]; orders:Order[]; unmatched:Shipping[]; stable:boolean; totalClose:number|null; buyerClose?:number|null}
 export interface WalletSnapshot {company:string; capturedAt?:string; reportDay?:string; balance:Balance|null; movement?:Movement}
 export interface CalendarDay { day:string; net?:number; direction?:number; balance?:Balance; close?:number; reportDay?:string; reportId?:string }
+export interface PurchaseQuery {company:string; start:string; end:string; model:string}
+export interface PurchaseResult {
+  records:(Item & {orderId:string})[]; total:number; page:number; pageSize:number; coveredDays:number; rangeDays:number;
+}
 interface Result {days?:CalendarDay[]; success:boolean; errMsg?:string; companies?:string[]; snapshot?:(WalletSnapshot & {packed?:string})|null}
 
 export function shanghaiDay() { return new Date(Date.now()+8*3600000).toISOString().slice(0,10); }
 async function request(view:WalletView, action:string, input:Record<string,unknown> = {}) {
   const result = await callFunction<Result>('managePaijitangWallet',{view,action,...input});
   if (!result?.success) throw Error(result?.errMsg || '拍机堂钱包读取失败');
+  return result;
+}
+export async function searchWalletPurchases(query:PurchaseQuery, page:number) {
+  const result = await callFunction<PurchaseResult & Result>('managePaijitangWallet',{view:'movement',action:'purchases',...query,page});
+  if (!result?.success) throw Error(result?.errMsg || '采购记录查询失败');
   return result;
 }
 export async function listWalletCompanies(view:WalletView) {

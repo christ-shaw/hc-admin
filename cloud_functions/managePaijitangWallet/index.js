@@ -130,6 +130,69 @@ async function readPacked(row) {
   return documents.map(r => r.data.part).join('');
 }
 
+async function unpack(row) {
+  const bytes = Buffer.from(await readPacked(row), 'base64');
+  return JSON.parse(gunzipSync(bytes, {maxOutputLength:48*1024*1024}).toString('utf8'));
+}
+
+function validDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+}
+
+function modelKey(name) {
+  return name.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+}
+
+async function searchPurchases({company:inputCompany, start, end, model, page=1}) {
+  const company = checkedCompany(inputCompany);
+  if (!validDate(start) || !validDate(end) || start > end || end > dayAt(Date.now())) throw Error('请选择有效的入账日期区间');
+  if (typeof model !== 'string' || !model.trim() || model.length > 160) throw Error('请输入手机型号');
+  if (!Number.isSafeInteger(page) || page < 1) throw Error('页码无效');
+  const keyword = modelKey(model);
+  const shift = (day,n) => dayAt(Date.parse(day) + n*86400000);
+  const selected = new Map();
+  // Each settlement day belongs to just one complete report, even after re-imports.
+  const filters = [
+    {kind:'snapshot', withMovement:true, company, day:db.command.gte(start).and(db.command.lte(shift(end,1)))},
+    {kind:'statementRange', company, startDay:db.command.lte(end), day:db.command.gte(start)},
+  ];
+  for (const filter of filters) {
+    for (let skip=0;;skip+=100) {
+      const {data} = await wallets.where(filter).orderBy('_id','asc').skip(skip).limit(100).get();
+      for (const row of data) {
+        const first = row.startDay || shift(row.day,-1);
+        const nets = row.netByDay || (await unpack(row)).days.map(statementNet);
+        for (let index=0; index<nets.length; index++) {
+          const day = shift(first,index);
+          if (!Number.isSafeInteger(nets[index]) || day < start || day > end) continue;
+          const prior = selected.get(day);
+          if (!prior || row.capturedAt >= prior.capturedAt) selected.set(day,row);
+        }
+      }
+      if (data.length < 100) break;
+    }
+  }
+  const records = [];
+  for (const row of new Set(selected.values())) {
+    const report = await unpack(row);
+    for (const order of report.orders) {
+      for (const item of order.items) {
+        if (selected.get(item.day) !== row || !modelKey(String(item.name || '')).includes(keyword)) continue;
+        records.push({orderId:order.id, day:item.day, time:item.time, purchaseDate:item.purchaseDate,
+          name:item.name, product:item.product, imei:item.imei, type:item.type,
+          price:item.price, service:item.service, net:item.net});
+      }
+    }
+  }
+  records.sort((a,b)=>b.day.localeCompare(a.day) || String(b.time || '').localeCompare(String(a.time || '')) ||
+    String(a.orderId).localeCompare(String(b.orderId)) || String(a.product).localeCompare(String(b.product)));
+  const pageSize = 50;
+  const currentPage = Math.min(page, Math.max(1,Math.ceil(records.length/pageSize)));
+  return {records:records.slice((currentPage-1)*pageSize,currentPage*pageSize), total:records.length,
+    page:currentPage,pageSize,coveredDays:selected.size,rangeDays:1+(Date.parse(end)-Date.parse(start))/86400000};
+}
+
 async function monthDays(company, month, showMovement) {
   if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw Error('请选择有效月份');
   const start = month + '-01';
@@ -275,6 +338,10 @@ exports.main = async event => {
         return result.data.length ? fileHash : null;
       }));
       return {success:true,company,hashes:matches.filter(Boolean)};
+    }
+    if (action === 'purchases') {
+      if (view !== 'movement') throw Error('当前角色无权查询采购明细');
+      return {success:true, ...await searchPurchases(event)};
     }
     if (action === 'month') return {success:true,days:await monthDays(checkedCompany(event.company),event.month,view==='movement')};
     if (action !== 'get') throw Error('未知操作');

@@ -163,6 +163,9 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
       return pagePermissions.includes('/stats');
     }
     // 采购页沿用订单域权限作为存量角色的兼容回退；新角色可单独配置 /purchases。
+    if (normalizedPath === '/paijitang/purchases') {
+      return actionPermissions.includes('*') || pagePermissions.includes('/paijitang/movement');
+    }
     if (normalizedPath === '/paijitang/movement') {
       return actionPermissions.includes('*') || pagePermissions.includes('/paijitang/movement') || pagePermissions.includes('/paijitang/balance');
     }

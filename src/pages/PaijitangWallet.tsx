@@ -95,6 +95,8 @@ export function PaijitangWallet() {
   const loadingCalendar = company ? calendar?.key !== calendarKey && !error : !companies && !companyError;
   const entries = calendar?.key===calendarKey ? calendar.days : [];
   const entry = entries.find(row=>row.day===day);
+  const latestBalanceDay = entries.reduce((latest, row) =>
+    (row.balance || row.close !== undefined) && row.day > latest ? row.day : latest, '');
   const reportDay = mayReadMovement ? entry?.reportDay : undefined;
   const reportId=entry?.reportId;
   const detailKey = JSON.stringify([company,reportDay,reportId,version]);
@@ -200,7 +202,12 @@ export function PaijitangWallet() {
     <section aria-label="所选日期明细" aria-live="polite" className="space-y-3">
       <h3 className="text-lg font-semibold">{day} <span className="ml-2 text-sm font-normal text-slate-500">{company}</span></h3>
       {canUpload && company && day<shanghaiDay() && <button className="text-sm text-blue-700 underline" disabled={syncing} onClick={()=>sync(day)}>补采所选日及次日账单</button>}
-      {loadingCalendar ? <p>正在读取月度余额…</p> : !entry ? <p className={panel}>该日暂无同步记录。</p> : <>
+      {loadingCalendar ? <p>正在读取月度余额…</p> : !entry ? <div className={panel}>
+        <p>该日暂无同步记录。</p>
+        {latestBalanceDay && <button className="mt-2 text-sm text-blue-700 underline" onClick={()=>setDay(latestBalanceDay)}>
+          查看本月最近余额（{latestBalanceDay}）
+        </button>}
+      </div> : <>
         <div className="grid gap-3 sm:grid-cols-3">
           <Metric label={entry.close!==undefined?'日终余额（推算）':'采集时余额'}
             value={entry.close!==undefined ? yuan(entry.close) : entry.balance ? money.format(Number(entry.balance.amounts.总资金)) : '待核实'}/>

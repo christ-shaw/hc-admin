@@ -45,6 +45,7 @@ const Orders = lazyNamed(() => import('../pages/Orders'), 'Orders');
 const Customers = lazyNamed(() => import('../pages/Customers'), 'Customers');
 const SfExpress = lazyNamed(() => import('../pages/SfShippingWorkspace'), 'SfShippingWorkspace');
 const Purchases = lazyNamed(() => import('../pages/Purchases'), 'Purchases');
+const PaijitangPurchases = lazyNamed(() => import('../pages/PaijitangPurchases'), 'PaijitangPurchases');
 const PaijitangWallet = lazyNamed(() => import('../pages/PaijitangWallet'), 'PaijitangWallet');
 const Invoices = lazyNamed(() => import('../pages/Invoices'), 'Invoices');
 const Companies = lazyNamed(() => import('../pages/Companies'), 'Companies');
@@ -63,7 +64,8 @@ export const appRoutes: AppRouteMeta[] = [
   { path: '/orders', label: '订单管理', Icon: ShoppingCart, Component: Orders, closable: true },
   { path: '/customers', label: '客户管理', Icon: UsersRound, Component: Customers, closable: true },
   { path: '/sf-express', label: '顺丰快递', Icon: Truck, Component: SfExpress, closable: true },
-  { path: '/paijitang/movement', label: '账户余额', Icon: Wallet, Component: PaijitangWallet, closable: true },
+  { path: '/paijitang/purchases', label: '采购记录查询', Icon: ClipboardList, Component: PaijitangPurchases, closable: true },
+  { path: '/paijitang/movement', label: '钱包余额', Icon: Wallet, Component: PaijitangWallet, closable: true },
   { path: '/purchases', label: '采购管理', Icon: ClipboardList, Component: Purchases, closable: true },
   { path: '/invoices', label: '开票管理', Icon: FileText, Component: Invoices, closable: true },
   { path: '/companies', label: '公司信息', Icon: Building2, Component: Companies, closable: true },
@@ -85,7 +87,8 @@ export const appNavigation = [
   { label: '工作台', children: [route('/')] },
   { label: '订单履约', children: [route('/orders'), route('/customers'), route('/sf-express')] },
   { label: '仓储库存', children: [route('/inbound'), route('/outbound'), route('/inventory'), route('/models')] },
-  { label: '采购资金', children: [route('/purchases'), route('/paijitang/movement')] },
+  { label: '采购', children: [route('/purchases')] },
+  { label: '拍机堂', children: [route('/paijitang/movement'), route('/paijitang/purchases')] },
   { label: '财务发票', children: [route('/invoices'), route('/companies')] },
   { label: '数据与系统', children: [route('/stats/reconciliation'), route('/stats/trends'), route('/stats/models'), route('/logs'), route('/settings')] },
 ];
