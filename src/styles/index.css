@@ -126,3 +126,20 @@
     @apply inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-white px-3 text-sm text-muted hover:border-primary hover:text-primary;
   }
 }
+
+.ui-login {
+  background: radial-gradient(ellipse at 20% 10%, #e9efff, transparent 46%),
+              radial-gradient(ellipse at 90% 92%, #e0f5f6, transparent 44%), #f5f6f8;
+}
+.ui-login input {
+  @apply h-11 w-full rounded-lg border border-gray-300 pl-3 text-sm text-ink;
+}
+.ui-login :focus-visible, .workspace-tabs-scroll button:focus-visible {
+  outline: 2px solid #0052d9;
+  outline-offset: 2px;
+}
+.ui-login input::placeholder, .order-filter-panel input::placeholder,
+.ui-redesign input::placeholder, .ui-redesign textarea::placeholder {
+  color: #697386;
+  opacity: 1;
+}

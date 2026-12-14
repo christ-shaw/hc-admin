@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Table, Button, Input, Dialog, MessagePlugin, Textarea } from 'tdesign-react';
 import { ClipboardPaste, Plus, Sparkles } from 'lucide-react';
 import { CompanyTemplate } from '../types';
+import { PageHeader } from '../components/ui/PageHeader';
+import { DataTableCard } from '../components/ui/TableCards';
+import { usePermission } from '../contexts/PermissionContext';
 import { useTabDirty } from '../contexts/TabWorkspaceContext';
 import { useCompanies } from '../hooks/useCompanies';
 import { parseCompanyInfo } from '../lib/cloudbase';
@@ -19,6 +22,7 @@ const EMPTY_COMPANY: Omit<CompanyTemplate, '_id' | 'createTime'> = {
 
 export function Companies() {
   const companies = useCompanies();
+  const mayWrite = usePermission().can('companies:write');
 
   const [addVisible, setAddVisible] = useState(false);
   const [addForm, setAddForm] = useState<Omit<CompanyTemplate, '_id' | 'createTime'>>(EMPTY_COMPANY);
@@ -34,12 +38,13 @@ export function Companies() {
   const [readingClipboard, setReadingClipboard] = useState(false);
   const [parsing, setParsing] = useState(false);
   const editInitialRef = useRef('');
-  useTabDirty(
-    (addVisible && JSON.stringify(addForm) !== JSON.stringify(EMPTY_COMPANY))
-      || (editVisible && JSON.stringify(editForm) !== editInitialRef.current)
-      || (importVisible && !!importText.trim()),
-    '公司信息',
-  );
+  const addChanged = addVisible && JSON.stringify(addForm) !== JSON.stringify(EMPTY_COMPANY);
+  const editChanged = editVisible && JSON.stringify(editForm) !== editInitialRef.current;
+  const importChanged = importVisible && !!importText.trim();
+  useTabDirty(addChanged || editChanged || importChanged, '公司信息');
+  const closeForm = (changed: boolean, close: (value: boolean) => void) => {
+    if (!saving && !parsing && (!changed || window.confirm('放弃尚未保存的公司信息？'))) close(false);
+  };
 
   useEffect(() => {
     companies.fetchRecords(null);
@@ -122,6 +127,7 @@ export function Companies() {
   };
 
   const handleAddSave = async () => {
+    if (!mayWrite || saving || deleting) return;
     if (!addForm.companyName.trim()) {
       MessagePlugin.warning('请填写单位名称');
       return;
@@ -130,7 +136,7 @@ export function Companies() {
     try {
       const result = await companies.addCompany(addForm);
       if (result.success) {
-        MessagePlugin.success('新增公司模版成功');
+        MessagePlugin.success('新增公司模板成功');
         setAddVisible(false);
       } else {
         MessagePlugin.error('新增失败: ' + (result.errMsg || '未知错误'));
@@ -160,6 +166,7 @@ export function Companies() {
   };
 
   const handleEditSave = async () => {
+    if (!mayWrite || saving || deleting) return;
     if (!editForm.companyName.trim()) {
       MessagePlugin.warning('请填写单位名称');
       return;
@@ -187,6 +194,7 @@ export function Companies() {
   };
 
   const handleDeleteExec = async () => {
+    if (!mayWrite || saving || deleting) return;
     if (!deleteTarget) return;
     setDeleting(true);
     try {
@@ -231,38 +239,27 @@ export function Companies() {
   ];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">公司模版</h1>
-          <p className="text-gray-500 mt-1">管理开票公司信息模版，新建发票时可快速选择</p>
-        </div>
-        <div className="flex gap-2">
+    <div className="ui-redesign min-w-0 space-y-4 tabular-nums">
+      <PageHeader title="公司信息" summary={companies.loading ? '正在查询公司模板…' : companies.failed ? '公司信息查询失败'
+        : `共 ${companies.totalRecords} 个开票公司模板，新建发票时可快速选择`}>
+        {mayWrite && <>
           <Button variant="outline" icon={<ClipboardPaste size={16} />} loading={readingClipboard} onClick={handleReadClipboard}>
             粘贴识别
           </Button>
           <Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
             新增公司
           </Button>
-        </div>
-      </div>
-
-      {/* 表格 */}
-      <div className="glass-card">
-        <Table
-          data={displayRecords}
-          columns={columns}
-          loading={companies.loading}
-          rowKey="_id"
-          tableLayout="fixed"
-          hover
-          stripe
-        />
-        <div className="flex items-center justify-center gap-2 border-t border-gray-100 py-4">
+        </>}
+      </PageHeader>
+      {companies.failed && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+        {companies.failed.message} {companies.loaded && `仍显示上次结果，第 ${companies.currentPage} 页，共 ${companies.totalRecords} 条`}
+        <Button className="ml-3" variant="outline" loading={companies.loading} onClick={() => void companies.retry()}>重试</Button>
+      </div>}
+      {companies.loaded && <DataTableCard pagination={<>
           <Button
             size="small"
             variant="outline"
-            disabled={companies.currentPage <= 1}
+            disabled={companies.currentPage <= 1 || companies.loading || !!companies.failed}
             onClick={handlePrevPage}
           >
             上一页
@@ -271,24 +268,26 @@ export function Companies() {
           <Button
             size="small"
             variant="outline"
-            disabled={!canGoNextPage || companies.loading}
+            disabled={!canGoNextPage || companies.loading || !!companies.failed}
             onClick={handleNextPage}
           >
             下一页
           </Button>
-          <span className="text-sm text-gray-400">共 {companies.totalRecords} 条</span>
-        </div>
-      </div>
+          <span className="text-sm text-muted">共 {companies.totalRecords} 条</span>
+        </>}>
+        <Table size="small" data={displayRecords} columns={mayWrite ? columns : columns.filter(c => c.colKey !== 'op')}
+          loading={companies.loading} rowKey="_id" tableLayout="fixed" hover stripe />
+      </DataTableCard>}
 
       {/* 新增弹窗 */}
-      <Dialog
-        header="新增公司模版"
+      <Dialog className="order-form-dialog"
+        header="新增公司模板"
         visible={addVisible}
-        onClose={() => setAddVisible(false)}
+        onClose={() => closeForm(addChanged, setAddVisible)}
         width="600px"
         footer={
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setAddVisible(false)}>取消</Button>
+            <Button onClick={() => closeForm(addChanged, setAddVisible)}>取消</Button>
             <Button theme="primary" loading={saving} onClick={handleAddSave}>保存</Button>
           </div>
         }
@@ -297,14 +296,14 @@ export function Companies() {
       </Dialog>
 
       {/* 编辑弹窗 */}
-      <Dialog
-        header="编辑公司模版"
+      <Dialog className="order-form-dialog"
+        header="编辑公司模板"
         visible={editVisible}
-        onClose={() => setEditVisible(false)}
+        onClose={() => closeForm(editChanged, setEditVisible)}
         width="600px"
         footer={
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setEditVisible(false)}>取消</Button>
+            <Button onClick={() => closeForm(editChanged, setEditVisible)}>取消</Button>
             <Button theme="primary" loading={saving} onClick={handleEditSave}>保存</Button>
           </div>
         }
@@ -313,14 +312,14 @@ export function Companies() {
       </Dialog>
 
       {/* 粘贴导入确认 */}
-      <Dialog
+      <Dialog className="order-form-dialog"
         header="确认导入内容"
         visible={importVisible}
-        onClose={() => { if (!parsing) setImportVisible(false); }}
+        onClose={() => closeForm(importChanged, setImportVisible)}
         width="640px"
         footer={
           <div className="flex justify-end gap-2">
-            <Button disabled={parsing} onClick={() => setImportVisible(false)}>取消</Button>
+            <Button disabled={parsing} onClick={() => closeForm(importChanged, setImportVisible)}>取消</Button>
             <Button theme="primary" icon={<Sparkles size={16} />} loading={parsing} onClick={handleAnalyzeImport}>
               确认并识别
             </Button>
@@ -340,7 +339,7 @@ export function Companies() {
       </Dialog>
 
       {/* 删除确认 */}
-      <Dialog
+      <Dialog className="order-form-dialog"
         header="确认删除"
         visible={deleteConfirmVisible}
         onClose={() => { setDeleteConfirmVisible(false); setDeleteTarget(null); }}

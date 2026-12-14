@@ -81,7 +81,7 @@ export function BulkCustomerArchive({ groups, onClose, onSaved }: {
   const results = entries.flatMap(entry => entry.progress?.results || []);
   const conflicts = results.filter(row => row.status === 'conflict').length;
   const accepted = results.filter(row => row.status === 'accepted').length;
-  return <Dialog header="批量建档归档" visible width="1000px" top="3vh" closeOnOverlayClick={false}
+  return <Dialog header="批量建档归档" visible className="order-form-dialog" width="min(1000px, 94vw)" top="3vh" closeOnOverlayClick={false}
     onClose={() => { if (!busy) onClose(); }} footer={<div className="flex flex-wrap items-center justify-between gap-3">
       <span className="text-sm">待提交 {runnable.length} 组 / {runnable.reduce((sum, entry) => sum + entry.members.length, 0)} 条，需核对 {review.length} 组</span>
       <div className="flex gap-2"><Button disabled={busy} onClick={onClose}>关闭</Button>

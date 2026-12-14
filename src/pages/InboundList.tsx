@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { usePermission } from '../contexts/PermissionContext';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Table, Button, Input, Select, MessagePlugin, Dialog } from 'tdesign-react';
 import { Search, RotateCcw, FileDown, ChevronDown, ChevronUp, RotateCw } from 'lucide-react';
 import { InboundRecord, InboundFilters } from '../types';
@@ -20,6 +21,13 @@ import { StatusPill } from '../components/ui/StatusPill';
 export function InboundList() {
   const inbound = useInbound();
   const logs = useLogs();
+  const { can, canAccessPage } = usePermission();
+  // 与 updateRecord 和 deleteInboundRecord 的 Web 端页面权限回退保持一致。
+  const canEditRecord = can('inbound:update') || canAccessPage('/inbound');
+  const canDeleteRecord = can('inbound:delete') || canAccessPage('/inbound');
+  const deletingRef = useRef(false);
+  const exportingRef = useRef(false);
+  const [deleting, setDeleting] = useState(false);
   const { notifyRecordChange } = useStorage();
   const dictionaries = useDictionaries();
   const channelTypeOptions = dictionaries.getOptions(DICT_CODES.channelType, { label: '全部', value: '' });
@@ -64,6 +72,8 @@ export function InboundList() {
   };
 
   const handleExport = async (startDate: string, endDate: string, personName: string) => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
     setExporting(true);
     try {
       const exportFilters: InboundFilters = {
@@ -89,6 +99,7 @@ export function InboundList() {
     } catch (err) {
       MessagePlugin.error('导出失败: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
+      exportingRef.current = false;
       setExporting(false);
     }
   };
@@ -109,13 +120,15 @@ export function InboundList() {
       const operator = await getCurrentOperatorName();
       const logResult = await logs.saveOperationLog('update', 'inbound', recordId, updateData.customerName as string, operator);
       await notifyRecordChange('update', 'inbound', { ...currentRecord, ...updateData } as Record<string, unknown>, logResult?._id);
-      inbound.fetchRecords(null, inbound.filters);
+      inbound.changePage(inbound.currentPage);
     }
     return success;
   };
 
   const handleDelete = async () => {
-    if (!currentRecord) return;
+    if (!currentRecord || deletingRef.current || !canDeleteRecord) return;
+    deletingRef.current = true;
+    setDeleting(true);
     try {
       const success = await inbound.deleteRecord(currentRecord._id);
       if (success) {
@@ -125,12 +138,15 @@ export function InboundList() {
         MessagePlugin.success('删除成功');
         setDeleteConfirmVisible(false);
         setDetailVisible(false);
-        inbound.fetchRecords(null, inbound.filters);
+        void inbound.changePage(inbound.records.length <= 1 ? Math.max(1, inbound.currentPage - 1) : inbound.currentPage);
       } else {
         MessagePlugin.error('删除失败');
       }
     } catch (err) {
       MessagePlugin.error('删除失败: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
     }
   };
 
@@ -360,8 +376,8 @@ export function InboundList() {
         record={currentRecord}
         type="inbound"
         onClose={() => setDetailVisible(false)}
-        onEdit={handleEdit}
-        onDelete={() => setDeleteConfirmVisible(true)}
+        onEdit={canEditRecord ? handleEdit : undefined}
+        onDelete={canDeleteRecord ? () => setDeleteConfirmVisible(true) : undefined}
       />
 
       {/* 编辑弹窗 */}
@@ -379,10 +395,17 @@ export function InboundList() {
         className="order-form-dialog"
         header="确认删除"
         visible={deleteConfirmVisible}
-        onClose={() => setDeleteConfirmVisible(false)}
+        confirmBtn={{ content: '确认删除', theme: 'danger', loading: deleting }}
+        cancelBtn={{ content: '取消', disabled: deleting }}
+        closeOnEscKeydown={!deleting}
+        closeOnOverlayClick={!deleting}
+        onClose={() => { if (!deletingRef.current) setDeleteConfirmVisible(false); }}
         onConfirm={handleDelete}
       >
-        <p className="text-sm text-ink">确定要删除这条入库记录吗？此操作不可撤销。</p>
+        <p className="text-sm text-ink">确认删除以下入库记录？此操作不可撤销。</p>
+        {currentRecord && <p className="mt-3 break-all rounded-lg bg-gray-50 p-3 text-sm tabular-nums text-ink">
+          {currentRecord.customerName || '姓名未填写'} · {currentRecord.inboundDate} · {currentRecord.trackingNumber || currentRecord._id}
+        </p>}
       </Dialog>
 
       <RecordExportDialog

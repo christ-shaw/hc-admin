@@ -4,43 +4,8 @@ import { Upload, RotateCcw, Download, Trash2, FileSpreadsheet, Search } from 'lu
 import * as XLSX from 'xlsx';
 import { PageHeader } from '../components/ui/PageHeader';
 
-/** 库存条目 */
-export interface InventoryItem {
-  _id: string;
-  productCode: string;   // 货品编号
-  productName: string;   // 货品名称
-  specification: string; // 规格
-  originalStock: number; // 原始库存
-  currentStock: number;  // 现有库存
-}
-
-type WarehouseTabKey = 'semiFinished' | 'finished' | 'repair';
-
-/** 工作表名称映射 */
-const SHEET_TAB_MAP: Record<string, WarehouseTabKey> = {
-  '半成品库存': 'semiFinished',
-  '成品库存': 'finished',
-  '维修仓': 'repair',
-};
-
-const SHEET_NAMES = Object.keys(SHEET_TAB_MAP);
-
-const TAB_NAME_MAP: Record<WarehouseTabKey, string> = {
-  semiFinished: '半成品库存',
-  finished: '成品库存',
-  repair: '维修仓',
-};
-
-const TAB_KEYS: WarehouseTabKey[] = ['semiFinished', 'finished', 'repair'];
-
-/** 列名映射 */
-const COLUMN_MAP: Record<string, keyof Omit<InventoryItem, '_id'>> = {
-  '货品编号': 'productCode',
-  '货品名称': 'productName',
-  '规格': 'specification',
-  '原始库存': 'originalStock',
-  '现有库存': 'currentStock',
-};
+import { readInventory, TAB_KEYS, TAB_NAME_MAP, type WarehouseTabKey, type InventoryItem } from '../utils/inventoryWorkbook';
+export type { InventoryItem } from '../utils/inventoryWorkbook';
 
 export function Inventory() {
   const [inventoryData, setInventoryData] = useState<Record<WarehouseTabKey, InventoryItem[]>>({
@@ -53,93 +18,33 @@ export function Inventory() {
   const [fileName, setFileName] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  /** 解析 Excel 文件：先完成解析，成功后再同时更新文件名与三仓数据 */
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const request = useRef(0);
+  const [reading, setReading] = useState(false);
+  const [error, setError] = useState('');
+  const [present, setPresent] = useState<WarehouseTabKey[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
     if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const data = evt.target?.result;
-        if (!data) {
-          throw new Error('读取文件内容为空');
-        }
-        const workbook = XLSX.read(data, { type: 'array' });
-
-        const matchedSheets = SHEET_NAMES.filter(sheetName => Boolean(workbook.Sheets[sheetName]));
-        if (matchedSheets.length === 0) {
-          MessagePlugin.error('解析失败：未找到「半成品库存」「成品库存」「维修仓」任一工作表');
-          return;
-        }
-
-        const newInventoryData: Record<WarehouseTabKey, InventoryItem[]> = {
-          semiFinished: [],
-          finished: [],
-          repair: [],
-        };
-
-        for (const sheetName of SHEET_NAMES) {
-          const worksheet = workbook.Sheets[sheetName];
-          if (!worksheet) {
-            MessagePlugin.warning(`未找到工作表「${sheetName}」`);
-            continue;
-          }
-
-          const jsonData = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet);
-          const tabKey = SHEET_TAB_MAP[sheetName];
-
-          const items: InventoryItem[] = jsonData
-            .map((row, index) => {
-              const item: InventoryItem = {
-                _id: `${tabKey}-${index}`,
-                productCode: '',
-                productName: '',
-                specification: '',
-                originalStock: 0,
-                currentStock: 0,
-              };
-
-              for (const [cnName, enKey] of Object.entries(COLUMN_MAP)) {
-                const value = row[cnName];
-                if (value !== undefined && value !== null) {
-                  if (enKey === 'originalStock' || enKey === 'currentStock') {
-                    item[enKey] = Number(value) || 0;
-                  } else {
-                    item[enKey] = String(value).trim();
-                  }
-                }
-              }
-
-              return item;
-            })
-            .filter(item => item.productCode || item.productName);
-
-          newInventoryData[tabKey] = items;
-        }
-
-        const totalItems = TAB_KEYS.reduce((sum, key) => sum + newInventoryData[key].length, 0);
-        if (totalItems === 0) {
-          MessagePlugin.error('解析失败：工作表中没有有效的库存明细行');
-          return;
-        }
-
-        // 解析成功后原子更新文件名与三仓数据
-        setInventoryData(newInventoryData);
-        setFileName(file.name);
-        MessagePlugin.success(`导入成功，共 ${totalItems} 条库存明细`);
-      } catch (err) {
-        console.error('解析 Excel 失败:', err);
-        MessagePlugin.error('解析 Excel 文件失败，请检查文件格式');
-      }
-    };
-    reader.onerror = () => {
-      MessagePlugin.error('读取 Excel 文件失败，请重试');
-    };
-
-    reader.readAsArrayBuffer(file);
-    // 重置 input 以支持重复选择同一文件
-    e.target.value = '';
+    event.target.value = '';
+    const id = ++request.current;
+    setReading(true);
+    setError('');
+    try {
+      const bytes = await file.arrayBuffer();
+      if (id !== request.current) return;
+      const result = readInventory(XLSX.read(bytes, { type: 'array' }));
+      setInventoryData(result.data);
+      setFileName(file.name);
+      setActiveTab(result.first);
+      setPresent(result.present);
+      setWarnings(result.warnings);
+      setKeyword('');
+    } catch (err) {
+      if (id === request.current) setError(err instanceof Error ? err.message : '文件无法读取');
+    } finally {
+      if (id === request.current) setReading(false);
+    }
   };
 
   /** 获取当前 tab 的数据（含关键词实时筛选） */
@@ -175,6 +80,12 @@ export function Inventory() {
 
   /** 清空数据 */
   const handleClear = () => {
+    ++request.current;
+    setReading(false);
+    setError('');
+    setWarnings([]);
+    setPresent([]);
+    setActiveTab('semiFinished');
     setInventoryData({ semiFinished: [], finished: [], repair: [] });
     setFileName('');
     setKeyword('');
@@ -211,7 +122,7 @@ export function Inventory() {
       colKey: 'originalStock', title: '原始库存', width: 110, align: 'right' as const,
       cell: ({ row }: { row: InventoryItem }) => (
         <span className={`tabular-nums ${row.originalStock < 0 ? 'text-[#AD3040] font-medium' : 'text-ink'}`}>
-          {row.originalStock}
+          {row.originalStock}{row.blanks.includes("原始库存") && "（补零）"}
         </span>
       ),
     },
@@ -223,7 +134,9 @@ export function Inventory() {
           : row.currentStock < row.originalStock * 0.2
             ? 'text-[#904507] font-semibold'
             : 'text-ink font-medium';
-        return <span className={`tabular-nums ${cls}`}>{row.currentStock}</span>;
+        const label = row.blanks.includes('现有库存') ? '补零' : row.currentStock < 0 ? '负库存' :
+          row.currentStock === 0 ? '零库存' : row.currentStock < row.originalStock * 0.2 ? '低库存' : '';
+        return <span className={`tabular-nums ${cls}`}>{row.currentStock} {label}</span>;
       },
     },
     {
@@ -237,7 +150,7 @@ export function Inventory() {
     },
   ];
 
-  const headerSummary = totalCount > 0 && fileName
+  const headerSummary = fileName
     ? `当前文件：${fileName} · 库存明细 ${totalCount} 条`
     : '导入 Excel 查看半成品库存、成品库存与维修仓明细';
 
@@ -277,14 +190,25 @@ export function Inventory() {
           className="h-9 rounded-lg"
           icon={<Trash2 size={16} />}
           onClick={handleClear}
-          disabled={totalCount === 0}
+          disabled={!fileName && !reading}
         >
           清空数据
         </Button>
       </PageHeader>
 
+      <div className="text-sm text-muted space-y-2">
+        <p role="status">{reading ? '正在读取文件…' : '文件仅在本页处理，刷新或关闭后需重新导入。'}</p>
+        {error && <p role="alert" className="text-red-800">导入失败，{error}{fileName && '。仍显示上次导入结果。'}</p>}
+        {fileName && <p>已识别 {present.map(key => TAB_NAME_MAP[key]).join('、')}
+          {present.length < TAB_KEYS.length && '。缺少 ' + TAB_KEYS.filter(key => !present.includes(key)).map(key => TAB_NAME_MAP[key]).join('、')}</p>}
+        {!!warnings.length && <details className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
+          <summary className="cursor-pointer">{warnings.length} 个库存单元格为空，已按 0 计入汇总与导出，展开核对位置</summary>
+          <ul className="max-h-40 overflow-auto">{warnings.map(item => <li key={item}>{item}</li>)}</ul>
+        </details>}
+      </div>
+
       {/* 仓库汇总卡片（有数据时显示，支持点击切换仓库） */}
-      {totalCount > 0 && (
+      {fileName && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {warehouseStats.map(({ key, name, rowCount, totalCurrentStock }) => {
             const isActive = activeTab === key;
@@ -309,11 +233,11 @@ export function Inventory() {
                   <div className="min-w-0">
                     <p className={`text-sm font-medium ${isActive ? 'text-primary' : 'text-muted'}`}>{name}</p>
                     <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">
-                      {rowCount}
+                      {present.includes(key) ? rowCount : "—"}
                       <span className="ml-1 text-xs font-normal text-muted">条明细</span>
                     </p>
                     <p className="mt-1 text-xs tabular-nums text-muted">
-                      现有库存合计 <span className="font-semibold text-ink">{totalCurrentStock}</span> 台
+                      {!present.includes(key) ? '未导入' : !rowCount ? '空表' : <>现有库存合计 <span className="font-semibold text-ink">{totalCurrentStock}</span> 台</>}
                     </p>
                   </div>
                   <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconStyle}`}>
@@ -338,6 +262,16 @@ export function Inventory() {
                   type="button"
                   role="tab"
                   aria-selected={isActive}
+                  tabIndex={isActive ? 0 : -1}
+                  onKeyDown={event => {
+                    const index = TAB_KEYS.indexOf(key);
+                    const next = event.key === 'ArrowRight' ? (index + 1) % TAB_KEYS.length
+                      : event.key === 'ArrowLeft' ? (index + TAB_KEYS.length - 1) % TAB_KEYS.length : -1;
+                    if (next < 0) return;
+                    event.preventDefault();
+                    setActiveTab(TAB_KEYS[next]);
+                    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next].focus();
+                  }}
                   onClick={() => setActiveTab(key)}
                   className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors cursor-pointer ${
                     isActive
@@ -349,7 +283,7 @@ export function Inventory() {
                   <span className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${
                     isActive ? 'bg-white/80 text-primary' : 'bg-[#F0F1F3] text-muted'
                   }`}>
-                    {rowCount}
+                    {present.includes(key) ? rowCount : "—"}
                   </span>
                 </button>
               );
@@ -377,7 +311,7 @@ export function Inventory() {
           </div>
         </div>
 
-        {totalCount === 0 ? (
+        {!fileName ? (
           <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
             <div className="w-12 h-12 rounded-2xl bg-[#EBF2FF] text-primary flex items-center justify-center mb-3">
               <FileSpreadsheet size={24} />
@@ -407,10 +341,10 @@ export function Inventory() {
                 tableLayout="fixed"
                 hover
                 stripe
-                empty={keyword.trim() ? '未找到匹配的库存明细' : `${TAB_NAME_MAP[activeTab]}暂无明细`}
+                empty={!present.includes(activeTab) ? '本文件未包含该工作表' : !inventoryData[activeTab].length ? '该工作表没有明细' : keyword.trim() ? '未找到匹配的库存明细' : `${TAB_NAME_MAP[activeTab]}暂无明细`}
               />
             </div>
-            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5 text-xs tabular-nums text-muted">
+            {!!filteredData.length && <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5 text-xs tabular-nums text-muted">
               <span>
                 {TAB_NAME_MAP[activeTab]}：当前显示 <strong className="font-medium text-ink">{filteredData.length}</strong> 条明细
                 {keyword.trim() ? `（筛选自本仓共 ${inventoryData[activeTab].length} 条）` : ''}
@@ -420,7 +354,7 @@ export function Inventory() {
                   {filteredData.reduce((sum, item) => sum + (Number(item.currentStock) || 0), 0)}
                 </strong> 台
               </span>
-            </footer>
+            </footer>}
           </>
         )}
       </section>

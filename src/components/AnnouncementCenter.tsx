@@ -13,6 +13,8 @@ export function AnnouncementCenter() {
   const navigate = useNavigate();
   const { canAccessPage } = usePermission();
   const [announcements, setAnnouncements] = useState<FeatureAnnouncement[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [detailVisible, setDetailVisible] = useState(false);
@@ -32,17 +34,19 @@ export function AnnouncementCenter() {
     let cancelled = false;
     const load = async () => {
       setLoading(true);
+      setFailed(false);
       try {
         const result = await callFunction<ManageAnnouncementsResult>('manageAnnouncements', {
           data: { action: 'listPublished' },
         });
-        if (cancelled || !result.success) return;
+        if (cancelled) return;
+        if (!result?.success) throw new Error('公告加载失败');
         const data = Array.isArray(result.data) ? result.data : [];
         setAnnouncements(data);
         const firstUnread = data.find(item => !item.read);
         if (firstUnread) openDetail(firstUnread, 'auto');
       } catch (error) {
-        console.error('获取新功能通知失败:', error);
+        if (!cancelled) setFailed(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -51,7 +55,7 @@ export function AnnouncementCenter() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const markRead = async (announcement: FeatureAnnouncement) => {
     if (announcement.read) return true;
@@ -102,8 +106,9 @@ export function AnnouncementCenter() {
 
   return (
     <>
+      {failed && <button className="text-sm text-red-700 underline" onClick={() => setAttempt(n => n + 1)}>公告加载失败，重试</button>}
       <button
-        type="button"
+        type="button" disabled={loading || failed}
         onClick={() => setHistoryVisible(true)}
         className="relative inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-600 shadow-sm transition hover:border-primary/40 hover:text-primary"
       >
@@ -125,9 +130,9 @@ export function AnnouncementCenter() {
       >
         <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
           {loading ? (
-            <div className="py-12 text-center text-sm text-gray-400">正在加载通知...</div>
+            <div className="py-12 text-center text-sm text-muted">正在加载通知...</div>
           ) : announcements.length === 0 ? (
-            <div className="py-12 text-center text-sm text-gray-400">暂无新功能通知</div>
+            <div className="py-12 text-center text-sm text-muted">暂无新功能通知</div>
           ) : announcements.map(item => (
             <button
               type="button"
@@ -145,7 +150,7 @@ export function AnnouncementCenter() {
                   {!item.read && <Tag size="small" theme="danger" variant="light">未读</Tag>}
                 </div>
                 <p className="mt-1 line-clamp-2 text-sm text-gray-500">{item.summary || item.content}</p>
-                <p className="mt-2 text-xs text-gray-400">{formatDate(item.publishedAt || null)}</p>
+                <p className="mt-2 text-xs text-muted">{formatDate(item.publishedAt || null)}</p>
               </div>
             </button>
           ))}
@@ -178,7 +183,7 @@ export function AnnouncementCenter() {
                     {current.versionLabel && <Tag theme="primary" variant="light">{current.versionLabel}</Tag>}
                   </div>
                   {current.summary && <p className="mt-2 text-sm leading-6 text-gray-600">{current.summary}</p>}
-                  <p className="mt-2 text-xs text-gray-400">发布于 {formatDate(current.publishedAt || null)}</p>
+                  <p className="mt-2 text-xs text-muted">发布于 {formatDate(current.publishedAt || null)}</p>
                 </div>
               </div>
             </div>
@@ -188,7 +193,7 @@ export function AnnouncementCenter() {
             </div>
 
             <div className="flex items-center justify-between gap-3 border-t border-gray-100 pt-4">
-              <span className="text-xs text-gray-400">
+              <span className="text-xs text-muted">
                 {detailSource === 'auto' && unread.length > 1 ? `还有 ${unread.length - 1} 条未读通知` : ''}
               </span>
               {current.actionPath && canAccessPage(current.actionPath) && (

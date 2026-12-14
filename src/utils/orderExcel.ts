@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { OrderRecord, ProductItem } from '../types';
 import { getBrandLabel, getDictLabel, getProductLabel, ORDER_SOURCE_MAP, ORDER_ATTRIBUTE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, CHANNEL_CATEGORY_MAP, ORDER_STATUS_MAP } from '../data/dict';
-import { getOrderProducts, getOrderPaymentSplits } from './orderProducts';
+import { getOrderProducts, getOrderPaymentSplits, hasOrderAmount } from './orderProducts';
 
 /** 货品级字段（Excel 一行一条货品，其余列为订单公共字段；收款账户在订单级） */
 const PRODUCT_FIELD_KEYS = new Set<keyof OrderRecord>(['brand', 'productName', 'specification', 'quantity', 'unitPrice', 'amount']);
@@ -241,6 +241,11 @@ export function exportOrderExcel(records: OrderRecord[], filename?: string): voi
         if (c.key === 'brand' && typeof val === 'string') return getBrandLabel(val);
         if ((c.key === 'productName' || c.key === 'transferProductName') && typeof val === 'string') return getProductLabel(val);
         if (c.key === 'paymentAccount') return formatOrderPaymentAccount(r);
+        if (c.key === 'amount') {
+          // 旧单转成货品时会默认补零，导出金额需从原记录区分缺失值与实际零元。
+          const amount = Array.isArray(r.products) && r.products.length ? item?.amount : r.amount;
+          return hasOrderAmount(amount) ? Number(amount) : '';
+        }
         if (c.key === 'unitPrice') return formatExportUnitPrice(val);
         const dict = DICT_FIELDS[c.key];
         if (dict && typeof val === 'string' && val) return getDictLabel(dict, val);

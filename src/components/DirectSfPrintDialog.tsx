@@ -95,7 +95,7 @@ export function DirectSfPrintDialog({ record, onClose, onPrinted, onPdfPrint }: 
     } catch (e) { setError((e as Error).message); }
     finally { setWorking(''); }
   }
-  return <Dialog header="直接寄件 · 插件打印" visible width="620px" footer={false} onClose={() => !working && onClose()}>
+  return <Dialog className="order-form-dialog" header="直接寄件 · 插件打印" visible width="620px" footer={false} onClose={() => !working && onClose()}>
     <div className="space-y-4 text-sm">
       <p>运单号：{record.waybillNo}</p>
       <div className="space-y-3">

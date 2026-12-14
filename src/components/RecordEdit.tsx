@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 import { Dialog, Input, Select, Button, MessagePlugin } from 'tdesign-react';
 import { ExternalLink, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { InboundRecord, OutboundRecord } from '../types';
@@ -25,6 +25,8 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
   const dictionaries = useDictionaries();
   const channelTypeOptions = dictionaries.getOptions(DICT_CODES.channelType);
   const [legacyModelOptions, setLegacyModelOptions] = useState<string[]>([]);
+  const session = useRef(0);
+  const draft = useRef(false);
   const [saving, setSaving] = useState(false);
   const [syncingModels, setSyncingModels] = useState(false);
 
@@ -60,7 +62,11 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
   }, [brands, isInbound, legacyModelOptions, phoneModels]);
 
   useEffect(() => {
-    if (record) {
+    ++session.current;
+    draft.current = false;
+    setSyncingModels(false);
+    setSaving(false);
+    if (visible && record) {
       setCustomerName(record.customerName || '');
       setDate(isInbound ? (record as InboundRecord).inboundDate || '' : (record as OutboundRecord).outboundDate || '');
       if (isInbound) {
@@ -70,7 +76,8 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
       setTrackingNumber((isInbound ? (record as InboundRecord).trackingNumber : (record as OutboundRecord).trackingNumber) || '');
       setPhoneModels(record.phoneModels?.map(m => ({ ...m })) || [{ model: '', quantity: 1 }]);
     }
-  }, [record, isInbound]);
+    return () => { ++session.current; };
+  }, [visible, record?._id, isInbound]);
 
   useEffect(() => {
     if (!visible || !record) {
@@ -87,6 +94,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
         || shopName !== ((record as InboundRecord).shopName || '')
       ))
       || (!isOrderLinkedOutbound && JSON.stringify(phoneModels) !== JSON.stringify(initialModels));
+    draft.current = dirty;
     onDirtyChange?.(dirty);
   }, [channelType, customerName, date, isInbound, isOrderLinkedOutbound, onDirtyChange, phoneModels, record, shopName, trackingNumber, visible]);
 
@@ -114,7 +122,14 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
     ));
   };
 
+  const requestClose = () => {
+    if (saving || (draft.current && !window.confirm('放弃本次记录修改？'))) return;
+    onClose();
+  };
+
   const handleSave = async () => {
+    if (saving || syncingModels) return;
+    const id = session.current;
     if (!customerName) { MessagePlugin.warning('请输入客户名称'); return; }
     if (!date) { MessagePlugin.warning('请选择日期'); return; }
     const validModels = phoneModels.filter(m => m.model);
@@ -138,6 +153,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
 
     try {
       const success = await onSave(record!._id, updateData);
+      if (id !== session.current) return;
 
       if (success) {
         onDirtyChange?.(false);
@@ -149,15 +165,17 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
     } catch (err) {
       MessagePlugin.error('保存失败: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
-      setSaving(false);
+      if (id === session.current) setSaving(false);
     }
   };
 
   const handleSyncFromOrders = async () => {
-    if (!onSyncFromOrders || syncingModels) return;
+    if (!onSyncFromOrders || syncingModels || saving) return;
+    const id = session.current;
     setSyncingModels(true);
     try {
       const result = await onSyncFromOrders();
+      if (id !== session.current) return;
       if (!result.success) {
         MessagePlugin.error(result.errMsg || '从订单同步失败');
         return;
@@ -165,9 +183,10 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
       if (result.phoneModels) setPhoneModels(result.phoneModels.map(item => ({ ...item })));
       MessagePlugin.success(result.errMsg || '已从订单同步型号和数量');
     } catch (err) {
+      if (id !== session.current) return;
       MessagePlugin.error('从订单同步失败: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
-      setSyncingModels(false);
+      if (id === session.current) setSyncingModels(false);
     }
   };
 
@@ -176,12 +195,12 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
       className="order-form-dialog"
       header="编辑记录"
       visible={visible}
-      onClose={onClose}
+      onClose={requestClose}
       width="600px"
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button theme="primary" onClick={handleSave} loading={saving}>保存</Button>
+          <Button variant="outline" onClick={requestClose} disabled={saving}>取消</Button>
+          <Button theme="primary" onClick={handleSave} loading={saving} disabled={syncingModels}>保存</Button>
         </div>
       }
     >

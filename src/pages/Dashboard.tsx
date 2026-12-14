@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
@@ -14,7 +14,7 @@ import {
 import { callFunction } from '../lib/cloudbase';
 import { OrderRecord } from '../types';
 import { formatDate } from '../utils/format';
-import { getOrderTotalAmount } from '../utils/orderProducts';
+import { displayOrderAmount } from '../utils/orderProducts';
 import { useDashboardMessages } from '../hooks/useDashboardMessages';
 import { usePermission } from '../contexts/PermissionContext';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -121,26 +121,32 @@ const buildOrderLabel = (order: OrderRecord) => {
 };
 
 const getOwnerName = (order: OrderRecord) => order.salesperson || '-';
-const buildOwnerLabel = (order: OrderRecord) => `责任人 ${getOwnerName(order)}`;
+
 
 export function Dashboard() {
   const navigate = useNavigate();
   const [stats, setStats] = useState<DailyShipmentStats | null>(null);
-  const [dailyStatsLoading, setDailyStatsLoading] = useState(false);
+  const [dailyStatsLoading, setDailyStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState(false);
+  const statRequest = useRef(0);
   const shipmentTrend = stats?.shipmentTrend ?? [];
   const topShippedModels = stats?.topShippedModels ?? [];
   const { status: permissionStatus, can, canAccessPage } = usePermission();
 
   const loadDailyShipmentStats = async () => {
+    const id = ++statRequest.current;
     setDailyStatsLoading(true);
+    setStatsError(false);
     try {
       const result = await callFunction<{ success?: boolean; data?: DailyShipmentStats | null }>('queryDailyShipmentStats');
+      if (id !== statRequest.current) return;
+      if (!result?.success) throw new Error('统计请求失败');
       setStats(result.data ?? null);
     } catch (err) {
       console.error('获取日切发货统计失败:', err);
-      setStats(null);
+      if (id === statRequest.current) setStatsError(true);
     } finally {
-      setDailyStatsLoading(false);
+      if (id === statRequest.current) setDailyStatsLoading(false);
     }
   };
 
@@ -148,7 +154,7 @@ export function Dashboard() {
     loadDailyShipmentStats();
   }, []);
 
-  const statsRangeText = stats?.startDate && stats.endDate ? `统计区间：${stats.startDate} 至 ${stats.endDate}` : '等待每日 0 点日切统计生成';
+  const statsRangeText = dailyStatsLoading ? '正在加载统计…' : statsError && !stats ? '统计加载失败' : stats?.startDate && stats.endDate ? `统计区间：${stats.startDate} 至 ${stats.endDate}` : '等待每日 0 点日切统计生成';
 
   return (
     <div className="space-y-4">
@@ -163,6 +169,10 @@ export function Dashboard() {
         {permissionStatus === 'ready' && canAccessPage('/invoices') && <button className="dashboard-shortcut"
           onClick={() => navigate('/invoices', { state: { invoiceView: 'pending' } })}>待开票处理</button>}
       </PageHeader>
+      {statsError && <div role="alert" className="flex items-center gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+        统计读取失败{stats && `，当前显示 ${stats.statDate || stats.endDate} 的快照`}
+        <button className="underline" onClick={loadDailyShipmentStats}>重试</button>
+      </div>}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {DEFAULT_STATS.map(stat => (
           <button key={stat.title} disabled={!canAccessPage(stat.path)} onClick={() => navigate(stat.path)} className="stat-card text-left enabled:hover:border-primary/40">
@@ -172,13 +182,15 @@ export function Dashboard() {
                 {dailyStatsLoading ? (
                   <div className="mt-3 h-10 w-24 animate-pulse rounded-md bg-gray-100" />
                 ) : (
-                  <p className="text-[26px] font-bold tabular-nums mt-1 text-ink">{stats ? stats[stat.metric] ?? 0 : '—'}</p>
+                  <p className="text-[26px] font-bold tabular-nums mt-1 text-ink">{stats?.[stat.metric] ?? '—'}
+                    <span className="ml-1 text-xs font-normal text-muted">{stat.metric.includes('Phones') ? '台' : '条'}</span></p>
                 )}
               </div>
               <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${stat.bgColor} ${stat.color}`}>
                 {stat.icon}
               </div>
             </div>
+            {canAccessPage(stat.path) && <span className="mt-1 block text-xs text-muted">打开列表 ↗</span>}
           </button>
         ))}
       </div>
@@ -187,12 +199,13 @@ export function Dashboard() {
           <div className="glass-card p-4">
             <div className="mb-4">
               <h2 className="text-lg font-semibold text-gray-800">近 7 日发货统计</h2>
+              <div className="flex gap-4 text-xs text-muted mt-2"><span><span className="text-primary">●</span> 发货数量（条）</span><span><span className="text-[#006747]">●</span> 发货台数（台）</span></div>
               <p className="mt-1 text-sm text-gray-500">{statsRangeText}</p>
             </div>
             {dailyStatsLoading ? (
               <div className="h-72 animate-pulse rounded-lg bg-gray-50" />
             ) : shipmentTrend.length === 0 ? (
-              <div className="flex h-72 items-center justify-center text-sm text-gray-400">暂无日切发货统计数据</div>
+              <div className="flex h-72 items-center justify-center text-sm text-muted">{statsError ? "统计加载失败" : "暂无日切发货统计数据"}</div>
             ) : (
               <ResponsiveContainer width="100%" height={288}>
                 <BarChart data={shipmentTrend}>
@@ -205,6 +218,8 @@ export function Dashboard() {
                 </BarChart>
               </ResponsiveContainer>
             )}
+            {!!shipmentTrend.length && <details className="text-xs text-muted"><summary className="cursor-pointer">查看每日明细</summary>
+              {shipmentTrend.map(item => <p className="mt-1" key={item.date}>{item.date} · {item.发货数量} 条 · {item.发货台数} 台</p>)}</details>}
           </div>
 
           <div className="glass-card p-4">
@@ -215,7 +230,7 @@ export function Dashboard() {
             {dailyStatsLoading ? (
               <div className="h-72 animate-pulse rounded-lg bg-gray-50" />
             ) : topShippedModels.length === 0 ? (
-              <div className="flex h-72 items-center justify-center text-sm text-gray-400">暂无日切发货型号数据</div>
+              <div className="flex h-72 items-center justify-center text-sm text-muted">{statsError ? "统计加载失败" : "暂无日切发货型号数据"}</div>
             ) : (
               <ResponsiveContainer width="100%" height={288}>
                 <BarChart data={topShippedModels} margin={{ top: 8, right: 12, left: 0, bottom: 32 }}>
@@ -236,9 +251,11 @@ export function Dashboard() {
                 </BarChart>
               </ResponsiveContainer>
             )}
+            {!!topShippedModels.length && <details className="text-xs text-muted"><summary className="cursor-pointer">查看型号明细</summary>
+              {topShippedModels.map(item => <p key={item.model} className="mt-1 break-all">{item.model} · {item.发货台数} 台</p>)}</details>}
           </div>
         </div>
-        <aside className="min-w-0 space-y-4">
+        <aside className="order-first min-w-0 space-y-4 xl:order-last">
           {canAccessPage('/orders') && <OrderTasks />}
           <section className="glass-card flex items-center justify-between gap-2 p-4">
             <h2 className="font-semibold text-ink">系统公告</h2>
@@ -259,7 +276,7 @@ function OrderTasks() {
       id: `${order._id}-return`,
       type: 'return',
       title: '归还状态待处理',
-      detail: `${buildOrderLabel(order)} · ${buildOwnerLabel(order)} · ${RETURN_STATUS_LABELS[order.returnStatus || ''] || '未填写归还状态'}`,
+      detail: `${buildOrderLabel(order)} · ${RETURN_STATUS_LABELS[order.returnStatus || ''] || '未填写归还状态'}`,
       owner: getOwnerName(order),
       date: getOrderTime(order),
       orderId: order._id,
@@ -270,7 +287,7 @@ function OrderTasks() {
       id: `${order._id}-payment`,
       type: 'payment',
       title: '订单待收款',
-      detail: `${buildOrderLabel(order)} · ${buildOwnerLabel(order)} · 金额 ¥${getOrderTotalAmount(order)}`,
+      detail: `${buildOrderLabel(order)} · 订单总额 ${displayOrderAmount(order)}`,
       owner: getOwnerName(order),
       date: getOrderTime(order),
       orderId: order._id,
@@ -286,6 +303,7 @@ function OrderTasks() {
     { key: 'return', label: '退货', count: summary?.unreturned.total },
     { key: 'payment', label: '未收款', count: summary?.unreceived.total },
   ] as const;
+  const total = categories.find(item => item.key === category)?.count;
   return (
     <div className="glass-card overflow-hidden">
       <div className="border-b border-gray-100 p-4">
@@ -310,6 +328,7 @@ function OrderTasks() {
         </div>
       </div>
 
+      {total != null && <p className="px-4 pt-3 text-xs leading-5 text-muted">共 {total} 项{total > messages.length && `，展示最近 ${messages.length} 项`}。同单可有多项提醒，历史订单筛选范围可能不同。</p>}
       {messagesError && (
         <div role="alert" className="px-4 pt-3 text-sm text-red-600">
           {messagesError}{summary ? '（当前显示上次结果）' : ''}
@@ -317,11 +336,11 @@ function OrderTasks() {
       )}
       <div className="max-h-[25rem] min-h-24 overflow-y-auto p-3">
         {messagesLoading && messages.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-sm text-gray-400">正在加载动态消息...</div>
+          <div className="flex h-full items-center justify-center text-sm text-muted">正在加载动态消息...</div>
         ) : messagesError && !summary ? (
-          <div className="flex h-full items-center justify-center text-sm text-gray-400">暂时无法获取动态消息</div>
+          <div className="flex h-full items-center justify-center text-sm text-muted">暂时无法获取动态消息</div>
         ) : messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-gray-400">
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted">
             <Bell size={28} />
             暂无需要跟进的订单
           </div>
@@ -344,10 +363,10 @@ function OrderTasks() {
                     <span className="flex-shrink-0 text-xs tabular-nums text-muted">{formatDate(message.date, false)}</span>
                   </div>
                   <div className="mt-1 flex min-w-0 items-center gap-2">
-                    <span className="flex-shrink-0 rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
+                    <span title={message.owner} className="max-w-[40%] truncate rounded-md bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
                       责任人 {message.owner}
                     </span>
-                    <p className="min-w-0 flex-1 truncate text-sm text-gray-500">{message.detail}</p>
+                    <p title={message.detail} className="min-w-0 flex-1 break-all text-sm text-muted">{message.detail}</p>
                   </div>
                 </div>
               </button>

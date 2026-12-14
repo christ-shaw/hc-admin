@@ -5,11 +5,21 @@ import { PAGE_SIZE } from '../utils/constants';
 import type { OrderCustomerArchiveResult } from '../components/OrderCustomerArchiveRetry';
 
 interface QueryResult {
-  success?: boolean;
+  success: boolean;
+  errMsg?: string;
   data: OrderRecord[];
   cursor: string | null;
   hasMore: boolean;
-  total?: number;
+  total: number;
+}
+
+function validatePage(result: QueryResult, cursor?: string | null) {
+  if (!result?.success) throw new Error(result?.errMsg || '查询订单失败');
+  if (!Array.isArray(result.data) || !Number.isInteger(result.total) || result.total < result.data.length
+    || typeof result.hasMore !== 'boolean' || (result.hasMore && (!result.data.length || !result.cursor || result.cursor === cursor))) {
+    throw new Error('订单分页数据异常，请重试');
+  }
+  return result.data;
 }
 
 interface SaveResult {
@@ -77,11 +87,13 @@ export function useOrders() {
     loading: false,
   });
 
+  const [failed, setFailed] = useState<{ message: string; cursor?: string | null; filters: OrderFilters } | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const latestQuery = useRef(0);
   const fetchRecords = useCallback(async (cursor?: string | null, filters?: OrderFilters) => {
     const requestId = ++latestQuery.current;
     setState(prev => ({ ...prev, loading: true }));
-    const currentFilters = filters ?? state.filters;
+    const currentFilters = { ...(filters ?? state.filters) };
 
     const requestData: Record<string, unknown> = {
       limit: PAGE_SIZE,
@@ -92,7 +104,9 @@ export function useOrders() {
     try {
       const result = await callFunction<QueryResult>('queryOrders', { data: requestData });
       if (requestId !== latestQuery.current) return null;
-      const records = result.data || [];
+      const records = validatePage(result, cursor);
+      setFailed(null);
+      setLoaded(true);
       const nextCursor = result.cursor;
       const hasMore = result.hasMore !== undefined ? result.hasMore : !!nextCursor;
 
@@ -113,7 +127,7 @@ export function useOrders() {
       return { records, nextCursor, hasMore };
     } catch (err) {
       if (requestId !== latestQuery.current) return null;
-      console.error('查询订单失败:', err);
+      setFailed({ cursor, filters: currentFilters, message: err instanceof Error ? err.message : '订单查询失败' });
       setState(prev => ({ ...prev, loading: false }));
       return null;
     }
@@ -124,15 +138,6 @@ export function useOrders() {
     try {
       const result = await callFunction<SaveResult>('saveOrders', { data: { orders } });
       if (result.success) {
-        // 导入成功后刷新列表
-        setState(prev => ({
-          ...prev,
-          records: [],
-          cursor: null,
-          hasMore: true,
-          currentPage: 1,
-          totalRecords: 0,
-        }));
         await fetchRecords(null, state.filters);
       }
       return result;
@@ -268,19 +273,19 @@ export function useOrders() {
         ...filters,
       };
       const result = await callFunction<QueryResult>('queryOrders', { data: requestData });
-      const records = result.data || [];
+      const records = validatePage(result, String(skipCount));
       allRecords.push(...records);
       skipCount += records.length;
       hasMore = result.hasMore !== undefined ? result.hasMore : (records.length >= limit);
       // 安全上限：最多 10000 条
-      if (allRecords.length >= 10000) break;
+      if (hasMore && allRecords.length >= 10000) throw new Error('匹配超过 10000 条，请缩小导出范围');
     }
 
     return allRecords;
   }, []);
 
   return {
-    ...state,
+    ...state, loaded, failed,
     fetchRecords,
     importOrders,
     updateOrder,

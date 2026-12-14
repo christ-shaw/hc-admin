@@ -231,3 +231,25 @@ test('编辑订单占用冲突返回明确错误与订单定位，保留原列�
   assert.equal(failure.conflicts[0].orderId, 'a');
   assert.equal(hook.calls.length, 1);
 });
+
+test('第二页失败时重试使用原来的筛选、页码和每页条数', async () => {
+  const query = service(50);
+  let fail = true;
+  const model = renderInvoices((name, data) => {
+    if (data.page === 2 && fail) {
+      fail = false;
+      return {success:false,errMsg:'模拟失败'};
+    }
+    return query(name, data);
+  });
+  const filters = {companyName:'测试公司'};
+  await model.current.fetchRecords(1, filters, 10);
+  await model.current.changePage(2, 10);
+  filters.companyName = '未提交条件';
+  assert.equal(model.current.currentPage, 1);
+  assert.equal(model.current.loaded, true);
+  await model.current.retry();
+  assert.deepEqual(model.calls.at(-1).data, {companyName:'测试公司',page:2,pageSize:10});
+  assert.equal(model.current.currentPage, 2);
+  assert.equal(model.current.error, null);
+});

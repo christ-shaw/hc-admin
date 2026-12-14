@@ -1,6 +1,6 @@
 import { useRef, useState, FormEvent } from 'react';
-import { Input, Button, MessagePlugin } from 'tdesign-react';
-import { Package } from 'lucide-react';
+import { Button, MessagePlugin } from 'tdesign-react';
+import { Eye, EyeOff, Package } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { signIn, callFunction, getCurrentPermissionUserPayload } from '../lib/cloudbase';
 import { usePermission } from '../contexts/PermissionContext';
@@ -31,6 +31,7 @@ export function Login() {
   const { refreshPermissions } = usePermission();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const submitting = useRef(false);
 
@@ -69,49 +70,48 @@ export function Login() {
   };
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[linear-gradient(135deg,#0f172a_0%,#1d4ed8_48%,#14b8a6_100%)] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,255,255,0.24),transparent_28%),radial-gradient(circle_at_80%_10%,rgba(191,219,254,0.26),transparent_24%),radial-gradient(circle_at_50%_90%,rgba(20,184,166,0.2),transparent_30%)]" />
-      <form onSubmit={handleLogin} className="relative z-10 w-full max-w-[400px] rounded-2xl border border-white/30 bg-white/95 p-8 shadow-2xl backdrop-blur">
+    <main className="ui-login min-h-screen flex flex-col items-center justify-center gap-6 p-4">
+      <form onSubmit={handleLogin} className="w-full max-w-[400px] rounded-2xl border border-line bg-white p-8 shadow-[0_12px_36px_rgba(15,23,42,0.06)]">
         <div className="text-center mb-8">
           <div className="w-14 h-14 bg-primary rounded-xl flex items-center justify-center mx-auto mb-4">
             <Package size={28} className="text-white" />
           </div>
-          <h1 className="text-2xl font-bold text-gray-800">租赁综合管理系统</h1>
-          <p className="text-gray-400 text-sm mt-2">请使用账号密码登录</p>
+          <h1 className="text-2xl font-bold text-ink">租赁综合管理系统</h1>
+          <p className="text-muted text-sm mt-2">请使用账号密码登录</p>
         </div>
 
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-600 mb-1.5">用户名</label>
-            <Input
-              value={username}
-              onChange={(val) => setUsername(val as string)}
-              placeholder="请输入用户名"
-              size="large"
-            />
+            <label htmlFor="login-user" className="block text-xs font-medium text-muted mb-1.5">用户名</label>
+            <input id="login-user" name="username" autoComplete="username" value={username}
+              onChange={event => setUsername(event.target.value)} placeholder="请输入用户名" />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-600 mb-1.5">密码</label>
-            <Input
-              type="password"
-              value={password}
-              onChange={(val) => setPassword(val as string)}
-              placeholder="请输入密码"
-              size="large"
-            />
+            <label htmlFor="login-password" className="block text-xs font-medium text-muted mb-1.5">密码</label>
+            <div className="relative">
+              <input id="login-password" name="password" autoComplete="current-password"
+                className="pr-11" type={showPassword ? 'text' : 'password'} value={password}
+                onChange={event => setPassword(event.target.value)} placeholder="请输入密码" />
+              <button type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                className="absolute right-0 inset-y-0 px-3 text-muted hover:text-primary"
+                onClick={() => setShowPassword(value => !value)}>
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
           </div>
           <Button
             theme="primary"
             block
             size="large"
             loading={loading}
-            onClick={() => handleLogin()}
-            className="!rounded-xl !h-12 !text-base !font-medium"
+            type="submit"
+            className="!rounded-lg !h-11 !text-base !font-medium"
           >
             登 录
           </Button>
         </div>
       </form>
-    </div>
+      <footer className="text-xs text-muted">© 2026 Hongcheng. All rights reserved.</footer>
+    </main>
   );
 }

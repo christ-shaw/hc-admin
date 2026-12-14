@@ -193,7 +193,7 @@ export function CustomerArchive({ onChanged }: { onChanged: () => void }) {
         const next = list.data.find(row => row._id !== quickGroup._id && row.pendingCount > 0);
         if (next) setQuickGroup(next); else { setQuickGroup(null); MessagePlugin.success('没有其它待处理组'); }
       }} />}
-    <Dialog header="候选订单归档" visible={!!group} width="1100px" top="4vh" footer={false} onClose={() => { if (!busy) setGroup(null); }}>
+    <Dialog header="候选订单归档" visible={!!group} className="order-form-dialog" width="min(1100px, 94vw)" top="4vh" footer={false} onClose={() => { if (!busy) setGroup(null); }}>
       {group && <div className="max-h-[70vh] overflow-auto space-y-4 pr-2">
         <div className="rounded bg-gray-50 p-3"><strong>{group.observedIdentity.customerName || '未填写名称'}</strong><p>{group.observedIdentity.consignee} · {group.observedIdentity.phone} · {group.observedIdentity.address}</p><p className="text-sm text-gray-500">{matchStates[group.matchStatus]}</p></div>
         <div className="flex gap-3 items-center"><label>订单状态 <select aria-label="归档订单状态" className="border rounded p-1" disabled={busy} value={memberFilter} onChange={e => { setMemberFilter(e.target.value); setMemberPage(1); }}><option value="pending">待处理</option><option value="all">全部</option></select></label><span>已选 {selected.size} 条（最多 100 条）</span>{canWrite && <><Button size="small" disabled={busy || memberLoading} onClick={() => members.filter(row => row.status === 'pending').forEach(row => toggle(row, true))}>选择本页待处理订单</Button><Button size="small" disabled={busy} variant="text" onClick={() => setSelected(new Map())}>清空选择</Button></>}</div>

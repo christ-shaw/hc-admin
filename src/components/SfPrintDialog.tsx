@@ -448,7 +448,7 @@ export function SfPrintDialog({
     || records[Math.min(batchProgress, Math.max(records.length - 1, 0))];
 
   return (
-    <Dialog
+    <Dialog className="order-form-dialog"
       header={isBatch ? `批量打印顺丰面单（${records.length}）` : '打印顺丰丰密面单'}
       visible={records.length > 0}
       onClose={() => !working && onClose()}

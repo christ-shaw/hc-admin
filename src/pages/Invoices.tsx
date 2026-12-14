@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { usePermission } from '../contexts/PermissionContext';
+import { PageHeader } from '../components/ui/PageHeader';
+import { FilterCard, DataTableCard } from '../components/ui/TableCards';
+import { StatusPill } from '../components/ui/StatusPill';
 import { useLocation } from 'react-router-dom';
-import { Table, Button, Input, Select, Tag, Dialog, MessagePlugin, Pagination, Textarea } from 'tdesign-react';
+import { Table, Button, Input, Select, Drawer, Dialog, MessagePlugin, Pagination, Textarea } from 'tdesign-react';
 import { Search, RotateCcw, Plus, Eye, Download, Upload, X, ChevronRight, ChevronLeft, Check } from 'lucide-react';
 import { InvoiceRecord, InvoiceFilters, CompanyTemplate, InvoiceFile, InvoicePhoneProduct, dictToOptions, getDictLabel } from '../types';
 import InvoiceOrderFields, { InvoiceOrderSummary, type InvoiceConflict } from '../components/InvoiceOrderFields';
@@ -138,6 +143,11 @@ const EMPTY_INVOICE: InvoiceForm = {
 
 export function Invoices() {
   const invoices = useInvoices();
+  const { can } = usePermission();
+  const mayCreate = can('invoices:create');
+  const mayUpdate = can('invoices:update');
+  const mayDelete = can('invoices:delete');
+  const maySaveCompany = can('companies:write');
   const dictionaries = useDictionaries();
   const INVOICE_STATUS_MAP = dictionaries.getMap(DICT_CODES.invoiceStatus);
   const invoiceStatusOptions = useMemo(() => dictToOptions(INVOICE_STATUS_MAP), [INVOICE_STATUS_MAP]);
@@ -190,35 +200,43 @@ export function Invoices() {
   const editAttachInputRef = useRef<HTMLInputElement>(null);
 
   // 预览相关状态
-  const [previewVisible, setPreviewVisible] = useState(false);
   const [previewRecord, setPreviewRecord] = useState<InvoiceRecord | null>(null);
-  const [previewUrls, setPreviewUrls] = useState<Array<{ fileID: string; tempFileURL: string; fileName: string }>>([]);
-  const [previewLoading, setPreviewLoading] = useState(false);
+
   const addInitialRef = useRef('');
   const editInitialRef = useRef('');
 
-  useTabDirty(
-    (addVisible && !!addInitialRef.current && (
-      JSON.stringify(addForm) !== addInitialRef.current || addAttachFiles.length > 0
-    ))
-      || (editVisible && !!editInitialRef.current && (
-        JSON.stringify({ form: editForm, attachments: editExistingAttachments }) !== editInitialRef.current
-        || editAttachFiles.length > 0
-      ))
-      || (invoiceUploadVisible && uploadFiles.length > 0),
-    '开票管理',
-  );
+  const addDirty = addVisible && !!addInitialRef.current &&
+    (JSON.stringify(addForm) !== addInitialRef.current || addAttachFiles.length > 0);
+  const editDirty = editVisible && !!editInitialRef.current &&
+    (JSON.stringify({ form: editForm, attachments: editExistingAttachments }) !== editInitialRef.current || editAttachFiles.length > 0);
+  const uploadDirty = invoiceUploadVisible && uploadFiles.length > 0;
+  useTabDirty(addDirty || editDirty || uploadDirty, '开票管理');
+  const closeAdd = () => {
+    if (!saving && !companyConfirmVisible && (!addDirty || window.confirm('放弃申请和已添加的附件？'))) setAddVisible(false);
+  };
+  const closeEdit = () => {
+    if (saving || (editDirty && !window.confirm('放弃本次发票修改及附件变更？'))) return;
+    setEditVisible(false);
+    setEditAttachFiles([]);
+    setEditExistingAttachments([]);
+  };
+  const closeUpload = () => {
+    if (uploading || (uploadDirty && !window.confirm('放弃已选择的电子发票？'))) return;
+    setInvoiceUploadVisible(false);
+    setUploadTarget(null);
+    setUploadFiles([]);
+  };
 
   const location = useLocation();
   const lastQueryKey = useRef('');
   useEffect(() => {
     if (location.pathname !== '/invoices' || lastQueryKey.current === location.key) return;
-    if (location.state?.pendingInvoices) {
-      const pendingFilter = { status: 'unpaid' };
-      setFilters(pendingFilter);
-      void invoices.fetchRecords(1, pendingFilter);
-    } else if (!lastQueryKey.current) {
-      void invoices.fetchRecords();
+    const view = location.state?.invoiceView;
+    // 显式入口重置到对应视图，普通工作区标签切换保留手动筛选和页码。
+    if (view === 'pending' || view === 'all' || !lastQueryKey.current) {
+      const entryFilters: InvoiceFilters = view === 'pending' ? { status: 'unpaid' } : {};
+      setFilters(entryFilters);
+      void invoices.fetchRecords(1, entryFilters);
     }
     lastQueryKey.current = location.key;
   }, [location.pathname, location.key, location.state, invoices.fetchRecords]);
@@ -395,15 +413,17 @@ export function Invoices() {
   };
 
   const handleAddSave = async () => {
+    if (!mayCreate || saving) return;
     const linkedError = validateLinkedInvoice(addForm);
     if (linkedError) { MessagePlugin.warning(linkedError); setAddStep(3); return; }
     setSaving(true);
     try {
-      if (!companySelected) {
+      if (!companySelected && maySaveCompany) {
         const queryResult = await callFunction<{ success?: boolean; data: CompanyTemplate[] }>('queryCompanies', {
           data: { companyName: addForm.companyName.trim(), limit: 1 },
         });
-        const existing = queryResult.data || [];
+        if (!queryResult?.success || !Array.isArray(queryResult.data)) throw new Error('公司查询失败，请重试');
+        const existing = queryResult.data;
         if (existing.length === 0) {
           setSaving(false);
           setCompanyConfirmVisible(true);
@@ -431,10 +451,11 @@ export function Invoices() {
 
   /** 确认保存公司信息并提交发票 */
   const handleCompanyConfirm = async () => {
+    if (!maySaveCompany || !mayCreate || saving) return;
     setCompanyConfirmVisible(false);
     setSaving(true);
     try {
-      await callFunction('saveCompany', {
+      const saved = await callFunction<{success: boolean; errMsg?: string}>('saveCompany', {
         data: {
           company: {
             companyName: addForm.companyName.trim(),
@@ -448,6 +469,8 @@ export function Invoices() {
         },
       });
 
+      if (!saved?.success) throw new Error(saved?.errMsg || '公司信息保存失败，请重试');
+      setCompanySelected(true);
       // 上传附件
       const attachments: InvoiceFile[] = [...(addForm.attachments || [])];
       for (const file of addAttachFiles) {
@@ -524,6 +547,7 @@ export function Invoices() {
   };
 
   const handleEditSave = async () => {
+    if (!mayUpdate || saving) return;
     const linkedError = validateLinkedInvoice(editForm);
     if (linkedError) { MessagePlugin.warning(linkedError); return; }
     if (!editForm.invoiceCategory) { MessagePlugin.warning('请选择开票类目'); return; }
@@ -581,6 +605,7 @@ export function Invoices() {
   };
 
   const handleDeleteExec = async () => {
+    if (!mayDelete || deleting) return;
     if (!deleteTarget) return;
     setDeleting(true);
     try {
@@ -627,6 +652,7 @@ export function Invoices() {
 
   /** 确认开票 - 上传文件并更新状态 */
   const handleConfirmInvoice = async () => {
+    if (!mayUpdate || uploading) return;
     if (!uploadTarget || uploadFiles.length === 0) {
       MessagePlugin.warning('请选择要上传的电子发票图片');
       return;
@@ -666,43 +692,6 @@ export function Invoices() {
     }
   };
 
-  // 主预览弹窗灯箱状态
-  const [previewLightboxSrc, setPreviewLightboxSrc] = useState<string | null>(null);
-  const [previewLightboxAlt, setPreviewLightboxAlt] = useState('');
-
-  /** 预览电子发票 */
-  const handlePreview = async (record: InvoiceRecord) => {
-    setPreviewRecord(record);
-    setPreviewVisible(true);
-    setPreviewLoading(true);
-    setPreviewUrls([]);
-    try {
-      if (record.invoiceFiles && record.invoiceFiles.length > 0) {
-        const fileIDs = record.invoiceFiles.map(f => f.fileID);
-        const urls = await getCloudFileURLs(fileIDs);
-        setPreviewUrls(urls.map((u, i) => ({
-          ...u,
-          fileName: record.invoiceFiles![i]?.fileName || `图片${i + 1}`,
-        })));
-      }
-    } catch (err) {
-      MessagePlugin.error('获取图片链接失败');
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  /** 下载单张图片 */
-  const handleDownloadImage = (url: string, fileName: string) => {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.target = '_blank';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
   const columns = [
     { colKey: 'applyDate', title: '申请日期', width: 110, cell: ({ row }: { row: InvoiceRecord }) => formatDate(row.applyDate, false) },
     { colKey: 'companyName', title: '公司名称', width: 180, ellipsis: true },
@@ -710,8 +699,8 @@ export function Invoices() {
     {
       colKey: 'invoiceAmount',
       title: '开票金额',
-      width: 100,
-      cell: ({ row }: { row: InvoiceRecord }) => row.invoiceAmount ? `¥${row.invoiceAmount}` : '-',
+      width: 126, align: 'right' as const,
+      cell: ({ row }: { row: InvoiceRecord }) => row.invoiceAmount != null ? `¥${row.invoiceAmount}` : '-',
     },
     { colKey: 'linkedOrders', title: '关联订单', width: 110, cell: ({ row }: { row: InvoiceRecord }) => row.entryMode === 'linkedOrders' ? `${row.linkedOrders?.length || 0} 张订单` : '手工填写' },
     { colKey: 'applicant', title: '开票申请人', width: 90 },
@@ -720,7 +709,7 @@ export function Invoices() {
       colKey: 'status', title: '开票状态', width: 90,
       cell: ({ row }: { row: InvoiceRecord }) => {
         const theme = STATUS_TAG_THEME[row.status] || 'default';
-        return <Tag theme={theme} variant="light">{getDictLabel(INVOICE_STATUS_MAP, row.status)}</Tag>;
+        return <StatusPill theme={theme} label={getDictLabel(INVOICE_STATUS_MAP, row.status)} />;
       },
     },
     {
@@ -731,20 +720,20 @@ export function Invoices() {
             onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleDetail(row); }}>
             详情
           </Button>
-          <Button variant="text" theme="primary" size="small"
+          {mayUpdate && <Button variant="text" theme="primary" size="small"
             onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleEditOpen(row); }}>
             编辑
-          </Button>
-          <Button variant="text" theme="danger" size="small"
+          </Button>}
+          {mayDelete && <Button variant="text" theme="danger" size="small"
             onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleDeleteConfirm(row); }}>
             删除
-          </Button>
+          </Button>}
           {isInvoicePaid(row.status) ? (
             <Button variant="text" theme="primary" size="small"
-              onClick={(e: React.MouseEvent) => { e.stopPropagation(); handlePreview(row); }}>
+              onClick={(e: React.MouseEvent) => { e.stopPropagation(); setPreviewRecord(row); }}>
               <Download size={14} className="mr-0.5" />下载
             </Button>
-          ) : (
+          ) : mayUpdate && (
             <Button variant="text" theme="success" size="small"
               onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleOpenInvoice(row); }}>
               <Upload size={14} className="mr-0.5" />开票
@@ -756,50 +745,42 @@ export function Invoices() {
   ];
 
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-800">发票管理</h1>
-          <p className="text-gray-500 mt-1">管理开票申请</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+    <div className="ui-redesign min-w-0 space-y-4 tabular-nums">
+      <PageHeader title="开票管理" summary={invoices.loading ? '正在查询开票记录…' : invoices.error ? '开票记录查询失败' : `当前筛选共 ${invoices.totalRecords} 条开票申请`}>
           <Button variant="outline" icon={<Download size={16} />} onClick={handleExportOpen}>导出 Excel</Button>
-          <Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
+          {mayCreate && <Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
             新增发票申请
-          </Button>
-        </div>
-      </div>
-
-      {/* 筛选栏 */}
-      <div className="glass-card p-4">
-        <div className="flex flex-wrap gap-3 items-end">
-          <div className="w-48">
+          </Button>}
+      </PageHeader>
+      <FilterCard>
+        <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,1.3fr)_148px_128px] xl:grid-cols-[minmax(12rem,1.3fr)_148px_128px_minmax(18rem,1fr)_auto]">
+          <div className="min-w-0">
             <label className="block text-xs text-gray-500 mb-1">公司名称</label>
-            <Input placeholder="请输入公司名称" value={filters.companyName || ''}
+            <Input clearable onEnter={handleSearch} placeholder="请输入公司名称" value={filters.companyName || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, companyName: val as string }))} />
           </div>
-          <div className="w-40">
+          <div className="min-w-0">
             <label className="block text-xs text-gray-500 mb-1">开票申请人</label>
-            <Input placeholder="请输入申请人" value={filters.applicant || ''}
+            <Input clearable onEnter={handleSearch} placeholder="请输入申请人" value={filters.applicant || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, applicant: val as string }))} />
           </div>
-          <div className="w-36">
+          <div className="min-w-0">
             <label className="block text-xs text-gray-500 mb-1">开票状态</label>
             <Select placeholder="全部" value={filters.status || undefined}
               onChange={(val) => setFilters(prev => ({ ...prev, status: val as string }))}
               options={[{ label: '全部', value: '' }, ...invoiceStatusOptions]}
-              popupProps={{ attach: 'body' }} />
+              />
           </div>
-          <div className="w-full sm:w-auto">
+          <div className="min-w-0 lg:col-span-2 xl:col-span-1">
             <label className="block text-xs text-gray-500 mb-1">申请日期</label>
             <div className="flex items-center gap-2">
               <input type="date" aria-label="申请开始日期" title="申请开始日期"
-                className="h-8 min-w-0 flex-1 rounded border border-gray-300 px-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="order-filter-date-input h-9 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-sm focus:border-blue-500 focus:outline-none"
                 value={filters.startDate || ''} max={filters.endDate || undefined}
                 onChange={e => setFilters(prev => ({ ...prev, startDate: e.target.value }))} />
-              <span className="text-xs text-gray-400">至</span>
+              <span className="text-xs text-muted">至</span>
               <input type="date" aria-label="申请结束日期" title="申请结束日期"
-                className="h-8 min-w-0 flex-1 rounded border border-gray-300 px-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="order-filter-date-input h-9 min-w-0 flex-1 rounded-lg border border-gray-300 px-2 text-sm focus:border-blue-500 focus:outline-none"
                 value={filters.endDate || ''} min={filters.startDate || undefined}
                 onChange={e => setFilters(prev => ({ ...prev, endDate: e.target.value }))} />
             </div>
@@ -809,29 +790,14 @@ export function Invoices() {
             <Button variant="outline" icon={<RotateCcw size={16} />} onClick={handleReset}>重置</Button>
           </div>
         </div>
-        <p className="mt-3 text-xs text-gray-400">按申请日期筛选，包含开始和结束当天；日期留空表示不限。</p>
-      </div>
+        <p className="mt-3 text-xs text-muted">按申请日期筛选，包含开始和结束当天；日期留空表示不限。</p>
+      </FilterCard>
 
-      {/* 表格 */}
-      <div className="glass-card min-w-0 overflow-hidden">
-        {invoices.error && (
-          <div role="alert" className="border-b border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">
-            查询失败：{invoices.error}。已保留上次查询结果，请重试。
-          </div>
-        )}
-        <div className="max-w-full overflow-x-auto">
-          <Table
-            data={invoices.records}
-            columns={columns}
-            loading={invoices.loading}
-            rowKey="_id"
-            tableLayout="fixed"
-            hover
-            stripe
-          />
-        </div>
-        {/* 分页 */}
-        <div className="overflow-x-auto border-t border-gray-100 p-4">
+      {invoices.error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">
+        <span>查询失败，{invoices.error} {invoices.loaded && `仍显示上次结果（${Object.values(invoices.filters).filter(Boolean).join(' · ') || '全部'}），第 ${invoices.currentPage} 页，每页 ${invoices.pageSize} 条`}</span>
+        <Button variant="outline" onClick={() => void invoices.retry()}>重试</Button>
+      </div>}
+      {invoices.loaded && <DataTableCard pagination={<div className="max-w-full overflow-x-auto">
           <Pagination
             current={invoices.currentPage}
             pageSize={invoices.pageSize}
@@ -842,11 +808,11 @@ export function Invoices() {
             disabled={invoices.loading}
             onChange={({ current, pageSize }) => { void invoices.changePage(current, pageSize); }}
           />
-        </div>
-      </div>
+        </div>}>
+        <Table size="small" data={invoices.records} columns={columns} loading={invoices.loading} rowKey="_id" tableLayout="fixed" hover stripe />
+      </DataTableCard>}
 
-      {/* 导出独立选择日期，不读取或修改列表查询条件。 */}
-      <Dialog header="导出发票" visible={exportVisible} width="520px"
+      <Dialog className="order-form-dialog" header="导出发票" visible={exportVisible} width="520px"
         onClose={() => { if (!exportInProgressRef.current) setExportVisible(false); }}
         closeOnOverlayClick={!exporting} closeOnEscKeydown={!exporting}
         footer={
@@ -881,25 +847,30 @@ export function Invoices() {
       </Dialog>
 
       {/* 详情弹窗 */}
-      <Dialog header="发票详情" visible={detailVisible} onClose={() => setDetailVisible(false)} width="600px"
+      <Drawer header="发票详情" visible={detailVisible} onClose={() => setDetailVisible(false)} size="min(720px, 92vw)"
         footer={<Button onClick={() => setDetailVisible(false)}>关闭</Button>}>
-        {currentRecord && (
-          <div className="space-y-2 text-sm">
+        {detailVisible && currentRecord && (
+          <div key={currentRecord._id} className="space-y-2 text-sm tabular-nums">
+            <div className="rounded-xl bg-blue-50 p-4">
+              <h2 className="break-all text-lg font-semibold text-ink">{currentRecord.companyName}</h2>
+              <p className="mt-1 text-muted">{currentRecord.entryMode === 'linkedOrders' ? '关联订单' : '手工开票'} · 开票金额 {currentRecord.invoiceAmount != null ? `¥${currentRecord.invoiceAmount}` : '—'}</p>
+            </div>
+            <h3 className="pt-3 font-semibold">申请信息</h3>
             <DetailRow label="申请日期" value={formatDate(currentRecord.applyDate, false)} />
             <DetailRow label="单位名称" value={currentRecord.companyName} />
             <DetailRow label="店铺名字" value={currentRecord.shopName} />
             <DetailRow label="开票申请人" value={currentRecord.applicant} />
             <DetailRow label="开票状态" value={
-              <Tag theme={STATUS_TAG_THEME[currentRecord.status] || 'default'} variant="light">
-                {getDictLabel(INVOICE_STATUS_MAP, currentRecord.status)}
-              </Tag>
+              <StatusPill theme={STATUS_TAG_THEME[currentRecord.status] || 'default'} label={getDictLabel(INVOICE_STATUS_MAP, currentRecord.status)} />
             } />
+            <h3 className="pt-3 font-semibold">公司与银行信息</h3>
             <DetailRow label="纳税人识别号" value={currentRecord.taxId} />
             <DetailRow label="注册地址" value={currentRecord.registeredAddress} />
             <DetailRow label="联系电话" value={currentRecord.contactPhone} />
             <DetailRow label="开户行名称" value={currentRecord.bankName} />
             <DetailRow label="账号" value={currentRecord.bankAccount} />
             <DetailRow label="开户行行号" value={currentRecord.bankCode} />
+            <h3 className="pt-3 font-semibold">货品与金额</h3>
             <DetailRow label="开票类目" value={currentRecord.invoiceCategory} />
             {currentRecord.entryMode !== 'linkedOrders' && currentRecord.invoiceCategory === '二手手机' && (
               <DetailRow label="手机货品" value={
@@ -918,7 +889,7 @@ export function Invoices() {
             )}
             <InvoiceOrderSummary form={currentRecord} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} />
             <DetailRow label="备注" value={<span className="whitespace-pre-wrap break-words">{currentRecord.remark || '-'}</span>} />
-            <DetailRow label="开票金额" value={currentRecord.invoiceAmount ? `¥${currentRecord.invoiceAmount}` : '-'} />
+            <DetailRow label="开票金额" value={currentRecord.invoiceAmount != null ? `¥${currentRecord.invoiceAmount}` : '-'} />
             {currentRecord.attachments && currentRecord.attachments.length > 0 && (
               <div className="py-2 border-b border-gray-50">
                 <span className="text-gray-500 text-sm mb-2 block">开票附件</span>
@@ -932,7 +903,7 @@ export function Invoices() {
                 </div>
                 {currentRecord.invoiceFiles && currentRecord.invoiceFiles.length > 0 && (
                   <DetailRow label="电子发票" value={
-                    <InvoiceImagePreview files={currentRecord.invoiceFiles} />
+                    <InvoiceAttachmentPreview files={currentRecord.invoiceFiles} />
                   } />
                 )}
                 <DetailRow label="开票完成时间" value={currentRecord.completedTime ? formatDate(currentRecord.completedTime) : '-'} />
@@ -940,23 +911,23 @@ export function Invoices() {
             )}
           </div>
         )}
-      </Dialog>
+      </Drawer>
 
       {/* 新增发票弹窗 - 分步向导 */}
-      <Dialog
+      <Dialog className="order-form-dialog" closeOnEscKeydown={!companyConfirmVisible && !relatedInvoice}
         header="新增发票申请"
         visible={addVisible}
-        onClose={() => setAddVisible(false)}
+        onClose={closeAdd}
         width="680px"
         footer={
           <div className="flex justify-between">
             <div>
               {addStep > 1 && (
-                <Button variant="outline" icon={<ChevronLeft size={16} />} onClick={handleAddPrev}>上一步</Button>
+                <Button variant="outline" disabled={saving} icon={<ChevronLeft size={16} />} onClick={handleAddPrev}>上一步</Button>
               )}
             </div>
             <div className="flex gap-2">
-              <Button onClick={() => setAddVisible(false)}>取消</Button>
+              <Button onClick={closeAdd}>取消</Button>
               {addStep < 4 ? (
                 <Button theme="primary" icon={<ChevronRight size={16} />} onClick={handleAddNext}>下一步</Button>
               ) : (
@@ -986,7 +957,7 @@ export function Invoices() {
                   }`}>
                     {addStep > item.step ? <Check size={16} /> : item.step}
                   </div>
-                  <span className={`text-xs mt-1 ${addStep >= item.step ? 'text-blue-600 font-medium' : 'text-gray-400'}`}>
+                  <span className={`text-xs mt-1 ${addStep >= item.step ? 'text-blue-600 font-medium' : 'text-muted'}`}>
                     {item.label}
                   </span>
                 </div>
@@ -1029,7 +1000,7 @@ export function Invoices() {
                             className="w-full px-3 py-2 text-left text-sm hover:bg-blue-50 border-b border-gray-100 last:border-0 cursor-pointer"
                             onClick={() => handleSelectCompany(company)}>
                             <div className="font-medium text-gray-800">{company.companyName}</div>
-                            <div className="text-xs text-gray-400">{company.taxId}</div>
+                            <div className="text-xs text-muted">{company.taxId}</div>
                           </button>
                         ))}
                       </div>
@@ -1113,17 +1084,17 @@ export function Invoices() {
               <div className="mt-6 p-3 bg-gray-50 rounded-lg">
                 <h5 className="text-xs font-medium text-gray-500 mb-2">已填信息确认</h5>
                 <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div><span className="text-gray-400">店铺：</span><span className="text-gray-700">{addForm.shopName || '-'}</span></div>
-                  <div><span className="text-gray-400">单位：</span><span className="text-gray-700">{addForm.companyName || '-'}</span></div>
-                  <div><span className="text-gray-400">申请人：</span><span className="text-gray-700">{addForm.applicant || '-'}</span></div>
-                  <div><span className="text-gray-400">类目：</span><span className="text-gray-700">{addForm.invoiceCategory || '-'}</span></div>
+                  <div><span className="text-muted">店铺：</span><span className="text-gray-700">{addForm.shopName || '-'}</span></div>
+                  <div><span className="text-muted">单位：</span><span className="text-gray-700">{addForm.companyName || '-'}</span></div>
+                  <div><span className="text-muted">申请人：</span><span className="text-gray-700">{addForm.applicant || '-'}</span></div>
+                  <div><span className="text-muted">类目：</span><span className="text-gray-700">{addForm.invoiceCategory || '-'}</span></div>
                   {addForm.entryMode !== 'linkedOrders' && addForm.invoiceCategory === '二手手机' && (
                     <>
-                      <div><span className="text-gray-400">货品：</span><span className="text-gray-700">{getInvoicePhoneProducts(addForm).length} 项</span></div>
-                      <div><span className="text-gray-400">总数量：</span><span className="text-gray-700">{addForm.phoneQuantity || 0} 台</span></div>
+                      <div><span className="text-muted">货品：</span><span className="text-gray-700">{getInvoicePhoneProducts(addForm).length} 项</span></div>
+                      <div><span className="text-muted">总数量：</span><span className="text-gray-700">{addForm.phoneQuantity || 0} 台</span></div>
                     </>
                   )}
-                  <div><span className="text-gray-400">金额：</span><span className="text-gray-700 font-medium">¥{addForm.invoiceAmount || 0}</span></div>
+                  <div><span className="text-muted">金额：</span><span className="text-gray-700 font-medium">¥{addForm.invoiceAmount || 0}</span></div>
                 </div>
               </div>
             </div>
@@ -1154,7 +1125,7 @@ export function Invoices() {
                 <Button variant="outline" icon={<Upload size={16} />} onClick={() => addAttachInputRef.current?.click()}>
                   选择附件
                 </Button>
-                <span className="text-xs text-gray-400 ml-2">支持图片、PDF、Word、Excel等文件</span>
+                <span className="text-xs text-muted ml-2">支持图片、PDF、Word、Excel等文件</span>
               </div>
               <InvoiceAttachmentPaste onFiles={files => setAddAttachFiles(prev => [...prev, ...files])} />
               {addAttachFiles.length > 0 && (
@@ -1162,13 +1133,13 @@ export function Invoices() {
                   {addAttachFiles.map((file, index) => (
                     <div key={index} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg">
                       <div className="flex items-center gap-2 flex-1 min-w-0">
-                        <Upload size={14} className="text-gray-400 flex-shrink-0" />
+                        <Upload size={14} className="text-muted flex-shrink-0" />
                         <span className="text-sm text-gray-700 truncate">{file.name}</span>
-                        <span className="text-xs text-gray-400 flex-shrink-0">({(file.size / 1024).toFixed(1)}KB)</span>
+                        <span className="text-xs text-muted flex-shrink-0">({(file.size / 1024).toFixed(1)}KB)</span>
                       </div>
                       <button
                         type="button"
-                        className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-red-500 cursor-pointer flex-shrink-0"
+                        className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
                         onClick={() => setAddAttachFiles(prev => prev.filter((_, i) => i !== index))}
                       >
                         <X size={14} />
@@ -1180,21 +1151,21 @@ export function Invoices() {
               <div className="mt-4">
                 <label className="block text-xs text-gray-500 mb-1">备注（选填）</label>
                 <Textarea aria-label="发票备注" placeholder="填写本次开票的补充说明" value={addForm.remark || ''} maxlength={2000} autosize={{ minRows: 3, maxRows: 6 }} onChange={value => setAddForm(prev => ({ ...prev, remark: String(value) }))} />
-                <p className="mt-1 text-xs text-gray-400">最多 2000 字</p>
+                <p className="mt-1 text-xs text-muted">最多 2000 字</p>
               </div>
               {/* 完整信息确认 */}
               <div className="mt-6 p-3 bg-gray-50 rounded-lg">
                 <h5 className="text-xs font-medium text-gray-500 mb-2">提交信息确认</h5>
                 <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div><span className="text-gray-400">店铺：</span><span className="text-gray-700">{addForm.shopName || '-'}</span></div>
-                  <div><span className="text-gray-400">单位：</span><span className="text-gray-700">{addForm.companyName || '-'}</span></div>
-                  <div><span className="text-gray-400">申请人：</span><span className="text-gray-700">{addForm.applicant || '-'}</span></div>
-                  <div><span className="text-gray-400">类目：</span><span className="text-gray-700">{addForm.invoiceCategory || '-'}</span></div>
+                  <div><span className="text-muted">店铺：</span><span className="text-gray-700">{addForm.shopName || '-'}</span></div>
+                  <div><span className="text-muted">单位：</span><span className="text-gray-700">{addForm.companyName || '-'}</span></div>
+                  <div><span className="text-muted">申请人：</span><span className="text-gray-700">{addForm.applicant || '-'}</span></div>
+                  <div><span className="text-muted">类目：</span><span className="text-gray-700">{addForm.invoiceCategory || '-'}</span></div>
                   {addForm.entryMode !== 'linkedOrders' && addForm.invoiceCategory === '二手手机' && (
-                    <div><span className="text-gray-400">手机货品：</span><span className="text-gray-700">{getInvoicePhoneProducts(addForm).length} 项 / {addForm.phoneQuantity || 0} 台</span></div>
+                    <div><span className="text-muted">手机货品：</span><span className="text-gray-700">{getInvoicePhoneProducts(addForm).length} 项 / {addForm.phoneQuantity || 0} 台</span></div>
                   )}
-                  <div><span className="text-gray-400">金额：</span><span className="text-gray-700 font-medium">¥{addForm.invoiceAmount || 0}</span></div>
-                  <div><span className="text-gray-400">附件：</span><span className="text-gray-700">{addAttachFiles.length}个文件</span></div>
+                  <div><span className="text-muted">金额：</span><span className="text-gray-700 font-medium">¥{addForm.invoiceAmount || 0}</span></div>
+                  <div><span className="text-muted">附件：</span><span className="text-gray-700">{addAttachFiles.length}个文件</span></div>
                 </div>
               </div>
             </div>
@@ -1203,14 +1174,14 @@ export function Invoices() {
       </Dialog>
 
       {/* 编辑发票弹窗 */}
-      <Dialog
+      <Dialog className="order-form-dialog"
         header="编辑发票"
         visible={editVisible}
-        onClose={() => { setEditVisible(false); setEditAttachFiles([]); setEditExistingAttachments([]); }}
+        onClose={closeEdit}
         width="680px"
         footer={
           <div className="flex justify-end gap-2">
-            <Button onClick={() => { setEditVisible(false); setEditAttachFiles([]); setEditExistingAttachments([]); }}>取消</Button>
+            <Button onClick={closeEdit}>取消</Button>
             <Button theme="primary" loading={saving} onClick={handleEditSave}>保存</Button>
           </div>
         }
@@ -1238,7 +1209,7 @@ export function Invoices() {
         {relatedInvoice && <div className="space-y-3"><DetailRow label="公司名称" value={relatedInvoice.companyName} /><DetailRow label="申请日期" value={relatedInvoice.applyDate} /><DetailRow label="开票类目" value={relatedInvoice.invoiceCategory} /><DetailRow label="开票状态" value={getDictLabel(INVOICE_STATUS_MAP, relatedInvoice.status)} /><DetailRow label="开票金额" value={`¥${relatedInvoice.invoiceAmount}`} /><DetailRow label="备注" value={<span className="whitespace-pre-wrap break-words">{relatedInvoice.remark || '-'}</span>} /><InvoiceOrderSummary form={relatedInvoice} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} /></div>}
       </Dialog>
       {/* 删除确认弹窗 */}
-      <Dialog
+      <Dialog className="order-form-dialog"
         header="确认删除"
         visible={deleteConfirmVisible}
         onClose={() => { setDeleteConfirmVisible(false); setDeleteTarget(null); }}
@@ -1256,7 +1227,7 @@ export function Invoices() {
       </Dialog>
 
       {/* 公司不存在确认弹窗 */}
-      <Dialog
+      <Dialog className="order-form-dialog"
         header="提示"
         visible={companyConfirmVisible}
         onClose={() => setCompanyConfirmVisible(false)}
@@ -1274,14 +1245,14 @@ export function Invoices() {
       </Dialog>
 
       {/* 开票上传弹窗 */}
-      <Dialog
+      <Dialog className="order-form-dialog"
         header="上传电子发票"
         visible={invoiceUploadVisible}
-        onClose={() => { setInvoiceUploadVisible(false); setUploadTarget(null); setUploadFiles([]); }}
+        onClose={closeUpload}
         width="560px"
         footer={
           <div className="flex justify-end gap-2">
-            <Button onClick={() => { setInvoiceUploadVisible(false); setUploadTarget(null); setUploadFiles([]); }}>取消</Button>
+            <Button onClick={closeUpload}>取消</Button>
             <Button theme="primary" loading={uploading} onClick={handleConfirmInvoice}>确认开票</Button>
           </div>
         }
@@ -1326,54 +1297,9 @@ export function Invoices() {
         </div>
       </Dialog>
 
-      {/* 预览/下载弹窗 */}
-      <Dialog
-        header="电子发票预览"
-        visible={previewVisible}
-        onClose={() => { setPreviewVisible(false); setPreviewRecord(null); setPreviewUrls([]); setPreviewLightboxSrc(null); }}
-        width="680px"
-        footer={<Button onClick={() => { setPreviewVisible(false); setPreviewRecord(null); setPreviewUrls([]); setPreviewLightboxSrc(null); }}>关闭</Button>}
-      >
-        {previewLoading ? (
-          <div className="flex justify-center py-8 text-gray-400">加载中...</div>
-        ) : previewUrls.length === 0 ? (
-          <div className="flex justify-center py-8 text-gray-400">暂无电子发票图片</div>
-        ) : (
-          <div className="grid grid-cols-2 gap-4 max-h-[60vh] overflow-auto">
-            {previewUrls.map((item, index) => {
-              const isImg = isImageFile(item.fileName);
-              return (
-                <div key={index} className="border border-gray-200 rounded-lg overflow-hidden">
-                  {isImg ? (
-                    <div className="cursor-pointer" onClick={() => { setPreviewLightboxSrc(item.tempFileURL); setPreviewLightboxAlt(item.fileName); }}>
-                      <ImageWithBmpSupport src={item.tempFileURL} alt={item.fileName} className="w-full h-48 object-contain bg-gray-50" />
-                    </div>
-                  ) : (
-                    <div className="w-full h-48 flex flex-col items-center justify-center bg-gray-50">
-                      <Download size={32} className="text-gray-300 mb-2" />
-                      <span className="text-xs text-gray-400">非图片文件</span>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between px-3 py-2 bg-gray-50">
-                    <span className="text-xs text-gray-500 truncate flex-1">{item.fileName}</span>
-                    <Button
-                      variant="text"
-                      theme="primary"
-                      size="small"
-                      icon={<Download size={14} />}
-                      onClick={() => handleDownloadImage(item.tempFileURL, item.fileName)}
-                    >
-                      下载
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-        {previewLightboxSrc && (
-          <ImageLightbox src={previewLightboxSrc} alt={previewLightboxAlt} onClose={() => { setPreviewLightboxSrc(null); setPreviewLightboxAlt(''); }} />
-        )}
+      <Dialog header="电子发票预览" visible={!!previewRecord} onClose={() => setPreviewRecord(null)}
+        width="680px" footer={<Button onClick={() => setPreviewRecord(null)}>关闭</Button>}>
+        {previewRecord && <InvoiceAttachmentPreview key={previewRecord._id} files={previewRecord.invoiceFiles || []} />}
       </Dialog>
     </div>
   );
@@ -1397,7 +1323,7 @@ function PhoneProductEditor({ products, onChange }: {
       <div className="flex items-center justify-between gap-3 mb-3">
         <div>
           <div className="text-sm font-medium text-gray-700">手机货品</div>
-          <div className="text-xs text-gray-400 mt-0.5">支持添加多个型号，金额按货品自动汇总</div>
+          <div className="text-xs text-muted mt-0.5">支持添加多个型号，金额按货品自动汇总</div>
         </div>
         <Button
           variant="outline"
@@ -1418,7 +1344,7 @@ function PhoneProductEditor({ products, onChange }: {
                 type="button"
                 aria-label={`删除货品 ${index + 1}`}
                 disabled={currentProducts.length === 1}
-                className="w-6 h-6 flex items-center justify-center rounded text-gray-400 hover:text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                className="w-6 h-6 flex items-center justify-center rounded text-muted hover:text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                 onClick={() => onChange(currentProducts.filter((_, itemIndex) => itemIndex !== index))}
               >
                 <X size={14} />
@@ -1512,7 +1438,7 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
                     className="w-full px-3 py-2 text-left text-sm hover:bg-blue-50 border-b border-gray-100 last:border-0 cursor-pointer"
                     onClick={() => onSelectCompany?.(company)}>
                     <div className="font-medium text-gray-800">{company.companyName}</div>
-                    <div className="text-xs text-gray-400">{company.taxId}</div>
+                    <div className="text-xs text-muted">{company.taxId}</div>
                   </button>
                 ))}
               </div>
@@ -1631,7 +1557,7 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
           {form.status === 'paid' && form.invoiceFiles && form.invoiceFiles.length > 0 && (
             <div className="mt-3">
               <label className="block text-xs text-gray-500 mb-1">已上传电子发票（{form.invoiceFiles.length}张）</label>
-              <InvoiceImagePreview files={form.invoiceFiles} />
+              <InvoiceAttachmentPreview files={form.invoiceFiles} />
             </div>
           )}
         </div>
@@ -1640,7 +1566,7 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
       <div>
         <label className="block text-xs text-gray-500 mb-1">备注（选填）</label>
         <Textarea aria-label="发票备注" placeholder="填写本次开票的补充说明" value={form.remark || ''} maxlength={2000} autosize={{ minRows: 3, maxRows: 6 }} onChange={value => onChange(prev => ({ ...prev, remark: String(value) }))} />
-        <p className="mt-1 text-xs text-gray-400">最多 2000 字</p>
+        <p className="mt-1 text-xs text-muted">最多 2000 字</p>
       </div>
       {/* 编辑时支持修改附件 */}
       {isEdit && editExistingAttachments !== undefined && (
@@ -1656,7 +1582,7 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
                     <Upload size={14} className="text-blue-400 flex-shrink-0" />
                     <span className="text-sm text-gray-700 truncate">{att.fileName}</span>
                   </div>
-                  <button type="button" className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-red-500 cursor-pointer flex-shrink-0"
+                  <button type="button" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
                     onClick={() => onRemoveExistingAttachment?.(index)}>
                     <X size={14} />
                   </button>
@@ -1677,7 +1603,7 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
             <Button variant="outline" icon={<Upload size={16} />} onClick={() => editAttachInputRef?.current?.click()}>
               添加附件
             </Button>
-            <span className="text-xs text-gray-400 ml-2">支持图片、PDF、Word、Excel等文件</span>
+            <span className="text-xs text-muted ml-2">支持图片、PDF、Word、Excel等文件</span>
           </div>
           <InvoiceAttachmentPaste onFiles={files => onEditAttachFilesChange?.(prev => [...prev, ...files])} />
           {(editAttachFiles && editAttachFiles.length > 0) && (
@@ -1685,11 +1611,11 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
               {editAttachFiles.map((file, index) => (
                 <div key={index} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg">
                   <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <Upload size={14} className="text-gray-400 flex-shrink-0" />
+                    <Upload size={14} className="text-muted flex-shrink-0" />
                     <span className="text-sm text-gray-700 truncate">{file.name}</span>
-                    <span className="text-xs text-gray-400 flex-shrink-0">({(file.size / 1024).toFixed(1)}KB)</span>
+                    <span className="text-xs text-muted flex-shrink-0">({(file.size / 1024).toFixed(1)}KB)</span>
                   </div>
-                  <button type="button" className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-red-500 cursor-pointer flex-shrink-0"
+                  <button type="button" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
                     onClick={() => onEditAttachFilesChange?.(prev => prev.filter((_, i) => i !== index))}>
                     <X size={14} />
                   </button>
@@ -1703,70 +1629,8 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
   );
 }
 
-/** 详情弹窗中展示发票图片（预览+放大） */
-function InvoiceImagePreview({ files }: { files: InvoiceFile[] }) {
-  const [urls, setUrls] = useState<Array<{ fileID: string; tempFileURL: string; fileName: string }>>([]);
-  const [loading, setLoading] = useState(true);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-  const [lightboxAlt, setLightboxAlt] = useState('');
-
-  useEffect(() => {
-    let cancelled = false;
-    const fetchUrls = async () => {
-      try {
-        const fileIDs = files.map(f => f.fileID);
-        console.log('[InvoiceImagePreview] fetching URLs for:', fileIDs);
-        const result = await getCloudFileURLs(fileIDs);
-        console.log('[InvoiceImagePreview] result:', result);
-        if (!cancelled) {
-          setUrls(result.map((u, i) => ({
-            ...u,
-            fileName: files[i]?.fileName || `图片${i + 1}`,
-          })));
-        }
-      } catch (err) {
-        console.error('[InvoiceImagePreview] error:', err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    fetchUrls();
-    return () => { cancelled = true; };
-  }, [files]);
-
-  if (loading) return <span className="text-xs text-gray-400">加载中...</span>;
-  if (urls.length === 0) return <span className="text-xs text-gray-400">暂无图片</span>;
-
-  return (
-    <>
-      <div className="flex gap-2 flex-wrap">
-        {urls.map((item, i) => (
-          <div
-            key={i}
-            className="relative group cursor-pointer"
-            onClick={() => { setLightboxSrc(item.tempFileURL); setLightboxAlt(item.fileName); }}
-          >
-            <ImageWithBmpSupport
-              src={item.tempFileURL}
-              alt={item.fileName}
-              fileName={item.fileName}
-              className="w-20 h-20 object-cover border rounded hover:border-blue-400"
-            />
-            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 rounded flex items-center justify-center">
-              <Eye size={16} className="text-white opacity-0 group-hover:opacity-100" />
-            </div>
-          </div>
-        ))}
-      </div>
-      {lightboxSrc && (
-        <ImageLightbox src={lightboxSrc} alt={lightboxAlt} onClose={() => { setLightboxSrc(null); setLightboxAlt(''); }} />
-      )}
-    </>
-  );
-}
-
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
-  const display = value === undefined || value === null || value === '' || value === 0 ? '-' : value;
+  const display = value === undefined || value === null || value === '' ? '-' : value;
   return (
     <div className="flex py-1.5 border-b border-gray-50">
       <span className="w-28 text-gray-500 flex-shrink-0">{label}</span>
@@ -1858,7 +1722,7 @@ function ImageWithBmpSupport({ src, alt, className, fileName }: { src: string; a
     return (
       <div className={`${className} flex flex-col items-center justify-center`}>
         <Download size={24} className="text-gray-300 mb-1" />
-        <span className="text-xs text-gray-400 text-center px-1">图片链接获取失败</span>
+        <span className="text-xs text-muted text-center px-1">图片链接获取失败</span>
       </div>
     );
   }
@@ -1870,7 +1734,7 @@ function ImageWithBmpSupport({ src, alt, className, fileName }: { src: string; a
 
   // BMP 文件：等待 Canvas 转换完成
   if (!convertedSrc) {
-    return <div className={`${className} flex items-center justify-center bg-gray-50`}><span className="text-xs text-gray-400">转换中...</span></div>;
+    return <div className={`${className} flex items-center justify-center bg-gray-50`}><span className="text-xs text-muted">转换中...</span></div>;
   }
 
   return <img src={convertedSrc} alt={alt} className={className} />;
@@ -1878,20 +1742,33 @@ function ImageWithBmpSupport({ src, alt, className, fileName }: { src: string; a
 
 /** 图片灯箱组件（支持 BMP） */
 function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const container = document.getElementById('workspace-portal-invoices') || document.body;
   useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', handleKey);
-    document.body.style.overflow = 'hidden';
-    return () => { document.removeEventListener('keydown', handleKey); document.body.style.overflow = ''; };
+    const trigger = document.activeElement;
+    closeRef.current?.focus({ preventScroll: true });
+    const handleKey = (event: KeyboardEvent) => {
+      if (!closeRef.current?.getClientRects().length) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey, true);
+    return () => {
+      window.removeEventListener('keydown', handleKey, true);
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
   }, [onClose]);
 
-  return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70" onClick={onClose}>
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label={alt} className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70" onClick={onClose}>
       <div className="relative max-w-[90vw] max-h-[90vh]" onClick={e => e.stopPropagation()}>
         <ImageWithBmpSupport src={src} alt={alt} fileName={alt} className="max-w-full max-h-[85vh] object-contain rounded shadow" />
         <button
           type="button"
-          className="absolute -top-3 -right-3 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-sm text-gray-600 hover:text-gray-900 cursor-pointer"
+          ref={closeRef} aria-label="关闭图片预览" className="absolute -top-3 -right-3 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-sm text-gray-600 hover:text-gray-900 cursor-pointer"
           onClick={onClose}
         >
           <X size={18} />
@@ -1914,45 +1791,33 @@ function ImageLightbox({ src, alt, onClose }: { src: string; alt: string; onClos
           </button>
         </div>
       </div>
-    </div>
+    </div>, container
   );
 }
 
-/** 详情弹窗中展示附件列表（预览+放大） */
 function InvoiceAttachmentPreview({ files }: { files: InvoiceFile[] }) {
-  const [urls, setUrls] = useState<Array<{ fileID: string; tempFileURL: string; fileName: string }>>([]);
-  const [loading, setLoading] = useState(true);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-  const [lightboxAlt, setLightboxAlt] = useState('');
+  const identity = JSON.stringify(files.map(item => [item.fileID, item.fileName]));
+  return <AttachmentGrid key={identity} files={files} />;
+}
 
+function AttachmentGrid({ files }: { files: InvoiceFile[] }) {
+  const [urls, setUrls] = useState<Map<string, string> | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [preview, setPreview] = useState<{ src: string; name: string } | null>(null);
+  const requestFiles = useRef(files);
+  const closePreview = useCallback(() => setPreview(null), []);
   useEffect(() => {
-    let cancelled = false;
-    const fetchUrls = async () => {
-      try {
-        const fileIDs = files.map(f => f.fileID);
-        console.log('[InvoiceAttachmentPreview] fetching URLs for:', fileIDs);
-        const result = await getCloudFileURLs(fileIDs);
-        console.log('[InvoiceAttachmentPreview] getCloudFileURLs result:', result);
-        if (!cancelled) {
-          const mapped = result.map((u, i) => ({
-            ...u,
-            fileName: files[i]?.fileName || `附件${i + 1}`,
-          }));
-          console.log('[InvoiceAttachmentPreview] mapped urls:', mapped);
-          setUrls(mapped);
-        }
-      } catch (err) {
-        console.error('[InvoiceAttachmentPreview] getCloudFileURLs error:', err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    fetchUrls();
-    return () => { cancelled = true; };
-  }, [files]);
-
-  if (loading) return <span className="text-xs text-gray-400">加载中...</span>;
-  if (urls.length === 0) return <span className="text-xs text-gray-400">暂无附件</span>;
+    let active = true;
+    const ids = requestFiles.current.map(file => file.fileID).filter(Boolean);
+    if (!ids.length) { setUrls(new Map()); return; }
+    setUrls(null);
+    getCloudFileURLs(ids).then(result => {
+      if (active) setUrls(new Map(result.map(item => [item.fileID, item.tempFileURL])));
+    }).catch(() => { if (active) setUrls(new Map()); });
+    return () => { active = false; };
+  }, [attempt]);
+  if (!files.length) return <p className="text-sm text-muted">暂无附件</p>;
+  if (!urls) return <p className="text-sm text-muted">正在读取附件…</p>;
 
   const handleDownload = (url: string, fileName: string) => {
     const a = document.createElement('a');
@@ -1966,36 +1831,24 @@ function InvoiceAttachmentPreview({ files }: { files: InvoiceFile[] }) {
 
   return (
     <>
-      <div className="grid grid-cols-3 gap-2">
-        {urls.map((item, i) => {
-          const isImg = isImageFile(item.fileName);
-          if (isImg) {
-            return (
-              <div
-                key={i}
-                className="relative group border border-gray-200 rounded-lg overflow-hidden cursor-pointer hover:border-blue-400"
-                onClick={() => { setLightboxSrc(item.tempFileURL); setLightboxAlt(item.fileName); }}
-              >
-                <ImageWithBmpSupport src={item.tempFileURL} alt={item.fileName} fileName={item.fileName} className="w-full h-24 object-cover" />
-                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 flex items-center justify-center">
-                  <Eye size={20} className="text-white opacity-0 group-hover:opacity-100" />
-                </div>
-                <div className="px-2 py-1 text-xs text-gray-500 truncate bg-gray-50">{item.fileName}</div>
-              </div>
-            );
-          }
-          return (
-            <div key={i} className="flex flex-col items-center justify-center border border-gray-200 rounded-lg p-3 hover:border-blue-400 hover:bg-blue-50/30 cursor-pointer"
-              onClick={() => handleDownload(item.tempFileURL, item.fileName)}>
-              <Download size={24} className="text-gray-400 mb-1" />
-              <span className="text-xs text-gray-600 truncate w-full text-center">{item.fileName}</span>
-            </div>
-          );
+      <div className="grid grid-cols-2 gap-3">
+        {files.map((file, index) => {
+          const name = file.fileName || `附件 ${index + 1}`;
+          const src = urls.get(file.fileID);
+          return <div key={file.fileID + index} className="min-w-0 rounded-lg border border-line p-2">
+            {!src ? <p className="break-all text-sm text-red-800">{name} 链接读取失败</p> : <>
+              {isImageFile(name) && <button type="button" className="block w-full" aria-label={`放大 ${name}`}
+                onClick={() => setPreview({ src, name })}>
+                <ImageWithBmpSupport src={src} fileName={name} alt={name} className="h-32 w-full rounded bg-gray-50 object-contain" />
+              </button>}
+              <button type="button" title={name} className="mt-1 flex w-full items-center gap-1 text-xs text-primary"
+                onClick={() => handleDownload(src, name)}><Download size={14} className="shrink-0" /><span className="truncate">{name}</span></button>
+            </>}
+          </div>;
         })}
       </div>
-      {lightboxSrc && (
-        <ImageLightbox src={lightboxSrc} alt={lightboxAlt} onClose={() => { setLightboxSrc(null); setLightboxAlt(''); }} />
-      )}
+      {files.some(file => !urls.get(file.fileID)) && <Button variant="outline" onClick={() => setAttempt(n => n + 1)}>重新读取附件</Button>}
+      {preview && <ImageLightbox src={preview.src} alt={preview.name} onClose={closePreview} />}
     </>
   );
 }

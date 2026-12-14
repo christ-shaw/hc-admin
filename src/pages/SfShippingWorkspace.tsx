@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { ConfigProvider, Loading } from 'tdesign-react';
-import { Truck } from 'lucide-react';
+import { PageHeader } from '../components/ui/PageHeader';
 import { usePermission } from '../hooks/usePermission';
 import { getSfWorkspaceAccess } from '../utils/sfWorkspace';
 
@@ -25,9 +25,9 @@ export function SfShippingWorkspace() {
   useEffect(() => { setVisited(previous => ({ ...previous, [active]: true })); }, [active]);
   const tabs = [{ key: 'orders' as const, label: '订单寄件' }, { key: 'direct' as const, label: '直接寄件' }].filter(t => access[t.key]);
   if (!tabs.length) return <p>暂无顺丰寄件访问权限。</p>;
-  return <div className="space-y-5">
-    <h1 className="flex items-center gap-2 text-2xl font-semibold text-gray-800"><Truck size={24} />顺丰快递</h1>
-    <div role="tablist" aria-label="寄件类型" className="flex gap-1 border-b border-gray-200">
+  return <div className="ui-redesign min-w-0 space-y-4">
+    <PageHeader title="顺丰快递" summary={active === 'orders' ? '管理订单寄件、合并出单与打印' : '独立寄件与运单跟踪'} />
+    <div role="tablist" aria-label="寄件类型" className="flex gap-1.5">
       {tabs.map((tab, index) => <button key={tab.key} type="button" role="tab" id={`sf-tab-${tab.key}`} aria-selected={active === tab.key}
         aria-controls={`sf-panel-${tab.key}`} tabIndex={active === tab.key ? 0 : -1}
         onClick={() => setSelected(tab.key)} onKeyDown={event => {
@@ -35,9 +35,9 @@ export function SfShippingWorkspace() {
             : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1;
           if (next < 0) return;
           event.preventDefault(); setSelected(tabs[next].key); document.getElementById(`sf-tab-${tabs[next].key}`)?.focus();
-        }} className={`border-b-2 px-5 py-3 text-sm font-medium transition-colors ${active === tab.key ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>{tab.label}</button>)}
+        }} className={`rounded-lg h-9 px-3 text-sm font-medium transition-colors ${active === tab.key ? 'bg-[#EBF2FF] text-primary' : 'text-muted hover:bg-white'}`}>{tab.label}</button>)}
     </div>
-    {tabs.map(tab => <section key={tab.key} id={`sf-panel-${tab.key}`} role="tabpanel" aria-labelledby={`sf-tab-${tab.key}`} hidden={active !== tab.key}>
+    {tabs.map(tab => <section key={tab.key} id={`sf-panel-${tab.key}`} role="tabpanel" className="min-w-0" aria-labelledby={`sf-tab-${tab.key}`} hidden={active !== tab.key}>
       <div id={`sf-portal-${tab.key}`} />
       {(visited[tab.key] || active === tab.key) && <ConfigProvider globalConfig={{ attach: `#sf-portal-${tab.key}` }} notSet>
         <Suspense fallback={<Loading loading text="加载寄件列表..." />}>

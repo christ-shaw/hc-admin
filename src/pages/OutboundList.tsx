@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { usePermission } from '../contexts/PermissionContext';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Table, Button, Input, MessagePlugin, Dialog, Select } from 'tdesign-react';
 import { Search, RotateCcw, FileDown, ChevronDown, ChevronUp, RotateCw } from 'lucide-react';
 import { OutboundRecord, OutboundFilters } from '../types';
@@ -41,6 +42,13 @@ export function OutboundList() {
   const { openTab } = useTabWorkspace();
   const outbound = useOutbound();
   const logs = useLogs();
+  const { can, canAccessPage } = usePermission();
+  // 与 updateRecord 和 deleteOutboundRecord 的 Web 端页面权限回退保持一致。
+  const canEditRecord = can('outbound:update') || canAccessPage('/outbound');
+  const canDeleteRecord = can('outbound:delete') || canAccessPage('/outbound');
+  const deletingRef = useRef(false);
+  const exportingRef = useRef(false);
+  const [deleting, setDeleting] = useState(false);
   const { notifyRecordChange } = useStorage();
 
   const [detailVisible, setDetailVisible] = useState(false);
@@ -77,6 +85,8 @@ export function OutboundList() {
   };
 
   const handleExport = async (startDate: string, endDate: string, personName: string) => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
     setExporting(true);
     try {
       const exportFilters: OutboundFilters = {
@@ -97,6 +107,7 @@ export function OutboundList() {
     } catch (err) {
       MessagePlugin.error('导出失败: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
+      exportingRef.current = false;
       setExporting(false);
     }
   };
@@ -117,13 +128,15 @@ export function OutboundList() {
       const operator = await getCurrentOperatorName();
       const logResult = await logs.saveOperationLog('update', 'outbound', recordId, updateData.customerName as string, operator);
       await notifyRecordChange('update', 'outbound', { ...currentRecord, ...updateData } as Record<string, unknown>, logResult?._id);
-      outbound.fetchRecords(null, outbound.filters);
+      outbound.changePage(outbound.currentPage);
     }
     return success;
   };
 
   const handleDelete = async () => {
-    if (!currentRecord) return;
+    if (!currentRecord || deletingRef.current || !canDeleteRecord || !canDeleteOutboundRecord(currentRecord)) return;
+    deletingRef.current = true;
+    setDeleting(true);
     try {
       const success = await outbound.deleteRecord(currentRecord._id);
       if (success) {
@@ -133,7 +146,7 @@ export function OutboundList() {
         MessagePlugin.success('删除成功');
         setDeleteConfirmVisible(false);
         setDetailVisible(false);
-        outbound.fetchRecords(null, outbound.filters);
+        void outbound.changePage(outbound.records.length <= 1 ? Math.max(1, outbound.currentPage - 1) : outbound.currentPage);
       } else {
         setDeleteConfirmVisible(false);
         MessagePlugin.error('删除失败');
@@ -142,6 +155,9 @@ export function OutboundList() {
       // 服务端因跨集合反向关联拒绝删除时保留记录并展示返回原因
       setDeleteConfirmVisible(false);
       MessagePlugin.error('删除失败: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      deletingRef.current = false;
+      setDeleting(false);
     }
   };
 
@@ -208,8 +224,8 @@ export function OutboundList() {
   ];
 
   const currentStatus = currentRecord ? getNormalizedOutboundStatus(currentRecord) : null;
-  const allowEdit = currentStatus !== 'cancelled';
-  const allowDelete = canDeleteOutboundRecord(currentRecord);
+  const allowEdit = canEditRecord && currentStatus !== 'cancelled';
+  const allowDelete = canDeleteRecord && canDeleteOutboundRecord(currentRecord);
 
   return (
     <div className="min-w-0 space-y-4">
@@ -375,12 +391,12 @@ export function OutboundList() {
           if (!currentRecord?._id) return { success: false, errMsg: '出库记录不存在' };
           const result = await outbound.syncModelsFromOrders(currentRecord._id);
           if (result.success && result.phoneModels) {
-            setCurrentRecord(prev => prev ? {
+            setCurrentRecord(prev => prev?._id === currentRecord._id ? {
               ...prev,
               phoneModels: result.phoneModels || prev.phoneModels,
               remark: result.remark ?? prev.remark,
             } : prev);
-            void outbound.fetchRecords(null, outbound.filters);
+            void outbound.changePage(outbound.currentPage);
           }
           return result;
         }}
@@ -388,7 +404,10 @@ export function OutboundList() {
           if (!currentRecord?._id || !currentRecord.orderIds?.length) return;
           const linkedOrderIds = currentRecord.orderIds.filter(Boolean);
           const focusOrderId = linkedOrderIds.length === 1 ? linkedOrderIds[0] : '';
-          setEditVisible(false);
+          if (!canAccessPage('/orders')) {
+            MessagePlugin.warning('当前账号无权查看订单');
+            return;
+          }
           openTab('/orders', {
             state: {
               filter: focusOrderId
@@ -405,10 +424,17 @@ export function OutboundList() {
         className="order-form-dialog"
         header="确认删除"
         visible={deleteConfirmVisible}
-        onClose={() => setDeleteConfirmVisible(false)}
+        confirmBtn={{ content: '确认删除', theme: 'danger', loading: deleting }}
+        cancelBtn={{ content: '取消', disabled: deleting }}
+        closeOnEscKeydown={!deleting}
+        closeOnOverlayClick={!deleting}
+        onClose={() => { if (!deletingRef.current) setDeleteConfirmVisible(false); }}
         onConfirm={handleDelete}
       >
-        <p className="text-sm text-ink">确定要删除这条出库记录吗？此操作不可撤销。</p>
+        <p className="text-sm text-ink">确认删除以下出库记录？此操作不可撤销。</p>
+        {currentRecord && <p className="mt-3 break-all rounded-lg bg-gray-50 p-3 text-sm tabular-nums text-ink">
+          {getOutboundRecipientName(currentRecord) || '姓名未填写'} · {currentRecord.outboundDate} · {currentRecord.trackingNumber || currentRecord._id}
+        </p>}
       </Dialog>
 
       <RecordExportDialog

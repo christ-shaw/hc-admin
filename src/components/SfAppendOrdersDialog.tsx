@@ -74,7 +74,7 @@ export function SfAppendOrdersDialog({ target, onClose, onSuccess }: Props) {
   };
 
   const recipient = shipment?.orderSnapshot || target?.order;
-  return <Dialog header="追加订单到已打印面单" visible={!!target} width="960px"
+  return <Dialog className="order-form-dialog" header="追加订单到已打印面单" visible={!!target} width="960px"
     onClose={() => !saving && onClose()} onConfirm={append}
     confirmBtn={{ content: `确认追加（${selected.length}）`, loading: saving,
       disabled: loading || !confirmed || !selected.length || selected.length > 20 }}

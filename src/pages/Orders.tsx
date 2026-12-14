@@ -11,7 +11,7 @@ import { useOrders } from '../hooks/useOrders';
 import { usePhoneModels } from '../hooks/usePhoneModels';
 import { formatDate, getTotalQuantity } from '../utils/format';
 import { parseOrderExcel, exportOrderExcel } from '../utils/orderExcel';
-import { getOrderProducts, getOrderTotalAmount, getOrderTotalQuantity, getOrderPaymentSplits, hasUnreceivedPayment } from '../utils/orderProducts';
+import { displayOrderAmount, getOrderProducts, getOrderTotalAmount, getOrderTotalQuantity, getOrderPaymentSplits, hasUnreceivedPayment } from '../utils/orderProducts';
 import { getBrandLabel, getProductLabel } from '../data/dict';
 import {
   parseConsigneeInfo,
@@ -712,6 +712,11 @@ export function Orders() {
   const location = useLocation();
   const dictionaries = useDictionaries();
   const { can } = usePermission();
+  const mayCreate = can('orders:create');
+  const mayEdit = can('orders:update');
+  const mayGenerate = can('outbound:create');
+  const savingRef = useRef(false);
+  const generatingRef = useRef(false);
   const productModels = usePhoneModels();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -941,10 +946,12 @@ export function Orders() {
       setShowMoreFilters(true); // 让来自首页卡片的异常筛选可见
     }
 
+    setSelectedRowKeys([]);
+    setDetailVisible(false);
     setFilters(initialFilters);
     let cancelled = false;
     void orders.fetchRecords(null, initialFilters).then(result => {
-      if (cancelled) return;
+      if (cancelled || !result) return;
       handledLocationKeysRef.current.add(location.key);
       if (!state?.focusOrderId) return;
       const target = result?.records.find(record => record._id === state.focusOrderId);
@@ -959,7 +966,7 @@ export function Orders() {
   }, [location.key, location.pathname, location.state]);
 
   const handleSearch = () => {
-    orders.resetFilters();
+    setSelectedRowKeys([]);
     const searchFilters: OrderFilters = { ...filters };
     // trim 字符串字段，避免前后空格导致查不到
     if (searchFilters.serialNumber) searchFilters.serialNumber = searchFilters.serialNumber.trim();
@@ -971,7 +978,7 @@ export function Orders() {
   const handleReset = () => {
     setFilters({});
     setShowMoreFilters(false);
-    orders.resetFilters();
+    setSelectedRowKeys([]);
     orders.fetchRecords(null, {});
   };
 
@@ -1017,6 +1024,7 @@ export function Orders() {
   };
 
   const handleImportConfirm = async () => {
+    if (!mayCreate || importing) return;
     setImporting(true);
     try {
       const result = await orders.importOrders(importPreviewData);
@@ -1207,10 +1215,17 @@ export function Orders() {
   };
 
   /** 新增订单 — 打开向导 Step 1 */
+  const preparingAdd = useRef(false);
+  const wizardBusy = useRef(false);
+  wizardBusy.current = editVisible || addVisible || !mayCreate;
   const handleAddOpen = async () => {
+    if (wizardBusy.current || preparingAdd.current) return;
+    preparingAdd.current = true;
     const today = new Date();
     const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-    const operatorName = await getCurrentOperatorName();
+    const operatorName = await getCurrentOperatorName().catch(() => '');
+    preparingAdd.current = false;
+    if (wizardBusy.current) return;
     const nickname = operatorName || SALESPERSONS[0];
     setAddForm({ ...EMPTY_ORDER, date: dateStr, salesperson: nickname, products: [{ ...EMPTY_PRODUCT }] });
     setAddCopySourceSerial(null);
@@ -1337,7 +1352,7 @@ export function Orders() {
         }
         if (normalizeShippingFeeValue(addForm.shippingFee) !== 'pickup' && !addForm.consigneeAddress.trim()) { MessagePlugin.warning('请填写收货人地址'); return; }
         if (!addForm.shippingFee) { MessagePlugin.warning('请选择快递方式'); return; }
-        if (addAutoOutbound.enabled === null) { MessagePlugin.warning('请选择是否自动生成出库单'); return; }
+        if (mayGenerate && addAutoOutbound.enabled === null) { MessagePlugin.warning('请选择是否自动生成出库单'); return; }
       }
     }
     if (addStep === 5) {
@@ -1384,7 +1399,17 @@ export function Orders() {
     ));
   useTabDirty(orderPageDirty, '订单管理');
 
+  const requestCloseEdit = () => {
+    if (savingRef.current) return;
+    const dirty = JSON.stringify(editForm) !== editInitialRef.current || editAttachFiles.length > 0;
+    if (dirty && !window.confirm('放弃本次订单修改及新增附件？')) return;
+    setEditVisible(false);
+    setEditStep(1);
+    setEditAttachFiles([]);
+  };
+
   const handleRequestCloseAdd = () => {
+    if (savingRef.current) return;
     if (isAddFormDirty()) {
       setAddCloseConfirmVisible(true);
     } else {
@@ -1412,7 +1437,9 @@ export function Orders() {
 
   /** 新增订单 — 预览确认后提交（Step 6） */
   const handleAddSave = async () => {
-    if (saving) return;
+    if (savingRef.current) return;
+    if (!mayCreate) { MessagePlugin.warning('没有订单新增权限，请联系管理员'); return; }
+    savingRef.current = true;
     setSaving(true);
     try {
       // 上传附件到云存储
@@ -1500,7 +1527,7 @@ export function Orders() {
           : (newRecord.products && newRecord.products.length > 1 ? `新增订单成功，含 ${newRecord.products.length} 条货品` : '新增订单成功'));
         // 勾选了"保存后自动生成待出库单"且订单为待发货时，自动生成；失败不影响订单已创建
         const newOrderId = result.savedIds?.[0];
-        if (addAutoOutbound.enabled === true && addForm.needsOutbound && newOrderId && isPendingShipmentStatus(shipmentFields.status)) {
+        if (mayGenerate && addAutoOutbound.enabled === true && addForm.needsOutbound && newOrderId && isPendingShipmentStatus(shipmentFields.status)) {
           const gen = await orders.generateOutbound([newOrderId], addForm.shippingFee, addForm.customerRemark.trim());
           if (gen.success) {
             MessagePlugin.success('已自动生成待出库单');
@@ -1523,6 +1550,7 @@ export function Orders() {
     } catch (err) {
       MessagePlugin.error('新增异常: ' + String(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -1687,9 +1715,14 @@ export function Orders() {
   // 合并多订单生成一个出库单：校验同收件信息、均需出库、均未生成、均待发货
   const handleMergeGenerateOpen = useCallback(() => {
     const selected = orders.getAllRecords().filter(r => selectedRowKeys.includes(r._id));
+    if (!mayGenerate || orders.loading || orders.failed) return;
+    if (selected.length !== selectedRowKeys.length) {
+      MessagePlugin.warning('部分勾选的订单已失效，请清空后重新选择');
+      return;
+    }
     if (selected.length < 2) { MessagePlugin.warning('请至少选择 2 条订单合并'); return; }
     const bad = selected.find(r => (r.cancellationState && r.cancellationState !== 'active') || !r.needsOutbound || !isPendingShipmentStatus(r.status) || r.outboundRecordId);
-    if (bad) { MessagePlugin.warning('所选订单须均为「需要出库 + 未发货 + 未生成出库单」'); return; }
+    if (bad) { MessagePlugin.warning(`订单 ${bad.serialNumber || bad._id} 已不满足待出库条件，请重新选择`); return; }
     const recipientKey = [selected[0].consignee, selected[0].consigneePhone, selected[0].consigneeAddress]
       .map(value => String(value || '').trim()).join('|');
     if (!selected.every(r => [r.consignee, r.consigneePhone, r.consigneeAddress]
@@ -1697,11 +1730,29 @@ export function Orders() {
       MessagePlugin.warning('合并的订单必须使用相同的收件人、电话和地址'); return;
     }
     openGenerateDialog(selected);
-  }, [orders, selectedRowKeys, openGenerateDialog]);
+  }, [orders, selectedRowKeys, openGenerateDialog, mayGenerate]);
 
   const handleConfirmGenerateOutbound = useCallback(async () => {
-    if (genOutOrders.length === 0) return;
+    if (!mayGenerate || generatingRef.current || genOutOrders.length === 0) return;
+    const current = new Map(orders.getAllRecords().map(row => [row._id, row]));
+    const stale = genOutOrders.find(row => {
+      const latest = current.get(row._id);
+      return !latest || (latest.cancellationState && latest.cancellationState !== 'active')
+        || !latest.needsOutbound || !isPendingShipmentStatus(latest.status) || latest.outboundRecordId
+        || row.consignee !== latest.consignee || row.consigneePhone !== latest.consigneePhone
+        || row.consigneeAddress !== latest.consigneeAddress;
+    });
+    if (stale) {
+      MessagePlugin.warning(`订单 ${stale.serialNumber || stale._id} 状态或收件信息已变化，请重新选择`);
+      return;
+    }
+    if (genOutOrders.length > 1 && (selectedRowKeys.length !== genOutOrders.length
+      || genOutOrders.some(row => !selectedRowKeys.includes(row._id)))) {
+      MessagePlugin.warning('选择已变化，请返回列表重新确认');
+      return;
+    }
     if (!genOutShippingMethod) { MessagePlugin.warning('请选择快递方式'); return; }
+    generatingRef.current = true;
     setGenOutSubmitting(true);
     try {
       const result = await orders.generateOutbound(genOutOrders.map(o => o._id), genOutShippingMethod, genOutRemark);
@@ -1714,9 +1765,10 @@ export function Orders() {
         MessagePlugin.error(result.errMsg || '生成出库单失败');
       }
     } finally {
+      generatingRef.current = false;
       setGenOutSubmitting(false);
     }
-  }, [genOutOrders, genOutShippingMethod, genOutRemark, orders]);
+  }, [genOutOrders, genOutShippingMethod, genOutRemark, orders, selectedRowKeys, mayGenerate]);
 
   const handleSelectShipRecord = useCallback((record: OutboundRecord) => {
     if (!record.trackingNumber) {
@@ -1925,6 +1977,9 @@ export function Orders() {
   const handleEditPrev = () => setEditStep(prev => Math.max(prev - 1, 1));
 
   const handleEditSave = async () => {
+    if (savingRef.current) return;
+    if (!mayEdit) { MessagePlugin.warning('没有订单编辑权限，请联系管理员'); return; }
+    savingRef.current = true;
     setSaving(true);
     try {
       // 上传新增附件到云存储
@@ -2003,12 +2058,13 @@ export function Orders() {
     } catch (err) {
       MessagePlugin.error('修改异常: ' + String(err));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const columns = useMemo(() => [
-    { colKey: 'row-select', type: 'multiple' as const, width: 46 },
+    ...(mayGenerate ? [{ colKey: 'row-select', type: 'multiple' as const, width: 46 }] : []),
     { colKey: 'serialNumber', title: '序号', width: 60 },
     { colKey: 'date', title: '日期', width: 100, cell: ({ row }: { row: OrderRecord }) => formatDate(row.date, false) },
     { colKey: 'orderType', title: '订单类型', width: 90, cell: ({ row }: { row: OrderRecord }) => getDictLabel(ORDER_TYPE_MAP, row.orderType) || '-' },
@@ -2054,7 +2110,7 @@ export function Orders() {
       },
     },
     { colKey: 'quantity', title: '数量', width: 60, cell: ({ row }: { row: OrderRecord }) => getOrderTotalQuantity(row) || '-' },
-    { colKey: 'amount', title: '金额', width: 80, cell: ({ row }: { row: OrderRecord }) => { const total = getOrderTotalAmount(row); return total ? `¥${total}` : '-'; } },
+    { colKey: 'amount', title: '金额', width: 116, align: 'right' as const, cell: ({ row }: { row: OrderRecord }) => displayOrderAmount(row) },
     {
       colKey: 'status', title: '订单状态', width: 80,
       cell: ({ row }: { row: OrderRecord }) => {
@@ -2088,7 +2144,7 @@ export function Orders() {
             onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleDetail(row); }}>
             详情
           </Button>
-          {(!row.cancellationState || row.cancellationState === 'active') && isPendingShipmentStatus(row.status) && (
+          {mayEdit && (!row.cancellationState || row.cancellationState === 'active') && isPendingShipmentStatus(row.status) && (
             <Button variant="text" theme="primary" size="small"
               onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleShipOpen(row); }}>
               发货
@@ -2100,7 +2156,7 @@ export function Orders() {
               // 按业务场景分组，最后一项的 divider 会显示在该组下方。
               const basicActions: DropdownOption[] = [
                 { content: '简介', value: 'introduction' },
-                { content: '编辑', value: 'edit' },
+                ...(mayEdit ? [{ content: '编辑', value: 'edit' }] : []),
                 ...(isRenewalEligible(row) && can('orders:create') ? [{ content: '续租', value: 'renewal' }] : []),
                 ...(isRental2TransferEligible(row) && can('orders:create') ? [
                   { content: '部分转租赁2', value: 'partialRental2Transfer' },
@@ -2109,13 +2165,13 @@ export function Orders() {
                 ...(can('orders:create') ? [{ content: '复制订单', value: 'copy' }] : []),
               ];
               const deliveryActions: DropdownOption[] = [
-                ...(row.needsOutbound && isPendingShipmentStatus(row.status) && !row.outboundRecordId ? [{ content: '生成出库单', value: 'generateOutbound' }] : []),
-                { content: '修改快递单号', value: 'manualTracking' },
+                ...(mayGenerate && row.needsOutbound && isPendingShipmentStatus(row.status) && !row.outboundRecordId ? [{ content: '生成出库单', value: 'generateOutbound' }] : []),
+                ...(mayEdit ? [{ content: '修改快递单号', value: 'manualTracking' }] : []),
                 ...(row.outboundRecordId ? [{ content: '出库单', value: 'viewOutbound' }] : []),
               ];
               const afterSaleActions: DropdownOption[] = [
-                ...(canRegisterReturn(row) ? [{ content: '退货 / 换机', value: 'saleReturn' }] : []),
-                ...(shouldShowAfterSaleInboundConfirm(row) ? [{ content: '售后回库确认', value: 'afterSaleInbound' }] : []),
+                ...((mayEdit || mayCreate) && canRegisterReturn(row) ? [{ content: '退货 / 换机', value: 'saleReturn' }] : []),
+                ...(mayEdit && shouldShowAfterSaleInboundConfirm(row) ? [{ content: '售后回库确认', value: 'afterSaleInbound' }] : []),
               ];
               const actionGroups = [
                 basicActions,
@@ -2153,7 +2209,7 @@ export function Orders() {
         </div>
       ),
     },
-  ], [handleDetail, handleViewOutbound, handleIntroduction, handleRenewalOpen, handleRental2TransferOpen, handleCopyOpen, handleEditOpen, handleManualTrackingOpen, handleShipOpen, handleGenerateOutboundOpen, handleAfterSaleInboundOpen, can, ORDER_SOURCE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, ORDER_ATTRIBUTE_MAP, ORDER_STATUS_MAP]);
+  ], [handleDetail, handleViewOutbound, handleIntroduction, handleRenewalOpen, handleRental2TransferOpen, handleCopyOpen, handleEditOpen, handleManualTrackingOpen, handleShipOpen, handleGenerateOutboundOpen, handleAfterSaleInboundOpen, can, mayCreate, mayEdit, mayGenerate, ORDER_SOURCE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, ORDER_ATTRIBUTE_MAP, ORDER_STATUS_MAP]);
 
   const displayRecords = orders.getPageRecords(orders.currentPage);
   const pendingCustomerArchives = displayRecords.filter(record => record.customerArchiveRequested && !record.customerId && record.customerLinkStatus !== 'ignored');
@@ -2178,13 +2234,17 @@ export function Orders() {
           <OrderCustomerArchiveRetry key={record._id} orderId={record._id} serialNumber={record.serialNumber}
             onComplete={() => { void orders.fetchRecords(null, orders.filters); }} />)}</div>
       </details>}
-      <PageHeader title="订单管理" summary={`当前筛选共 ${orders.totalRecords} 条订单`}>
-        {selectedRowKeys.length >= 2 && (
-          <Button theme="primary" variant="outline" onClick={handleMergeGenerateOpen}>
+      <PageHeader title="订单管理" summary={orders.loading ? "正在查询订单…" : orders.failed ? "订单查询失败" : `当前筛选共 ${orders.totalRecords} 条订单`}>
+        {mayGenerate && !!selectedRowKeys.length && <>
+          <span className="text-sm text-muted">本页已选 {displayRecords.filter(row => selectedRowKeys.includes(row._id)).length} 条，共 {selectedRowKeys.length} 条</span>
+          <Button variant="text" onClick={() => setSelectedRowKeys([])}>清空选择</Button>
+        </>}
+        {mayGenerate && selectedRowKeys.length >= 2 && (
+          <Button theme="primary" variant="outline" disabled={orders.loading || !!orders.failed} onClick={handleMergeGenerateOpen}>
             合并生成出库单（{selectedRowKeys.length}）
           </Button>
         )}
-        <Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
+        {mayCreate && <><Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
           新增订单
         </Button>
         <input
@@ -2207,8 +2267,21 @@ export function Orders() {
           }}
         >
           <Button theme="default" icon={<Upload size={16} />}>导入 / 导出</Button>
-        </Dropdown>
+        </Dropdown></>}
+        {!mayCreate && <Button variant="outline" onClick={handleExport}>导出 Excel</Button>}
       </PageHeader>
+      {orders.failed && <div role="alert" className="flex items-center gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+        {orders.failed.message} {orders.loaded && `仍显示上次查询结果，第 ${orders.currentPage} 页`}
+        <Button variant="outline" loading={orders.loading} onClick={async () => {
+          const failure = orders.failed;
+          if (!failure) return;
+          const result = await orders.fetchRecords(failure.cursor, failure.filters);
+          if (!result || !failure.filters.orderId) return;
+          const target = result.records.find(row => row._id === failure.filters.orderId);
+          if (target) handleDetail(target);
+          else MessagePlugin.warning('未找到对应的关联订单');
+        }}>重试</Button>
+      </div>}
 
       {returnOrder && (
         <SaleReturnDialog
@@ -2252,7 +2325,7 @@ export function Orders() {
                 aria-label="开始日期" title="开始日期"
                 value={filters.startDate || ''}
                 onChange={(e) => setFilters(prev => ({ ...prev, startDate: e.target.value }))} />
-              <span className="text-gray-400 text-xs">至</span>
+              <span className="text-muted text-xs">至</span>
               <input type="date" className="order-filter-date-input w-full min-w-0 px-3 border border-gray-300 text-sm focus:outline-none focus:border-blue-500"
                 aria-label="结束日期" title="结束日期"
                 value={filters.endDate || ''}
@@ -2318,21 +2391,26 @@ export function Orders() {
             上一页
           </Button>
           <span className="text-sm text-gray-500">第 {orders.currentPage} 页</span>
-          <Button size="small" variant="outline" disabled={!canGoNextPage || orders.loading}
+          <Button size="small" variant="outline" disabled={!canGoNextPage || orders.loading || !!orders.failed}
             onClick={handleNextPage}>
             下一页
           </Button>
-          <span className="text-sm tabular-nums text-muted">共 {orders.totalRecords} 条</span>
+          {orders.loaded && <span className="text-sm tabular-nums text-muted">共 {orders.totalRecords} 条</span>}
         </>}>
         <Table
           data={displayRecords}
+          empty={orders.failed ? '查询失败，请重试' : '暂无订单'}
           columns={columns}
           size="small"
           loading={orders.loading}
           rowKey="_id"
           tableLayout="fixed"
           selectedRowKeys={selectedRowKeys}
-          onSelectChange={(keys: Array<string | number>) => setSelectedRowKeys(keys)}
+          onSelectChange={(keys: Array<string | number>) => {
+            if (orders.failed || orders.loading) return;
+            const pageIds = new Set(displayRecords.map(row => row._id));
+            setSelectedRowKeys(previous => [...new Set([...previous.filter(id => !pageIds.has(String(id))), ...keys])]);
+          }}
           hover
           stripe
           rowClassName={({ row }: { row: OrderRecord }) => {
@@ -2390,9 +2468,9 @@ export function Orders() {
                 </div>
               ))}
             </div>
-            {introductionAttachmentsLoading && <p className="mt-2 text-xs text-gray-400">正在加载附件...</p>}
+            {introductionAttachmentsLoading && <p className="mt-2 text-xs text-muted">正在加载附件...</p>}
             {!introductionAttachmentsLoading && (
-              <p className="mt-2 text-xs text-gray-400">图片复制后可直接粘贴到微信；文档请下载后拖入微信发送。</p>
+              <p className="mt-2 text-xs text-muted">图片复制后可直接粘贴到微信；文档请下载后拖入微信发送。</p>
             )}
           </div>
         )}
@@ -2400,14 +2478,14 @@ export function Orders() {
 
       <Drawer header="订单详情" visible={detailVisible} onClose={() => setDetailVisible(false)} size="min(720px, 96vw)"
         footer={<div className="flex flex-wrap justify-end gap-2">
-          {currentRecord && canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
+          {currentRecord && (mayEdit || mayCreate) && canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
           {currentRecord && can('orders:cancel') && <Button variant="outline" onClick={() => { setDetailVisible(false); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
           <Button onClick={() => setDetailVisible(false)}>关闭</Button>
         </div>}>
         {currentRecord && (
           <div className="space-y-4 text-sm tabular-nums">
             <div className="flex items-center justify-between rounded-xl bg-blue-50 p-4">
-              <div><span className="text-xs text-muted">订单金额</span><p className="text-2xl font-semibold text-ink">¥{getOrderTotalAmount(currentRecord)}</p></div>
+              <div><span className="text-xs text-muted">订单金额</span><p className="text-2xl font-semibold text-ink">{displayOrderAmount(currentRecord)}</p></div>
               <StatusPill theme={STATUS_TAG_THEME[currentRecord.status] || 'default'} label={getDictLabel(ORDER_STATUS_MAP, currentRecord.status) || '--'} />
             </div>
             <section className="glass-card p-4">
@@ -2458,7 +2536,7 @@ export function Orders() {
                     const showPayment = shouldShowProductPaymentFields(currentRecord.orderSource, currentRecord.orderType, currentRecord.orderAttribute, product.brand);
                     return <tr key={index} className="border-t border-line">
                       {[getBrandLabel(product.brand), getProductLabel(product.productName), product.specification, product.quantity,
-                        showPayment && product.unitPrice ? `¥${product.unitPrice}` : '—', showPayment && product.amount ? `¥${product.amount}` : '—'
+                        showPayment && product.unitPrice != null ? `¥${product.unitPrice}` : '—', showPayment && product.amount != null ? `¥${product.amount}` : '—'
                       ].map((value, column) => <td key={column} className="px-3 py-2">{value ?? '—'}</td>)}
                     </tr>;
                   })}</tbody>
@@ -2535,9 +2613,9 @@ export function Orders() {
         footer={<Button onClick={() => { setOutboundDetailVisible(false); setOutboundDetail(null); }}>关闭</Button>}
       >
         {outboundDetailLoading ? (
-          <div className="py-8 text-center text-gray-400">正在查询出库单...</div>
+          <div className="py-8 text-center text-muted">正在查询出库单...</div>
         ) : !outboundDetail ? (
-          <div className="py-8 text-center text-gray-400">未找到关联的出库单（可能已被删除）</div>
+          <div className="py-8 text-center text-muted">未找到关联的出库单（可能已被删除）</div>
         ) : (
           <div className="space-y-2 text-sm">
             <DetailRow label="出库状态" value={(() => {
@@ -2577,9 +2655,9 @@ export function Orders() {
             根据收件人名称「<span className="font-medium text-gray-800">{shipTarget?.consignee || '-'}</span>」匹配发货记录
           </div>
           {shipLoading ? (
-            <div className="py-8 text-center text-gray-400">正在查询发货记录...</div>
+            <div className="py-8 text-center text-muted">正在查询发货记录...</div>
           ) : shipRecords.length === 0 ? (
-            <div className="py-8 text-center text-gray-400">未找到可用的发货记录</div>
+            <div className="py-8 text-center text-muted">未找到可用的发货记录</div>
           ) : (
             <div className="max-h-[420px] overflow-auto space-y-2">
               {shipRecords.map((record, index) => (
@@ -2588,11 +2666,11 @@ export function Orders() {
                   className="w-full border border-gray-200 rounded-lg p-3 hover:border-blue-400 hover:bg-blue-50/40"
                 >
                   <div className="grid grid-cols-1 gap-1 text-sm text-gray-800">
-                    <div><span className="text-gray-400">发货时间：</span>{formatDate(record.outboundDate, 'record')}</div>
-                    <div><span className="text-gray-400">客户名称：</span>{record.customerName || '-'}</div>
-                    <div><span className="text-gray-400">发货单号：</span>{record.trackingNumber || '-'}</div>
-                    <div><span className="text-gray-400">手机型号：</span>{formatPhoneModels(record.phoneModels)}</div>
-                    <div><span className="text-gray-400">发货数量：</span>{getOutboundPhoneTotal(record) || '-'}</div>
+                    <div><span className="text-muted">发货时间：</span>{formatDate(record.outboundDate, 'record')}</div>
+                    <div><span className="text-muted">客户名称：</span>{record.customerName || '-'}</div>
+                    <div><span className="text-muted">发货单号：</span>{record.trackingNumber || '-'}</div>
+                    <div><span className="text-muted">手机型号：</span>{formatPhoneModels(record.phoneModels)}</div>
+                    <div><span className="text-muted">发货数量：</span>{getOutboundPhoneTotal(record) || '-'}</div>
                   </div>
                   <div className="flex justify-end gap-2 mt-3">
                     <Button
@@ -2635,13 +2713,13 @@ export function Orders() {
         <div className="space-y-3 text-sm">
           <p className="text-gray-600">确认使用以下发货记录更新订单吗？</p>
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
-            <div><span className="text-gray-400">订单客户：</span><span className="text-gray-800">{shipTarget?.customerName || '-'}</span></div>
-            <div><span className="text-gray-400">收件人：</span><span className="text-gray-800">{shipTarget?.consignee || '-'}</span></div>
-            <div><span className="text-gray-400">发货时间：</span><span className="text-gray-800">{selectedShipRecord ? formatDate(selectedShipRecord.outboundDate, 'record') : '-'}</span></div>
-            <div><span className="text-gray-400">发货客户：</span><span className="text-gray-800">{selectedShipRecord?.customerName || '-'}</span></div>
-            <div><span className="text-gray-400">快递单号：</span><span className="font-medium text-gray-900">{selectedShipRecord?.trackingNumber || '-'}</span></div>
-            <div><span className="text-gray-400">手机型号：</span><span className="text-gray-800">{formatPhoneModels(selectedShipRecord?.phoneModels)}</span></div>
-            <div><span className="text-gray-400">发货数量：</span><span className="text-gray-800">{getOutboundPhoneTotal(selectedShipRecord) || '-'}</span></div>
+            <div><span className="text-muted">订单客户：</span><span className="text-gray-800">{shipTarget?.customerName || '-'}</span></div>
+            <div><span className="text-muted">收件人：</span><span className="text-gray-800">{shipTarget?.consignee || '-'}</span></div>
+            <div><span className="text-muted">发货时间：</span><span className="text-gray-800">{selectedShipRecord ? formatDate(selectedShipRecord.outboundDate, 'record') : '-'}</span></div>
+            <div><span className="text-muted">发货客户：</span><span className="text-gray-800">{selectedShipRecord?.customerName || '-'}</span></div>
+            <div><span className="text-muted">快递单号：</span><span className="font-medium text-gray-900">{selectedShipRecord?.trackingNumber || '-'}</span></div>
+            <div><span className="text-muted">手机型号：</span><span className="text-gray-800">{formatPhoneModels(selectedShipRecord?.phoneModels)}</span></div>
+            <div><span className="text-muted">发货数量：</span><span className="text-gray-800">{getOutboundPhoneTotal(selectedShipRecord) || '-'}</span></div>
             {selectedShipRecord && (
               <Button size="small" variant="outline" onClick={() => handlePreviewShipPhotos(selectedShipRecord)}>
                 查看发货照片
@@ -2678,10 +2756,10 @@ export function Orders() {
       >
         <div className="space-y-3 text-sm">
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 space-y-2">
-            <div><span className="text-gray-400">客户：</span><span className="text-gray-800">{genOutOrders[0]?.customerName || '-'}</span></div>
-            <div><span className="text-gray-400">收货人：</span><span className="text-gray-800">{genOutOrders[0]?.consignee || '-'}</span></div>
+            <div><span className="text-muted">客户：</span><span className="text-gray-800">{genOutOrders[0]?.customerName || '-'}</span></div>
+            <div><span className="text-muted">收货人：</span><span className="text-gray-800">{genOutOrders[0]?.consignee || '-'}</span></div>
             <div>
-              <span className="text-gray-400">货品：</span>
+              <span className="text-muted">货品：</span>
               <div className="mt-1 space-y-1">
                 {genOutOrders.flatMap(o => {
                   const items = getOrderProducts(o);
@@ -2689,7 +2767,7 @@ export function Orders() {
                   return rows.map((item, index) => (
                     <div key={`${o._id}_${index}`} className="text-gray-800">
                       {item ? ([item.brand, item.productName, item.specification].filter(Boolean).join(' / ') || '-') : '-'} × {item?.quantity ?? '-'}
-                      <span className="text-gray-400 ml-1">（单号 {o.serialNumber}）</span>
+                      <span className="text-muted ml-1">（单号 {o.serialNumber}）</span>
                     </div>
                   ));
                 })}
@@ -2725,14 +2803,14 @@ export function Orders() {
       >
         <div className="space-y-3">
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
-            <div><span className="text-gray-400">发货客户：</span>{shipPhotoTarget?.customerName || '-'}</div>
-            <div className="mt-1"><span className="text-gray-400">手机型号：</span>{formatPhoneModels(shipPhotoTarget?.phoneModels)}</div>
-            <div className="mt-1"><span className="text-gray-400">发货数量：</span>{getOutboundPhoneTotal(shipPhotoTarget) || '-'}</div>
+            <div><span className="text-muted">发货客户：</span>{shipPhotoTarget?.customerName || '-'}</div>
+            <div className="mt-1"><span className="text-muted">手机型号：</span>{formatPhoneModels(shipPhotoTarget?.phoneModels)}</div>
+            <div className="mt-1"><span className="text-muted">发货数量：</span>{getOutboundPhoneTotal(shipPhotoTarget) || '-'}</div>
           </div>
           {shipPhotoLoading ? (
-            <div className="py-8 text-center text-gray-400">正在加载发货照片...</div>
+            <div className="py-8 text-center text-muted">正在加载发货照片...</div>
           ) : !shipPhotoTarget?.phonePhotos || shipPhotoTarget.phonePhotos.length === 0 ? (
-            <div className="py-8 text-center text-gray-400">该发货记录暂无照片</div>
+            <div className="py-8 text-center text-muted">该发货记录暂无照片</div>
           ) : (
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3 max-h-[520px] overflow-auto">
               {shipPhotoTarget.phonePhotos.map((photo, index) => {
@@ -2748,9 +2826,9 @@ export function Orders() {
                         <img src={url} alt={`发货照片 ${index + 1}`} className="w-full h-40 object-cover" />
                       </button>
                     ) : (
-                      <div className="h-40 flex items-center justify-center text-xs text-gray-400">照片加载失败</div>
+                      <div className="h-40 flex items-center justify-center text-xs text-muted">照片加载失败</div>
                     )}
-                    <div className="px-2 py-1 text-xs text-gray-400 truncate">照片 {index + 1}</div>
+                    <div className="px-2 py-1 text-xs text-muted truncate">照片 {index + 1}</div>
                   </div>
                 );
               })}
@@ -2769,9 +2847,9 @@ export function Orders() {
       >
         <div className="space-y-4">
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
-            <div><span className="text-gray-400">订单客户：</span>{afterSaleInboundTarget?.customerName || '-'}</div>
-            <div className="mt-1"><span className="text-gray-400">订单类型：</span>{afterSaleInboundTarget ? getDictLabel(ORDER_TYPE_MAP, afterSaleInboundTarget.orderType) : '-'}</div>
-            <div className="mt-1"><span className="text-gray-400">当前归还状态：</span>{afterSaleInboundTarget?.returnStatus ? getDictLabel(RETURN_STATUS_MAP, afterSaleInboundTarget.returnStatus) : '-'}</div>
+            <div><span className="text-muted">订单客户：</span>{afterSaleInboundTarget?.customerName || '-'}</div>
+            <div className="mt-1"><span className="text-muted">订单类型：</span>{afterSaleInboundTarget ? getDictLabel(ORDER_TYPE_MAP, afterSaleInboundTarget.orderType) : '-'}</div>
+            <div className="mt-1"><span className="text-muted">当前归还状态：</span>{afterSaleInboundTarget?.returnStatus ? getDictLabel(RETURN_STATUS_MAP, afterSaleInboundTarget.returnStatus) : '-'}</div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
@@ -2805,9 +2883,9 @@ export function Orders() {
           </p>
 
           {afterSaleInboundLoading ? (
-            <div className="py-8 text-center text-gray-400">正在查询入库记录...</div>
+            <div className="py-8 text-center text-muted">正在查询入库记录...</div>
           ) : afterSaleInboundRecords.length === 0 ? (
-            <div className="py-8 text-center text-gray-400">暂无匹配的入库记录</div>
+            <div className="py-8 text-center text-muted">暂无匹配的入库记录</div>
           ) : (
             <div className="max-h-[420px] overflow-auto space-y-2">
               {afterSaleInboundRecords.map((record, index) => (
@@ -2816,14 +2894,14 @@ export function Orders() {
                   className="w-full border border-gray-200 rounded-lg p-3 hover:border-blue-400 hover:bg-blue-50/40"
                 >
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1 text-sm text-gray-800">
-                    <div><span className="text-gray-400">入库时间：</span>{formatDate(record.inboundDate, 'record')}</div>
-                    <div><span className="text-gray-400">客户名称：</span>{record.customerName || '-'}</div>
-                    <div><span className="text-gray-400">渠道类型：</span>{dictionaries.getLabel(DICT_CODES.channelType, record.type)}</div>
-                    <div><span className="text-gray-400">渠道名称：</span>{record.shopName || '-'}</div>
-                    <div><span className="text-gray-400">快递单号：</span><span className="font-medium text-gray-900">{record.trackingNumber || '-'}</span></div>
-                    <div><span className="text-gray-400">入库数量：</span>{getTotalQuantity(record) || '-'}</div>
-                    <div className="md:col-span-2"><span className="text-gray-400">手机型号：</span>{formatPhoneModels(record.phoneModels)}</div>
-                    {record.remark && <div className="md:col-span-2"><span className="text-gray-400">备注：</span>{record.remark}</div>}
+                    <div><span className="text-muted">入库时间：</span>{formatDate(record.inboundDate, 'record')}</div>
+                    <div><span className="text-muted">客户名称：</span>{record.customerName || '-'}</div>
+                    <div><span className="text-muted">渠道类型：</span>{dictionaries.getLabel(DICT_CODES.channelType, record.type)}</div>
+                    <div><span className="text-muted">渠道名称：</span>{record.shopName || '-'}</div>
+                    <div><span className="text-muted">快递单号：</span><span className="font-medium text-gray-900">{record.trackingNumber || '-'}</span></div>
+                    <div><span className="text-muted">入库数量：</span>{getTotalQuantity(record) || '-'}</div>
+                    <div className="md:col-span-2"><span className="text-muted">手机型号：</span>{formatPhoneModels(record.phoneModels)}</div>
+                    {record.remark && <div className="md:col-span-2"><span className="text-muted">备注：</span>{record.remark}</div>}
                   </div>
                   <div className="flex justify-end mt-3">
                     <Button
@@ -2875,7 +2953,7 @@ export function Orders() {
                 cell: ({ row }: { row: OrderRecord }) => getOrderProducts(row).map(p => p.productName).filter(Boolean).join('、') || '-',
               },
               { colKey: 'quantity', title: '数量', width: 60, cell: ({ row }: { row: OrderRecord }) => getOrderTotalQuantity(row) || '-' },
-              { colKey: 'amount', title: '金额', width: 80, cell: ({ row }: { row: OrderRecord }) => getOrderTotalAmount(row) || '-' },
+              { colKey: 'amount', title: '金额', width: 116, align: 'right' as const, cell: ({ row }: { row: OrderRecord }) => displayOrderAmount(row) },
               { colKey: 'status', title: '状态', width: 80 },
             ]}
             rowKey="_id"
@@ -2884,7 +2962,7 @@ export function Orders() {
             stripe
           />
           {importPreviewData.length > 50 && (
-            <p className="text-center text-gray-400 text-xs py-2">仅显示前 50 条，共 {importPreviewData.length} 条</p>
+            <p className="text-center text-muted text-xs py-2">仅显示前 50 条，共 {importPreviewData.length} 条</p>
           )}
         </div>
       </Dialog>
@@ -2956,7 +3034,7 @@ export function Orders() {
           productModelLoadError={productModels.loadError}
           outboundDecision={addNeedsOutboundDecision}
           onOutboundDecisionChange={handleAddOutboundDecisionChange}
-          autoOutbound={addAutoOutbound}
+          autoOutbound={mayGenerate ? addAutoOutbound : undefined}
           onAutoOutboundChange={setAddAutoOutbound}
         />
       </Dialog>
@@ -2966,7 +3044,7 @@ export function Orders() {
         header="编辑订单"
         className="order-form-dialog"
         visible={editVisible}
-        onClose={() => { setEditVisible(false); setEditStep(1); setEditAttachFiles([]); }}
+        onClose={requestCloseEdit}
         width="760px"
         footer={
           <div className="flex justify-between">
@@ -2976,7 +3054,7 @@ export function Orders() {
               )}
             </div>
             <div className="flex gap-2">
-              <Button onClick={() => { setEditVisible(false); setEditStep(1); setEditAttachFiles([]); }}>取消</Button>
+              <Button onClick={requestCloseEdit}>取消</Button>
               {editStep < 6 ? (
                 <Button theme="primary" icon={<ChevronRight size={16} />} onClick={handleEditNext}>下一步</Button>
               ) : (
@@ -3017,8 +3095,8 @@ export function Orders() {
       >
         <div className="space-y-4">
           <div className="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">
-            <div><span className="text-gray-400">客户名称：</span>{manualTrackingTarget?.customerName || '-'}</div>
-            <div className="mt-1"><span className="text-gray-400">当前单号：</span>{manualTrackingTarget?.trackingNumber || '-'}</div>
+            <div><span className="text-muted">客户名称：</span>{manualTrackingTarget?.customerName || '-'}</div>
+            <div className="mt-1"><span className="text-muted">当前单号：</span>{manualTrackingTarget?.trackingNumber || '-'}</div>
           </div>
           {manualTrackingTarget?.outboundRecordId && (
             <div className="rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-700">
@@ -3058,7 +3136,8 @@ export function Orders() {
         viewOutbound={id => { setCancelTarget(null); void handleViewOutbound({ ...cancelTarget, outboundRecordId: id }); }}
         viewOrder={async id => {
           const result = await callFunction<{ success: boolean; data: OrderRecord[] }>('queryOrders', { data: { orderId: id } }).catch(() => null);
-          if (!result?.data?.[0]) { MessagePlugin.warning('未找到关联订单'); return; }
+          if (!result?.success) { MessagePlugin.error('关联订单查询失败，请重试'); return; }
+          if (!result.data?.[0]) { MessagePlugin.warning('未找到关联订单'); return; }
           setCancelTarget(null);
           handleDetail(result.data[0]);
         }} />}
@@ -3105,7 +3184,7 @@ export function Orders() {
               </div>
             ))}
           </div>
-          <div className="text-center text-xs text-gray-400 mb-4">
+          <div className="text-center text-xs text-muted mb-4">
             {['选择日期范围', '选择销售渠道', '选择人员'][exportStep - 1]}
           </div>
 
@@ -3513,7 +3592,7 @@ function AddOrderWizard({
               }`}>
                 {step > i + 1 ? <Check size={16} /> : i + 1}
               </div>
-              <span className={`text-xs mt-1 ${step >= i + 1 ? 'text-blue-600 font-medium' : 'text-gray-400'}`}>{label}</span>
+              <span className={`text-xs mt-1 ${step >= i + 1 ? 'text-blue-600 font-medium' : 'text-muted'}`}>{label}</span>
             </div>
             {i < stepLabels.length - 1 && (
               <div className={`w-10 h-0.5 mx-1 mb-4 ${step > i + 1 ? 'bg-blue-500' : 'bg-gray-200'}`} />
@@ -3657,7 +3736,7 @@ function AddOrderWizard({
                 <div key={idx} className={`${idx > 0 ? 'mt-3 pt-3 border-t border-gray-200' : ''} mb-3`}>
                   {form.products.length > 1 && (
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs text-gray-400">货品 {idx + 1}</span>
+                      <span className="text-xs text-muted">货品 {idx + 1}</span>
                       <Button size="small" variant="text" theme="danger" icon={<Minus size={14} />} onClick={() => removeProduct(idx)}>删除</Button>
                     </div>
                   )}
@@ -3739,7 +3818,7 @@ function AddOrderWizard({
                       }} />
                     <Button size="small" variant="text" theme="danger" icon={<Minus size={14} />} disabled={splits.length <= 1} onClick={() => removeOrderPaymentSplit(splitIndex)} />
                     {splitIndex === splits.length - 1 && (
-                      <div className={`col-span-3 text-xs ${Math.abs(diff) < 0.01 ? 'text-gray-400' : 'text-red-500'}`}>
+                      <div className={`col-span-3 text-xs ${Math.abs(diff) < 0.01 ? 'text-muted' : 'text-red-500'}`}>
                         收款合计 ¥{splitTotal || 0}，订单总金额 ¥{orderTotal || 0}{Math.abs(diff) >= 0.01 ? `，差额 ¥${diff}` : ''}
                       </div>
                     )}
@@ -3812,7 +3891,7 @@ function AddOrderWizard({
               <>
                 <div>
                   <div className="text-sm text-gray-700">第一步：该订单是否需要出库？ <span className="text-red-500">*</span></div>
-                  <div className="text-xs text-gray-400 mt-0.5">
+                  <div className="text-xs text-muted mt-0.5">
                     {virtualProductOrder ? '虚拟货品单固定为无需出库' : '请主动选择，不会根据订单类型自动确认'}
                   </div>
                 </div>
@@ -3843,7 +3922,7 @@ function AddOrderWizard({
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm text-gray-700">需要出库</div>
-                  <div className="text-xs text-gray-400 mt-0.5">
+                  <div className="text-xs text-muted mt-0.5">
                     {virtualProductOrder
                       ? '虚拟货品单，无需出库（订单状态：不用发货）'
                       : (form.needsOutbound ? '需生成出库单发货（订单状态：未发货）' : '无需出库（订单状态：不用发货）')}
@@ -3874,7 +3953,7 @@ function AddOrderWizard({
                   <div className="mb-3 p-3 bg-blue-50/50 rounded-lg border border-blue-100">
                     <div className="flex items-center gap-2 mb-2">
                       <span className="text-xs text-blue-600 font-medium">🧠 粘贴识别</span>
-                      <span className="text-xs text-gray-400">粘贴包含姓名、电话、地址的文本，AI 自动识别填入</span>
+                      <span className="text-xs text-muted">粘贴包含姓名、电话、地址的文本，AI 自动识别填入</span>
                     </div>
                     <div className="flex gap-2">
                       <Textarea placeholder="例：张三 13800138000 北京市朝阳区建国路88号" value={pasteText}
@@ -3908,7 +3987,7 @@ function AddOrderWizard({
                 outboundDetailsComplete ? (
                   <div className="mt-4 p-3 rounded-lg border border-gray-200 bg-gray-50">
                     <div className="text-sm text-gray-700">第二步：是否自动生成出库单？ <span className="text-red-500">*</span></div>
-                    <div className="text-xs text-gray-400 mt-0.5">自动生成时将复用上方选择的快递方式</div>
+                    <div className="text-xs text-muted mt-0.5">自动生成时将复用上方选择的快递方式</div>
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       <button
                         type="button"
@@ -3929,14 +4008,14 @@ function AddOrderWizard({
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-4 rounded-lg border border-dashed border-gray-200 px-3 py-2 text-xs text-gray-400">
+                  <div className="mt-4 rounded-lg border border-dashed border-gray-200 px-3 py-2 text-xs text-muted">
                     请先完整填写收货人、有效电话、地址和快递方式，再选择是否自动生成出库单。
                   </div>
                 )
               )}
             </>
           ) : mode === 'edit' || outboundDecision === false || virtualProductOrder ? (
-            <div className="text-xs text-gray-400 p-3">该订单无需出库，无需填写收件人信息。</div>
+            <div className="text-xs text-muted p-3">该订单无需出库，无需填写收件人信息。</div>
           ) : null}
         </div>
       )}
@@ -3970,7 +4049,7 @@ function AddOrderWizard({
                     <Input placeholder="多个单号请用逗号或空格分隔，如：SF1234567890, YT9876543210"
                       value={form.returnTrackingNumbers}
                       onChange={val => updateField('returnTrackingNumbers', val as string)} />
-                    <p className="text-xs text-gray-400 mt-1">多个单号请用逗号或空格分隔</p>
+                    <p className="text-xs text-muted mt-1">多个单号请用逗号或空格分隔</p>
                   </div>
                 )}
               </div>
@@ -3987,7 +4066,7 @@ function AddOrderWizard({
                       <FileDown size={14} className="text-blue-400 flex-shrink-0" />
                       <span className="text-sm text-gray-700 truncate">{att.fileName}</span>
                     </div>
-                    <button type="button" className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-red-500 cursor-pointer flex-shrink-0"
+                    <button type="button" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
                       onClick={() => onChange(prev => ({ ...prev, attachments: prev.attachments.filter((_, i) => i !== index) }))}>
                       <X size={14} />
                     </button>
@@ -4010,18 +4089,18 @@ function AddOrderWizard({
               <Button variant="outline" icon={<Upload size={16} />} onClick={() => attachInputRef.current?.click()}>
                 选择附件
               </Button>
-              <span className="text-xs text-gray-400 ml-2">支持图片、PDF、Word、Excel等文件</span>
+              <span className="text-xs text-muted ml-2">支持图片、PDF、Word、Excel等文件</span>
             </div>
             {attachFiles.length > 0 && (
               <div className="space-y-2">
                 {attachFiles.map((file, index) => (
                   <div key={index} className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-lg">
                     <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <Upload size={14} className="text-gray-400 flex-shrink-0" />
+                      <Upload size={14} className="text-muted flex-shrink-0" />
                       <span className="text-sm text-gray-700 truncate">{file.name}</span>
-                      <span className="text-xs text-gray-400 flex-shrink-0">({(file.size / 1024).toFixed(1)}KB)</span>
+                      <span className="text-xs text-muted flex-shrink-0">({(file.size / 1024).toFixed(1)}KB)</span>
                     </div>
-                    <button type="button" className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-red-500 cursor-pointer flex-shrink-0"
+                    <button type="button" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
                       onClick={() => onAttachFilesChange(prev => prev.filter((_, i) => i !== index))}>
                       <X size={14} />
                     </button>
@@ -4142,7 +4221,7 @@ function PreviewItem({ label, value }: { label: string; value: React.ReactNode }
   const display = value === undefined || value === null || value === '' ? '-' : value;
   return (
     <div className="flex gap-2">
-      <span className="text-gray-400 w-20 flex-shrink-0 text-right">{label}</span>
+      <span className="text-muted w-20 flex-shrink-0 text-right">{label}</span>
       <span className="text-gray-700">{display}</span>
     </div>
   );

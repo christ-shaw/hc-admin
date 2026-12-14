@@ -96,7 +96,10 @@ export function RecordExportDialog({
       className="order-form-dialog"
       header={`导出${recordLabel}`}
       visible={visible}
-      onClose={onClose}
+      onClose={() => { if (!exporting) onClose(); }}
+      closeOnEscKeydown={!exporting}
+      closeOnOverlayClick={!exporting}
+      closeBtn={!exporting}
       width="560px"
       footer={null}
     >
@@ -200,7 +203,7 @@ export function RecordExportDialog({
         <div className="flex items-center justify-between pt-4 border-t border-[#EEF0F2]">
           <div>
             {step === 2 && (
-              <Button variant="outline" icon={<ChevronLeft size={14} />} onClick={() => setStep(1)}>上一步</Button>
+              <Button variant="outline" icon={<ChevronLeft size={14} />} disabled={exporting} onClick={() => setStep(1)}>上一步</Button>
             )}
           </div>
           <div className="flex gap-2">
@@ -209,7 +212,7 @@ export function RecordExportDialog({
               <Button theme="primary" icon={<ChevronRight size={14} />} onClick={handleNext}>下一步</Button>
             ) : (
               <Button theme="primary" icon={<FileDown size={14} />} loading={exporting}
-                onClick={() => onExport(startDate, endDate, personName.trim())}>
+                disabled={exporting} onClick={() => onExport(startDate, endDate, personName.trim())}>
                 导出 Excel
               </Button>
             )}

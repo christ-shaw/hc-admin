@@ -40,6 +40,8 @@ export function useInvoices() {
   });
   const stateRef = useRef(state);
   stateRef.current = state;
+  const [loaded, setLoaded] = useState(false);
+  const failed = useRef<{ page: number; filters: InvoiceFilters; pageSize: number } | null>(null);
   const requestIdRef = useRef(0);
 
   const fetchRecords = useCallback(async (page = 1, filters?: InvoiceFilters, pageSize?: number) => {
@@ -61,6 +63,8 @@ export function useInvoices() {
         throw new Error('发票分页数据异常，请刷新后重试');
       }
 
+      failed.current = null;
+      setLoaded(true);
       setState({
         records: result.data,
         currentPage: result.page,
@@ -73,6 +77,7 @@ export function useInvoices() {
       return result;
     } catch (err) {
       if (requestId !== requestIdRef.current) return null;
+      failed.current = { page, filters: currentFilters, pageSize: currentPageSize };
       const error = err instanceof Error ? err.message : String(err);
       console.error('查询发票失败:', err);
       // 失败时保留上一次成功的列表和页码，不伪装成“没有数据”。
@@ -125,5 +130,9 @@ export function useInvoices() {
     }
   }, [fetchRecords]);
 
-  return { ...state, fetchRecords, changePage, addInvoice, updateInvoice, deleteInvoice };
+  const retry = () => {
+    const last = failed.current;
+    if (last) return fetchRecords(last.page, last.filters, last.pageSize);
+  };
+  return { ...state, loaded, retry, fetchRecords, changePage, addInvoice, updateInvoice, deleteInvoice };
 }

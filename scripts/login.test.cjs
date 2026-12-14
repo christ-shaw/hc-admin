@@ -40,7 +40,7 @@ test('网络错误不误报密码错误，未知错误不泄露原始响应', ()
  assert.match(errors.loginErrorMessage({code:'too_many_requests'}), /频繁/);
  assert.equal(errors.loginErrorMessage({message:'private token value'}).includes('private'), false);
 });
-function page(signIn, refreshPermissions = async () => true) {
+function page(signIn, refreshPermissions = async () => true, from) {
  const slots = [], messages = [], navigations = [], requests = [];
  let cursor = 0, tree;
  const node = (type, props) => ({type,props});
@@ -52,7 +52,7 @@ function page(signIn, refreshPermissions = async () => true) {
   };
   if(id === 'tdesign-react') return {Input:'input',Button:'button', MessagePlugin: Object.fromEntries(['warning','error','success'].map(key=>[key,message=>messages.push({key,message})]))};
   if(id === 'lucide-react') return {Package:'icon'};
-  if(id === 'react-router-dom') return {useNavigate:()=> (...args)=>navigations.push(args),useLocation:()=>({})};
+  if(id === 'react-router-dom') return {useNavigate:()=> (...args)=>navigations.push(args),useLocation:()=>({state:{from}})};
   if(id === '../contexts/PermissionContext') return {usePermission:()=>({refreshPermissions})};
   if(id === '../utils/loginErrors') return errors;
   if(id === '../lib/cloudbase') return {signIn,callFunction:async(name,payload)=>{requests.push({name,payload})},getCurrentPermissionUserPayload:async()=>null};
@@ -64,8 +64,18 @@ function page(signIn, refreshPermissions = async () => true) {
   if(Array.isArray(root)) return root.flatMap(item=>nodes(type,item));
   return [...(root.type===type?[root]:[]),...nodes(type,root.props?.children ?? null)];
  };
- render(); const inputs=nodes('input'); inputs[0].props.onChange('test'); inputs[1].props.onChange('test-only'); render();
- return {messages,navigations,requests,submit:()=>nodes('button')[0].props.onClick(), loading:()=>{render();return nodes('button')[0].props.loading}};
+ render();
+ const inputs=nodes('input');
+ assert.equal(inputs[0].props.autoComplete,'username');
+ assert.equal(inputs[1].props.autoComplete,'current-password');
+ assert.deepEqual(nodes('label').map(n=>n.props.htmlFor),inputs.map(n=>n.props.id));
+ inputs[0].props.onChange({target:{value:'test'}});
+ inputs[1].props.onChange({target:{value:'test-only'}});
+ render();
+ const submitButton=()=>nodes('button').find(n=>n.props.type==='submit');
+ assert.ok(submitButton());
+ assert.equal(submitButton().props.onClick, undefined);
+ return {messages,navigations,requests,submit:()=>nodes('form')[0].props.onSubmit({preventDefault(){}}), loading:()=>{render();return submitButton().props.loading}};
 }
 test('SDK 返回网络错误或抛出异常后都恢复登录按钮，允许重试', async()=>{
  for(const rejected of [false,true]) {
@@ -98,6 +108,29 @@ test('会话或权限加载失败时不提示成功，可重试进入后台', as
  await ui.submit();
  assert.equal(ui.navigations.length, 1);
  assert.equal(ui.navigations[0][0].pathname, '/');
+});
+
+test('登录保留订单查询参数，禁止循环回跳并标识首页恢复', async () => {
+ for (const pathname of ['/orders','/login','/forbidden','/','/invoices']) {
+  const ui=page(async()=>({error:null}),undefined,{pathname,search:'?orderId=A'});
+  await ui.submit();
+  const [path,options]=ui.navigations[0];
+  assert.equal(path.pathname,['/login','/forbidden'].includes(pathname)?'/':pathname);
+  assert.equal(path.search,pathname==='/orders'?'?orderId=A':'');
+  assert.equal(options.replace,true);
+  assert.equal(options.state.restoreWorkspace,path.pathname==='/');
+ }
+});
+
+test('密码错误可修改后重新提交', async () => {
+ let attempts=0;
+ const ui=page(async()=>({error:attempts++ ? null : {code:'invalid_username_or_password'}}));
+ await ui.submit();
+ assert.match(ui.messages[0].message,/用户名或密码错误/);
+ assert.equal(ui.loading(),false);
+ await ui.submit();
+ assert.equal(attempts,2);
+ assert.equal(ui.navigations.length,1);
 });
 
 test('登录前发起的请求延迟返回过期错误，不会清除新会话', async () => {

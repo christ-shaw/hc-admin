@@ -39,6 +39,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const activeTabButton = useRef<HTMLButtonElement>(null);
   const [currentUser, setCurrentUser] = useState<{ id?: string; user_metadata?: { username?: string; nickName?: string } } | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
+  const menuBox = useRef<HTMLDivElement>(null);
   const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
   const currentUserName = getUserDisplayName(currentUser);
 
@@ -53,12 +55,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     setPendingCount(0);
     if (!canViewInvoices) return;
     let active = true;
+    let sequence = 0;
     const refresh = async () => {
+      const id = ++sequence;
       try {
         const result = await callFunction<{ success?: boolean; total: number }>('countPendingInvoices');
-        if (active && result.success) setPendingCount(result.total);
+        if (active && id === sequence) setPendingCount(result?.success && Number.isInteger(result.total) ? result.total : 0);
       } catch {
-        // 数量暂不可用时，用户仍可从侧栏进入开票页。
+        if (active && id === sequence) setPendingCount(0);
       }
     };
     void refresh();
@@ -71,6 +75,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   }, [activePath]);
 
   const handleLogout = async () => {
+    const dirty = tabs.filter(tab => isTabDirty(tab.path)).map(tab => tab.title);
+    if (dirty.length && !window.confirm(`以下页面有未保存的修改：${dirty.join('、')}。确认放弃并退出登录？`)) return;
     await signOut();
     MessagePlugin.success('已退出登录');
     navigate('/login', { replace: true });
@@ -85,10 +91,20 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!tabMenu) return;
+    menuBox.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     const closeMenu = () => setTabMenu(null);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeMenu();
+      menuTrigger.current?.focus();
+    };
+    window.addEventListener('keydown', escape, true);
     window.addEventListener('click', closeMenu);
     window.addEventListener('resize', closeMenu);
     return () => {
+      window.removeEventListener('keydown', escape, true);
       window.removeEventListener('click', closeMenu);
       window.removeEventListener('resize', closeMenu);
     };
@@ -121,7 +137,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 {collapsed ? <hr className="mx-3 mb-2 border-line" /> :
                   <h2 className="mb-1 px-3 text-[11px] font-medium text-muted">{group.label}</h2>}
                 {group.children.map(({ path, label, Icon }) => (
-                  <button key={path} type="button" onClick={() => openTab(path)}
+                  <button key={path} type="button" onClick={() => openTab(path, path === '/invoices' ? { state: { invoiceView: 'all' } } : undefined)}
                     aria-current={activePath === path ? 'page' : undefined}
                     title={collapsed ? label : undefined} aria-label={label}
                     className={`sidebar-item ${activePath === path ? 'sidebar-item-active' : ''} ${collapsed ? 'justify-center' : ''}`}>
@@ -151,47 +167,38 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <span className="h-5 border-l border-line" />
           <div className="workspace-tabs-scroll flex min-w-0 flex-1 gap-1 overflow-x-auto">
             {tabs.map(tab => (
-              <button
-                key={tab.path}
-                ref={tab.path === activePath ? activeTabButton : undefined}
-                type="button"
-                onClick={() => openTab(tab.path)}
-                onContextMenu={event => {
-                  event.preventDefault();
-                  setTabMenu({ path: tab.path, x: event.clientX, y: event.clientY });
-                }}
-                className={`group flex h-9 flex-shrink-0 items-center gap-2 rounded-lg px-3 text-sm transition-colors ${
-                  activePath === tab.path
-                    ? 'bg-blue-50 font-medium text-primary'
-                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
-                }`}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${isTabDirty(tab.path) ? 'bg-orange-500' : 'bg-transparent'}`} />
-                <span>{tab.title}</span>
-                {tab.closable && (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`关闭${tab.title}`}
-                    onClick={event => { event.stopPropagation(); closeTab(tab.path); }}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        closeTab(tab.path);
-                      }
-                    }}
-                    className="rounded p-0.5 text-gray-400 hover:bg-gray-200 hover:text-gray-700"
-                  >
-                    <X size={13} />
-                  </span>
-                )}
-              </button>
+              <div key={tab.path} className={`flex h-9 shrink-0 items-center rounded-lg text-sm transition-colors ${activePath === tab.path
+                ? 'bg-blue-50 font-medium text-primary' : 'text-muted hover:bg-gray-100 hover:text-ink'}`}>
+                <button type="button" ref={tab.path === activePath ? activeTabButton : undefined}
+                  className="flex h-full items-center gap-2 pl-3 pr-2"
+                  aria-current={activePath === tab.path ? 'page' : undefined}
+                  aria-label={tab.title + (isTabDirty(tab.path) ? '，未保存' : '')}
+                  onClick={() => openTab(tab.path)}
+                  onKeyDown={event => {
+                    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+                    event.preventDefault();
+                    menuTrigger.current = event.currentTarget;
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setTabMenu({ path: tab.path, x: rect.left, y: rect.bottom });
+                  }}
+                  onContextMenu={event => {
+                    event.preventDefault();
+                    menuTrigger.current = event.currentTarget;
+                    setTabMenu({ path: tab.path, x: event.clientX, y: event.clientY });
+                  }}>
+                  {isTabDirty(tab.path) && <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />}
+                  {tab.title}
+                </button>
+                {tab.closable && <button type="button" aria-label={`关闭${tab.title}`}
+                  onClick={() => closeTab(tab.path)} className="mr-1 rounded p-1 text-muted hover:bg-gray-200 hover:text-ink">
+                  <X size={13} />
+                </button>}
+              </div>
             ))}
           </div>
           {canViewInvoices && pendingCount > 0 && (
             <button className="flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-primary"
-              onClick={() => openTab('/invoices', { state: { pendingInvoices: true } })} aria-label={`待开票 ${pendingCount} 条`}>
+              onClick={() => openTab('/invoices', { state: { invoiceView: 'all' } })} title="打开全部开票申请" aria-label={`待开票 ${pendingCount} 条，打开全部开票申请`}>
               <Receipt size={15} /> 待开票 {pendingCount}
             </button>
           )}
@@ -205,7 +212,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
         {tabMenu && (
           <div
-            className="fixed z-[6000] min-w-[132px] rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-xl"
+            ref={menuBox} className="fixed z-[6000] min-w-[132px] rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-xl"
             style={{ left: Math.min(tabMenu.x, window.innerWidth - 150), top: Math.min(tabMenu.y, window.innerHeight - 170) }}
             onClick={event => event.stopPropagation()}
           >

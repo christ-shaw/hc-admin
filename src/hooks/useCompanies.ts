@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useRef, useState, useCallback } from 'react';
 import { callFunction } from '../lib/cloudbase';
 import { CompanyTemplate } from '../types';
 import { PAGE_SIZE } from '../utils/constants';
@@ -35,14 +35,26 @@ export function useCompanies() {
     loading: false,
   });
 
+  const request = useRef(0);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState<{ message: string; cursor?: string | null; companyName?: string } | null>(null);
   const fetchRecords = useCallback(async (cursor?: string | null, companyName?: string) => {
+    const id = ++request.current;
     setState(prev => ({ ...prev, loading: true }));
     try {
       const requestData: Record<string, unknown> = { limit: PAGE_SIZE, cursor: cursor ?? null };
       if (companyName) requestData.companyName = companyName;
 
       const result = await callFunction<QueryResult>('queryCompanies', { data: requestData });
-      const records = result.data || [];
+      if (id !== request.current) return [];
+      if (!result?.success || !Array.isArray(result.data) || !Number.isInteger(result.total)
+        || Number(result.total) < result.data.length || typeof result.hasMore !== 'boolean'
+        || (result.hasMore && (!result.cursor || result.cursor === cursor || !result.data.length))) {
+        throw new Error('公司模板查询失败');
+      }
+      setLoaded(true);
+      setFailed(null);
+      const records = result.data;
       const append = cursor !== undefined && cursor !== null && cursor !== '';
       setState(prev => {
         const nextRecords = append ? [...prev.records, ...records] : records;
@@ -58,7 +70,8 @@ export function useCompanies() {
       });
       return records;
     } catch (err) {
-      console.error('查询公司模版失败:', err);
+      if (id !== request.current) return [];
+      setFailed({ message: err instanceof Error ? err.message : '公司模板查询失败', cursor, companyName });
       setState(prev => ({ ...prev, loading: false }));
       return [];
     }
@@ -122,7 +135,8 @@ export function useCompanies() {
   }, [state.records]);
 
   return {
-    ...state,
+    ...state, loaded, failed,
+    retry: () => failed && fetchRecords(failed.cursor, failed.companyName),
     fetchRecords,
     addCompany,
     updateCompany,

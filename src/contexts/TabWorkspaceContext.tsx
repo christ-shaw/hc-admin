@@ -166,6 +166,8 @@ export function TabWorkspace() {
       : allowedTabs;
     if (nextTabs.length !== tabs.length || nextTabs.some((tab, index) => tab.path !== tabs[index]?.path)) {
       setTabs(nextTabs);
+      setPendingClose(paths => paths.filter(isAllowed));
+      setDirtyTabs(current => Object.fromEntries(Object.entries(current).filter(([path]) => isAllowed(path))));
     }
     if (activePath && !nextTabs.some(tab => tab.path === activePath) && fallbackPath) {
       setActivePath(fallbackPath);
@@ -266,6 +268,33 @@ export function TabWorkspace() {
     isTabDirty: path => !!dirtyTabs[path]?.dirty,
   }), [activePath, closeAllTabs, closeOtherTabs, closeRightTabs, closeTab, dirtyTabs, openTab, setTabDirty, tabs]);
 
+  useEffect(() => {
+    if (!Object.values(dirtyTabs).some(tab => tab.dirty)) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirtyTabs]);
+
+  useEffect(() => {
+    if (!pendingClose.length) return;
+    const trigger = document.activeElement;
+    document.querySelector<HTMLButtonElement>('[aria-labelledby="workspace-dirty-dialog-title"] button')?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPendingClose([]);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [pendingClose]);
+
   if (!hydrated) return <LoadingWorkspace />;
 
   const dirtyClosingTabs = pendingClose
@@ -276,7 +305,7 @@ export function TabWorkspace() {
     <TabWorkspaceContext.Provider value={value}>
       <AppLayout>
         <div className="relative h-full min-h-0">
-          {tabs.map(tab => {
+          {tabs.filter(tab => isAllowed(tab.path)).map(tab => {
             const route = getAppRoute(tab.path)!;
             const Page = route.Component;
             const active = tab.path === activePath;
@@ -298,7 +327,7 @@ export function TabWorkspace() {
                         </WorkspacePageErrorBoundary>
                       </ConfigProvider>
                     </div>
-                    <footer className="mt-8 py-4 text-center text-sm text-gray-400">
+                    <footer className="mt-8 py-4 text-center text-sm text-muted">
                       Copyright 2026 Hongcheng. All Rights Reserved
                     </footer>
                   </div>

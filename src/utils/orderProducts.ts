@@ -44,6 +44,17 @@ export function getOrderTotalQuantity(record: OrderProductSource): number {
   return getOrderProducts(record).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
 }
 
+export function hasOrderAmount(value: unknown) {
+  return (typeof value === 'number' || typeof value === 'string') && !!String(value).trim() && Number.isFinite(Number(value));
+}
+
+/** 展示时保留真实零金额，缺项不参与推算。 */
+export function displayOrderAmount(record: OrderProductSource) {
+  const amounts = Array.isArray(record.products) && record.products.length ? record.products.map(item => item?.amount) : [record.amount];
+  if (amounts.some(value => !hasOrderAmount(value))) return '—';
+  return '¥' + getOrderTotalAmount(record).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 export function getOrderTotalAmount(record: OrderProductSource): number {
   return getOrderProducts(record).reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 }

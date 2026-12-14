@@ -125,6 +125,24 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
     }
   }, [record?._id, fetchRecordHistory]);
 
+  const previewClose = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!previewVisible && !historyVisible) return;
+    const trigger = document.activeElement;
+    if (previewVisible) previewClose.current?.focus();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !previewClose.current?.getClientRects().length) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      setPreviewVisible(false);
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      window.removeEventListener('keydown', escape, true);
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, [previewVisible, historyVisible]);
+
   if (!record) return null;
 
   const packagePhotos = isInbound ? (record as InboundRecord).packagePhotos || [] : [];
@@ -138,6 +156,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
       <Drawer
         header={isInbound ? '入库记录详情' : '出库记录详情'}
         visible={visible}
+        closeOnEscKeydown={!historyVisible && !previewVisible}
         onClose={onClose}
         size="min(580px, 92vw)"
         footer={
@@ -368,7 +387,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
         >
           <button
             type="button"
-            aria-label="关闭照片预览"
+            ref={previewClose} aria-label="关闭照片预览"
             className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/20 hover:bg-white/40 flex items-center justify-center text-white text-xl cursor-pointer z-10"
             onClick={() => setPreviewVisible(false)}
           >
