@@ -17,7 +17,7 @@ const LOG_TYPE_MAP: Record<string, { label: string; theme: 'success' | 'danger' 
 };
 
 export function Logs() {
-  const { records, hasMore, total, loading, fetchLogs, fetchRecordHistory } = useLogs();
+  const { records, hasMore, total, loading, error, fetchLogs, fetchRecordHistory } = useLogs();
   const [filters, setFilters] = useState<LogFilters>({});
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -117,7 +117,7 @@ export function Logs() {
       </div>
 
       {/* 日志表格 */}
-      <div className="glass-card">
+      {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : <div className="glass-card">
         <Table data={records} columns={columns} loading={loading} rowKey="_id" stripe hover />
         <div className="flex justify-center items-center gap-3 py-4 border-t border-gray-100">
           <span className="text-sm text-gray-400">共 {total} 条</span>
@@ -125,7 +125,7 @@ export function Logs() {
             <Button variant="outline" size="small" onClick={() => fetchLogs(null, filters)}>加载更多</Button>
           )}
         </div>
-      </div>
+      </div>}
 
       {/* 修改历史弹窗 */}
       <Dialog header="修改历史" visible={historyVisible} onClose={() => setHistoryVisible(false)} width="700px" footer={null}>

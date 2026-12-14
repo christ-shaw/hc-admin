@@ -326,6 +326,30 @@
       "memorySize": 512
     },
     {
+      "name": "getOperationLogs",
+      "handler": "index.main",
+      "runtime": "Nodejs16.13",
+      "timeout": 15
+    },
+    {
+      "name": "getShops",
+      "handler": "index.main",
+      "runtime": "Nodejs16.13",
+      "timeout": 15
+    },
+    {
+      "name": "getRealImageUrl",
+      "handler": "index.main",
+      "runtime": "Nodejs16.13",
+      "timeout": 15
+    },
+    {
+      "name": "saveOperationLog",
+      "handler": "index.main",
+      "runtime": "Nodejs16.13",
+      "timeout": 15
+    },
+    {
       "name": "getRecordHistory",
       "handler": "index.main",
       "runtime": "Nodejs16.13"

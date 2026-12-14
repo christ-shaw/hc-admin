@@ -128,46 +128,22 @@ export async function getCurrentOperatorName(): Promise<string> {
 export const AUTH_EXPIRED_EVENT = 'auth:expired';
 export const AUTH_STATE_CHANGED_EVENT = 'auth:state-changed';
 
-/** 判断是否为认证相关错误 */
-function isAuthError(err: any): boolean {
-  if (!err) return false;
+// 业务服务也有自己的凭据（如 SF_TOKEN_EXPIRED）。仅匹配完整的登录错误码。
+const sessionErrors = new Set([
+  'login_required', 'auth_expired', 'token_expired', 'unauthenticated',
+  'invalid_grant', 'invalid refresh token', 'auth expired', 'token expired',
+]);
 
-  const candidates: unknown[] = [
-    err.code,
-    err.resultCode,
-    err.error,
-    err.error_description,
-    err.message,
-    err.msg,
-    err.apiErrorMsg,
-    err.data?.code,
-    err.data?.error,
-    err.data?.error_description,
-    err.data?.message,
-    err.data?.msg,
-    err.cause?.code,
-    err.cause?.error,
-    err.cause?.error_description,
-    err.cause?.message,
-  ];
-
-  for (const candidate of candidates) {
-    const text = String(candidate || '').toLowerCase();
-    if (
-      text.includes('login_required')
-      || text.includes('auth_expired')
-      || text.includes('auth expired')
-      || text.includes('token_expired')
-      || text.includes('token expired')
-      || text.includes('unauthenticated')
-      || text.includes('invalid refresh token')
-      || text.includes('invalid_grant')
-    ) {
-      return true;
-    }
-  }
-
-  return false;
+function isAuthError(err: any, sdkError = false): boolean {
+  if (!err || err.success === true) return false;
+  const codes = [err.code, err.resultCode, err.error, err.data?.code, err.data?.error, err.cause?.code, err.cause?.error];
+  if (codes.some(value => typeof value === 'string' && sessionErrors.has(value.trim().toLowerCase()))) return true;
+  if (!sdkError) return false;
+  return [err, err.data, err.cause].some(source =>
+    [source?.message, source?.error_description, source?.msg, source?.apiErrorMsg].some(value =>
+      typeof value === 'string' && /\b(login_required|auth_expired|auth expired|token_expired|token expired|unauthenticated|invalid refresh token|invalid_grant)\b/i.test(value)
+    )
+  );
 }
 
 let clearingExpiredSession: Promise<void> | null = null;
@@ -252,25 +228,41 @@ export function offAuthStateChanged(handler: () => void) {
   window.removeEventListener(AUTH_STATE_CHANGED_EVENT, handler);
 }
 
+let sessionCheck: { revision: number; expired: Promise<boolean> } | null = null;
+
+async function checkSessionError(name: string, revision: number, error: unknown, sdkError = false) {
+  if (name === 'manageLoginLogs' || pendingSignIns || revision !== sessionRevision ||
+      expiredRevision === revision || !isAuthError(error, sdkError)) return;
+
+  // 业务接口缺少微信身份等情况也会返回 LOGIN_REQUIRED。用网页权限接口确认一次，
+  // 并发失败共用一次校验，且不重放原业务请求。
+  if (name !== 'getUserRole') {
+    if (sessionCheck?.revision !== revision) {
+      const expired = app.callFunction({ name: 'getUserRole', data: {} })
+        .then(response => isAuthError(response.result))
+        .catch(reason => isAuthError(reason, true))
+        .finally(() => {
+          if (sessionCheck?.revision === revision) sessionCheck = null;
+        });
+      sessionCheck = { revision, expired };
+    }
+    if (!await sessionCheck.expired) return;
+  }
+  if (!pendingSignIns && revision === sessionRevision) emitAuthExpired(revision);
+}
+
 /** 调用云函数（带认证错误检测） */
 export async function callFunction<T = any>(name: string, data?: Record<string, unknown>): Promise<T> {
   const revision = sessionRevision;
-  const skipAuthRedirect = name === 'manageLoginLogs';
+  let result;
   try {
-    const result = await app.callFunction({ name, data });
-    const res = result.result as any;
-    // 检查返回结果中的认证错误
-    if (!pendingSignIns && revision === sessionRevision && !skipAuthRedirect && isAuthError(res)) {
-      emitAuthExpired(revision);
-    }
-    return res as T;
-  } catch (err: any) {
-    // 检查异常中的认证错误
-    if (!pendingSignIns && revision === sessionRevision && !skipAuthRedirect && isAuthError(err)) {
-      emitAuthExpired(revision);
-    }
-    throw err;
+    result = await app.callFunction({ name, data });
+  } catch (error) {
+    await checkSessionError(name, revision, error, true);
+    throw error;
   }
+  await checkSessionError(name, revision, result.result);
+  return result.result as T;
 }
 
 /** 上传文件到云存储 */

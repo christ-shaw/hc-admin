@@ -1,0 +1,10 @@
+{
+  "name": "saveOperationLog",
+  "version": "1.0.0",
+  "description": "保存操作记录",
+  "main": "index.js",
+  "dependencies": {
+    "@cloudbase/node-sdk": "^3.16.0",
+    "wx-server-sdk": "~2.4.0"
+  }
+}

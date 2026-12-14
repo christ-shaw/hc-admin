@@ -8,6 +8,7 @@ interface LogsState {
   hasMore: boolean;
   total: number;
   loading: boolean;
+  error: string;
 }
 
 export function useLogs() {
@@ -17,10 +18,11 @@ export function useLogs() {
     hasMore: false,
     total: 0,
     loading: false,
+    error: '',
   });
 
   const fetchLogs = useCallback(async (cursor?: string | null, filters?: LogFilters) => {
-    setState(prev => ({ ...prev, loading: true }));
+    setState(prev => ({ ...prev, loading: true, error: '' }));
 
     const requestData: Record<string, unknown> = { limit: 20 };
     if (cursor) requestData.cursor = cursor;
@@ -35,12 +37,14 @@ export function useLogs() {
     try {
       const result = await callFunction<{
         success?: boolean;
+        errMsg?: string;
         data: OperationLog[];
         cursor: string | null;
         hasMore: boolean;
         total: number;
       }>('getOperationLogs', requestData);
 
+      if (result.success === false) throw new Error(result.errMsg || '查询操作日志失败');
       const nextRecords = Array.isArray(result.data) ? result.data : [];
 
       setState(prev => ({
@@ -49,12 +53,13 @@ export function useLogs() {
         hasMore: !!result.hasMore,
         total: Number(result.total) || 0,
         loading: false,
+        error: '',
       }));
 
       return result;
     } catch (err) {
       console.error('查询操作日志失败:', err);
-      setState(prev => ({ ...prev, loading: false }));
+      setState(prev => ({ ...prev, loading: false, error: err instanceof Error ? err.message : '查询操作日志失败' }));
       return null;
     }
   }, []);

@@ -203,3 +203,43 @@ test('登录进行中返回的旧会话过期响应不能触发登出', async ()
  resolveRequest({ result: { code: 'AUTH_EXPIRED' } }); await oldRequest;
  resolveLogin({ error: null }); await login;
 });
+
+test('顺丰凭证过期、权限不足和成功数据中的错误文本均不会触发退出或额外校验', async () => {
+ const calls = [];
+ const app = {
+  auth: () => ({ signOut: async () => assert.fail('会话应保留') }),
+  callFunction: async ({name, data}) => { calls.push(name); return { result: data }; },
+ };
+ const cloud = load('src/lib/cloudbase.ts', () => ({default:{init:()=>app}}));
+ for (const data of [{code:'SF_TOKEN_EXPIRED', message:'顺丰 token expired'}, {code:'PERMISSION_DENIED'}, {success:true,data:{code:'LOGIN_REQUIRED'}}]) {
+  assert.equal(await cloud.callFunction('manageSfPluginPrint', data), data);
+ }
+ assert.deepEqual(calls, Array(3).fill('manageSfPluginPrint'));
+});
+
+test('业务接口误报登录失效时合并会话复核，复核失败不强退，确认过期只退出一次', async () => {
+ const events = [];
+ let checks = 0, signOuts = 0, mode = 'valid';
+ const app = {
+  auth: () => ({signOut:async()=>{signOuts++;}}),
+  callFunction: async ({name}) => {
+   if (name === 'getUserRole') {
+    checks++;
+    if (mode === 'offline') throw new Error('network error');
+    if (mode === 'valid') return {result:{success:true,status:'ready'}};
+   }
+   return {result:{success:false,code:'LOGIN_REQUIRED'}};
+  },
+ };
+ const cloud = load('src/lib/cloudbase.ts', () => ({default:{init:()=>app}}), {
+  window:{dispatchEvent:event=>events.push(event.type)},
+  CustomEvent:class { constructor(type){this.type=type;} },
+ });
+ for (mode of ['valid','offline','expired']) {
+  const results = await Promise.all(['getOperationLogs','getShops'].map(name=>cloud.callFunction(name)));
+  assert.ok(results.every(result=>result.code==='LOGIN_REQUIRED'));
+  assert.equal(signOuts,mode==='expired'?1:0);
+ }
+ assert.equal(checks,3);
+ assert.deepEqual(events,[cloud.AUTH_EXPIRED_EVENT]);
+});
