@@ -115,10 +115,16 @@ export function InboundList() {
   };
 
   const handleSave = async (recordId: string, updateData: Record<string, unknown>) => {
-    const success = await inbound.updateRecord(recordId, updateData as Partial<InboundRecord>);
+    if (!currentRecord || currentRecord._id !== recordId) return false;
+    const success = await inbound.updateRecord(recordId, updateData as Partial<InboundRecord>, {
+      expectedPackagePhotos: updateData.packagePhotos ? currentRecord.packagePhotos || [] : undefined,
+      expectedPhonePhotos: updateData.phonePhotos ? currentRecord.phonePhotos || [] : undefined,
+    });
     if (success) {
-      const operator = await getCurrentOperatorName();
-      const logResult = await logs.saveOperationLog('update', 'inbound', recordId, updateData.customerName as string, operator);
+      const operator = await getCurrentOperatorName().catch(() => '未知用户');
+      const customer = String(updateData.customerName || currentRecord.customerName || '');
+      const editsPhotos = updateData.packagePhotos || updateData.phonePhotos;
+      const logResult = await logs.saveOperationLog('update', 'inbound', recordId, editsPhotos ? `${customer} · 修改入库照片` : customer, operator);
       await notifyRecordChange('update', 'inbound', { ...currentRecord, ...updateData } as Record<string, unknown>, logResult?._id);
       inbound.changePage(inbound.currentPage);
     }

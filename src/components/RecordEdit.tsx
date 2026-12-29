@@ -4,6 +4,17 @@ import { ExternalLink, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { InboundRecord, OutboundRecord } from '../types';
 import { usePhoneModels } from '../hooks/usePhoneModels';
 import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
+import { RecordPhotoEditor, uploadRecordPhotos, type PhotoDraft } from './RecordPhotoEditor';
+
+const emptyPhotos: string[] = [];
+const photoGroups = {
+  inbound: [
+    { field: 'packagePhotos', label: '包裹照片' },
+    { field: 'phonePhotos', label: '手机照片' },
+  ],
+  outbound: [{ field: 'phonePhotos', label: '出库照片' }],
+} as const;
+type PhotoField = typeof photoGroups.inbound[number]['field'];
 
 interface RecordEditProps {
   visible: boolean;
@@ -36,8 +47,19 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
   const [shopName, setShopName] = useState('');
   const [trackingNumber, setTrackingNumber] = useState('');
   const [phoneModels, setPhoneModels] = useState<Array<{ model: string; quantity: number }>>([]);
+  const [drafts, setDrafts] = useState<Partial<Record<PhotoField, PhotoDraft[]>>>({});
+  const uploaded = useRef(new WeakMap<File, string>());
 
   const isInbound = type === 'inbound';
+  const groups = photoGroups[type].map(({ field, label }) => {
+    const originals = field === 'packagePhotos'
+      ? (record as InboundRecord | null)?.packagePhotos ?? emptyPhotos
+      : record?.phonePhotos ?? emptyPhotos;
+    return { field, label, originals, photos: drafts[field] ?? originals };
+  });
+  const changedGroups = groups.filter(({ photos, originals }) =>
+    photos.length !== originals.length || photos.some((p, i) => p !== originals[i]));
+  const photosChanged = changedGroups.length > 0;
   const isOrderLinkedOutbound = !isInbound
     && (record as OutboundRecord | null)?.source === 'order'
     && ((record as OutboundRecord | null)?.orderIds?.length || 0) > 0;
@@ -66,6 +88,8 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
     draft.current = false;
     setSyncingModels(false);
     setSaving(false);
+    uploaded.current = new WeakMap();
+    setDrafts({});
     if (visible && record) {
       setCustomerName(record.customerName || '');
       setDate(isInbound ? (record as InboundRecord).inboundDate || '' : (record as OutboundRecord).outboundDate || '');
@@ -86,7 +110,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
     }
     const initialModels = record.phoneModels?.map(item => ({ ...item })) || [{ model: '', quantity: 1 }];
     const initialDate = isInbound ? (record as InboundRecord).inboundDate || '' : (record as OutboundRecord).outboundDate || '';
-    const dirty = customerName !== (record.customerName || '')
+    const dirty = photosChanged || customerName !== (record.customerName || '')
       || date !== initialDate
       || trackingNumber !== (record.trackingNumber || '')
       || (isInbound && (
@@ -96,7 +120,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
       || (!isOrderLinkedOutbound && JSON.stringify(phoneModels) !== JSON.stringify(initialModels));
     draft.current = dirty;
     onDirtyChange?.(dirty);
-  }, [channelType, customerName, date, isInbound, isOrderLinkedOutbound, onDirtyChange, phoneModels, record, shopName, trackingNumber, visible]);
+  }, [channelType, customerName, date, isInbound, isOrderLinkedOutbound, onDirtyChange, phoneModels, photosChanged, record, shopName, trackingNumber, visible]);
 
   useEffect(() => {
     if (!visible || isOrderLinkedOutbound) return;
@@ -128,31 +152,41 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
   };
 
   const handleSave = async () => {
-    if (saving || syncingModels) return;
+    if (!record || saving || syncingModels) return;
     const id = session.current;
-    if (!customerName) { MessagePlugin.warning('请输入客户名称'); return; }
-    if (!date) { MessagePlugin.warning('请选择日期'); return; }
+    const updateData: Record<string, unknown> = {};
     const validModels = phoneModels.filter(m => m.model);
-    if (!isOrderLinkedOutbound && validModels.length === 0) { MessagePlugin.warning('请至少添加一个手机型号'); return; }
-
-    setSaving(true);
-    const updateData: Record<string, unknown> = {
-      customerName,
-    };
-    if (!isOrderLinkedOutbound) updateData.phoneModels = validModels;
-
+    const modelsChanged = !isOrderLinkedOutbound && JSON.stringify(phoneModels) !== JSON.stringify(record.phoneModels || [{ model: '', quantity: 1 }]);
+    if (customerName !== (record.customerName || '')) updateData.customerName = customerName;
+    if (modelsChanged) updateData.phoneModels = validModels;
+    if (trackingNumber !== (record.trackingNumber || '')) updateData.trackingNumber = trackingNumber;
     if (isInbound) {
-      updateData.inboundDate = date;
-      updateData.type = channelType;
-      updateData.shopName = shopName;
-      updateData.trackingNumber = trackingNumber;
-    } else {
+      const inbound = record as InboundRecord;
+      if (date !== (inbound.inboundDate || '')) updateData.inboundDate = date;
+      if (channelType !== (inbound.type || '')) updateData.type = channelType;
+      if (shopName !== (inbound.shopName || '')) updateData.shopName = shopName;
+    } else if (date !== ((record as OutboundRecord).outboundDate || '')) {
       updateData.outboundDate = date;
-      updateData.trackingNumber = trackingNumber;
     }
 
+    if (Object.keys(updateData).length) {
+      if (!customerName) { MessagePlugin.warning('请输入客户名称'); return; }
+      if (!date) { MessagePlugin.warning('请选择日期'); return; }
+      if (!isOrderLinkedOutbound && !validModels.length) { MessagePlugin.warning('请至少添加一个手机型号'); return; }
+    } else if (!photosChanged) {
+      onClose();
+      return;
+    }
+    const cleared = changedGroups.filter(group => !group.photos.length).map(group => group.label);
+    if (cleared.length && !window.confirm(`确认移除此记录的全部${cleared.join('、')}？原文件仍保留在云存储中。`)) return;
+    setSaving(true);
     try {
-      const success = await onSave(record!._id, updateData);
+      for (const { field, photos } of changedGroups) {
+        const folder = isInbound ? `inbound/${record._id}/${field}` : `outbound/${record._id}`;
+        updateData[field] = await uploadRecordPhotos(folder, photos, uploaded.current);
+        if (id !== session.current) return;
+      }
+      const success = await onSave(record._id, updateData);
       if (id !== session.current) return;
 
       if (success) {
@@ -204,7 +238,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
         </div>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-4 max-h-[65vh] overflow-y-auto">
         <div>
           <label className="block text-xs font-medium text-muted mb-1">客户名称</label>
           <Input value={customerName} onChange={(val) => setCustomerName(val as string)} placeholder="请输入客户名称" />
@@ -243,6 +277,11 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
           <label className="block text-xs font-medium text-muted mb-1">快递单号</label>
           <Input value={trackingNumber} onChange={(val) => setTrackingNumber(val as string)} placeholder="请输入快递单号" />
         </div>
+
+        {visible && record && groups.map(({ field, label, originals, photos }) => (
+          <RecordPhotoEditor key={`${record._id}-${field}`} label={label} originals={originals} photos={photos}
+            disabled={saving || syncingModels} onChange={next => setDrafts(prev => ({ ...prev, [field]: next }))} />
+        ))}
 
         {/* 手机型号列表 */}
         <div>

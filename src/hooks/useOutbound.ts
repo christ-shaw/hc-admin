@@ -93,11 +93,11 @@ export function useOutbound() {
     }
   }, []);
 
-  const updateRecord = useCallback(async (recordId: string, updateData: Partial<OutboundRecord>) => {
+  const updateRecord = useCallback(async (recordId: string, updateData: Partial<OutboundRecord>, expectedPhonePhotos?: string[]) => {
     try {
       const currentUser = await getCurrentPermissionUserPayload().catch(() => null);
       const result = await callFunction<{ success: boolean; errMsg?: string }>('updateRecord', {
-        data: { recordId, type: 'outbound', updateData, currentUser },
+        data: { recordId, type: 'outbound', updateData, currentUser, expectedPhonePhotos },
       });
       if (!result?.success && result?.errMsg) throw new Error(result.errMsg);
       return result?.success || false;

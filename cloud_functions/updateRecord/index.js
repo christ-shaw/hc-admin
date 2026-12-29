@@ -92,7 +92,7 @@ async function requireWebPermission(currentUser, permissions = []) {
     return { allowed: false, code: 'PERMISSION_DENIED', errMsg: '当前用户无权执行该操作' };
   }
 
-  return { allowed: true, role, actionPermissions };
+  return { allowed: true, role, actionPermissions, operator: userRole.nickName || userRole.username || userIds[0] };
 }
 
 async function requireRecordPermission(payload, requiredPermission) {
@@ -197,8 +197,6 @@ exports.main = async (event, context) => {
     const syncFromOrders = payload.syncFromOrders === true;
 
     // 参数校验
-    console.log('data=  ',event.data )
-    console.log('recordid = ',recordId)
     if (!recordId) {
       return {
         success: false,
@@ -233,6 +231,15 @@ exports.main = async (event, context) => {
 
     // 根据类型选择集合
     const collectionName = type === 'inbound' ? 'inbound_records' : 'outbound_records';
+    if (Object.keys(updateData).some(key => /^(phonePhotos|packagePhotos)(\.|\[)/.test(key))) {
+      throw new Error('请提交完整的照片列表');
+    }
+    if (type === 'outbound' && Object.hasOwn(updateData, 'packagePhotos')) throw new Error('出库记录不支持包裹照片');
+    const photoChanges = [
+      { field: 'phonePhotos', label: type === 'inbound' ? '手机照片' : '出库照片', expected: payload.expectedPhonePhotos },
+      { field: 'packagePhotos', label: '包裹照片', expected: payload.expectedPackagePhotos },
+    ].filter(({ field }) => Object.hasOwn(updateData, field));
+    const editsPhotos = photoChanges.length > 0;
 
     if (Object.keys(updateData).some(key => ['orderLines', 'completedAt', 'completedDate'].includes(key.split('.')[0]))) throw new Error('出库快照和完成时间只能由出库流程写入');
     if (Object.keys(updateData).some(key => key.split('.')[0] === 'reconciliationAssignment')) throw new Error('请通过客户出入库核对管理入库单归属');
@@ -269,39 +276,28 @@ exports.main = async (event, context) => {
       updateTime: new Date().toISOString()
     };
 
-    // 比对变更字段，生成修改记录
-    const changes = [];
-    for (const [field, newValue] of Object.entries(updateData)) {
-      const oldValue = existingRecord.data[field];
-      // 使用 JSON 序列化比较，处理对象和数组
-      if (JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
-        changes.push({
-          field,
-          oldValue: oldValue !== undefined ? oldValue : null,
-          newValue
-        });
-      }
-    }
+    const historyFor = current => ({
+      recordId, recordType: type,
+      modifiedBy: (editsPhotos && auth.operator) || operator || '未知用户',
+      modifiedByOpenid: auth.openid || '',
+      modifiedAt: db.serverDate(),
+      changes: Object.entries(updateData)
+        .filter(([field, value]) => JSON.stringify(current[field]) !== JSON.stringify(value))
+        .map(([field, newValue]) => ({ field, oldValue: current[field] ?? null, newValue })),
+    });
 
     // 更新记录
     let result;
-    if (type === 'inbound') {
-      const tx = await db.startTransaction();
-      try {
-        const current = (await tx.collection(collectionName).doc(recordId).get()).data;
-        if (!current) throw new Error('入库记录不存在');
+    const tx = await db.startTransaction();
+    try {
+      const current = (await tx.collection(collectionName).doc(recordId).get()).data;
+      if (!current) throw new Error(type === 'inbound' ? '入库记录不存在' : '出库记录不存在');
+      if (type === 'inbound') {
         if (current.afterSaleCaseId || current.afterSaleLinked || Object.keys(current.afterSaleAllocated || {}).length) {
           const fields = ['phoneModels', 'customerName', 'inboundDate', 'trackingNumber', 'type'];
           if (Object.keys(updateData).some(key => fields.includes(key.split('.')[0]) && JSON.stringify(updateData[key]) !== JSON.stringify(current[key]))) throw new Error('已关联售后的入库事实不能直接修改，请先核实售后收货');
         }
-        result = await tx.collection(collectionName).doc(recordId).update({ data: dataToUpdate });
-        await tx.commit();
-      } catch (error) { await tx.rollback().catch(() => {}); throw error; }
-    } else {
-      const tx = await db.startTransaction();
-      try {
-        const current = (await tx.collection(collectionName).doc(recordId).get()).data;
-        if (!current) throw new Error('出库记录不存在');
+      } else {
         if (current.outboundStatus === 'cancelled' || current.cancellationTaskId) throw new Error('已作废出库单不能修改');
         if (Object.keys(updateData).some(key => /^(cancell|priorTrackingNumber|orderId|linkedOrder|sfExpressOrderRecordId|outboundStatus|source)/.test(key) && JSON.stringify(updateData[key]) !== JSON.stringify(current[key]))) throw new Error('出库关联与状态只能由业务流程修改');
         if (current.trackingNumber && Object.hasOwn(updateData, 'trackingNumber') && current.trackingNumber !== updateData.trackingNumber) dataToUpdate.priorTrackingNumber = current.trackingNumber;
@@ -314,25 +310,33 @@ exports.main = async (event, context) => {
           const fields = ['phoneModels', 'orderIds', 'orderLines', 'source', 'outboundStatus', 'outboundDate', 'completedAt', 'completedDate'];
           if (Object.keys(updateData).some(key => fields.includes(key.split('.')[0]) && JSON.stringify(updateData[key]) !== JSON.stringify(current[key]))) throw new Error('售后关联的出库事实不能直接改写，请使用正式出库流程');
         }
-        result = await tx.collection(collectionName).doc(recordId).update({ data: dataToUpdate });
-        await tx.commit();
-      } catch (error) { await tx.rollback().catch(() => {}); throw error; }
-    }
+      }
+
+      // 只比较本次改动的照片组，允许另一组独立更新。
+      for (const { field, label, expected } of photoChanges) {
+        const previous = current[field] ?? [];
+        const photos = updateData[field];
+        if (expected !== undefined && JSON.stringify(previous) !== JSON.stringify(expected)) {
+          throw new Error(label + '已被其他人修改，请刷新后重新编辑');
+        }
+        if (!Array.isArray(previous) || !Array.isArray(photos) || photos.length > Math.max(9, previous.length)
+          || photos.some(id => typeof id !== 'string' || !id || (!previous.includes(id) && !/^cloud:\/\/[^/\s]+\/[^\s]+$/.test(id)))) {
+          throw new Error(label + '列表无效，请使用云存储图片，最多 9 张');
+        }
+      }
+      result = await tx.collection(collectionName).doc(recordId).update({ data: dataToUpdate });
+      if (editsPhotos) {
+        const history = historyFor(current);
+        if (history.changes.length) await tx.collection('record_history').add({ data: history });
+      }
+      await tx.commit();
+    } catch (error) { await tx.rollback().catch(() => {}); throw error; }
 
     // 写入修改历史
-    if (changes.length > 0) {
+    if (!editsPhotos) {
       try {
-        await db.collection('record_history').add({
-          data: {
-            recordId,
-            recordType: type,
-            modifiedBy: operator || '未知用户',
-            modifiedByOpenid: auth.openid || '',
-            modifiedAt: db.serverDate(),
-            changes
-          }
-        });
-        console.log('修改历史记录成功，变更字段数:', changes.length);
+        const history = historyFor(existingRecord.data);
+        if (history.changes.length) await db.collection('record_history').add({ data: history });
       } catch (historyErr) {
         // 修改历史记录失败不影响主流程
         console.error('记录修改历史失败:', historyErr);

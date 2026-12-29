@@ -123,10 +123,13 @@ export function OutboundList() {
   };
 
   const handleSave = async (recordId: string, updateData: Record<string, unknown>) => {
-    const success = await outbound.updateRecord(recordId, updateData as Partial<OutboundRecord>);
+    if (!currentRecord || currentRecord._id !== recordId) return false;
+    const success = await outbound.updateRecord(recordId, updateData as Partial<OutboundRecord>,
+      updateData.phonePhotos ? currentRecord.phonePhotos || [] : undefined);
     if (success) {
-      const operator = await getCurrentOperatorName();
-      const logResult = await logs.saveOperationLog('update', 'outbound', recordId, updateData.customerName as string, operator);
+      const operator = await getCurrentOperatorName().catch(() => '未知用户');
+      const customer = String(updateData.customerName || currentRecord.customerName || '');
+      const logResult = await logs.saveOperationLog('update', 'outbound', recordId, updateData.phonePhotos ? `${customer} · 修改出库照片` : customer, operator);
       await notifyRecordChange('update', 'outbound', { ...currentRecord, ...updateData } as Record<string, unknown>, logResult?._id);
       outbound.changePage(outbound.currentPage);
     }
@@ -224,7 +227,7 @@ export function OutboundList() {
   ];
 
   const currentStatus = currentRecord ? getNormalizedOutboundStatus(currentRecord) : null;
-  const allowEdit = canEditRecord && currentStatus !== 'cancelled';
+  const allowEdit = canEditRecord && currentStatus !== 'cancelled' && !currentRecord?.cancellationTaskId;
   const allowDelete = canDeleteRecord && canDeleteOutboundRecord(currentRecord);
 
   return (

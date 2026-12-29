@@ -44,6 +44,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
   activeRecordIdRef.current = record?._id;
 
   const isInbound = type === 'inbound';
+  const inboundPackagePhotos = isInbound ? (record as InboundRecord | null)?.packagePhotos : undefined;
 
   // 切换记录时清空前一条修改历史，避免串单显示
   useEffect(() => {
@@ -58,9 +59,8 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
 
   // 当 record 变化时，重置并加载图片
   useEffect(() => {
-    const packagePhotos = isInbound ? (record as InboundRecord)?.packagePhotos : [];
     const phonePhotos = record?.phonePhotos;
-    const allPhotos = [...(packagePhotos || []), ...(phonePhotos || [])];
+    const allPhotos = [...(inboundPackagePhotos || []), ...(phonePhotos || [])];
 
     if (allPhotos.length === 0) {
       setImageUrls({});
@@ -97,7 +97,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
     })();
 
     return () => { cancelled = true; };
-  }, [record?._id, isInbound]);
+  }, [record?._id, record?.phonePhotos, inboundPackagePhotos]);
 
   const loadHistory = useCallback(async () => {
     const targetRecordId = record?._id;
@@ -145,7 +145,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
 
   if (!record) return null;
 
-  const packagePhotos = isInbound ? (record as InboundRecord).packagePhotos || [] : [];
+  const packagePhotos = inboundPackagePhotos || [];
   const phonePhotos = record.phonePhotos || [];
   const outboundStatus = isInbound ? null : getNormalizedOutboundStatus(record as OutboundRecord);
   const totalQuantity = getTotalQuantity(record);
@@ -286,7 +286,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
 
               {phonePhotos.length > 0 && (
                 <div>
-                  <p className="text-xs font-medium text-muted mb-2">手机照片（{phonePhotos.length}）</p>
+                  <p className="text-xs font-medium text-muted mb-2">{isInbound ? '手机照片' : '出库照片'}（{phonePhotos.length}）</p>
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                     {phonePhotos.map((photo, i) => (
                       <PhotoItem
@@ -361,12 +361,15 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
                     <tbody>
                       {(item.changes as Array<Record<string, unknown>>).map((change, j) => (
                         <tr key={j} className="border-t border-[#EEF0F2]">
-                          <td className="px-3 py-2 font-medium text-ink">{change.field as string}</td>
+                          <td className="px-3 py-2 font-medium text-ink">
+                            {change.field === 'phonePhotos' ? (isInbound ? '手机照片' : '出库照片')
+                              : change.field === 'packagePhotos' ? '包裹照片' : change.field as string}
+                          </td>
                           <td className="px-3 py-2 text-[#AD3040] bg-[#FDECEC]/60">
-                            <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(change.oldValue, null, 2)}</pre>
+                            <pre className="text-xs whitespace-pre-wrap break-all">{JSON.stringify(change.oldValue, null, 2)}</pre>
                           </td>
                           <td className="px-3 py-2 text-[#006747] bg-[#E8F8F2]/60">
-                            <pre className="text-xs whitespace-pre-wrap">{JSON.stringify(change.newValue, null, 2)}</pre>
+                            <pre className="text-xs whitespace-pre-wrap break-all">{JSON.stringify(change.newValue, null, 2)}</pre>
                           </td>
                         </tr>
                       ))}
@@ -414,7 +417,7 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
   );
 }
 
-function PhotoItem({
+export function PhotoItem({
   photo,
   loading,
   src,
