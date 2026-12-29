@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { Dropdown, Layout as TLayout, MessagePlugin } from 'tdesign-react';
 import {
-  Package,
+  Layers,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Receipt,
@@ -14,6 +15,8 @@ import { getCurrentUser, signOut, callFunction } from '../lib/cloudbase';
 import { usePermission } from '../contexts/PermissionContext';
 import { appNavigation } from '../routes/appRoutes';
 import { useTabWorkspace } from '../contexts/TabWorkspaceContext';
+
+import { JumpMenu } from './ui/JumpMenu';
 
 const { Header, Content, Aside } = TLayout;
 
@@ -35,7 +38,47 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   } = useTabWorkspace();
   const { status: permissionStatus, canInitialize, canAccessPage } = usePermission();
   const [collapsed, setCollapsed] = useState(false);
-  const sidebarToggleLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 799px)').matches);
+  const [open, setOpen] = useState(false);
+  const slim = !mobile && collapsed;
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 799px)');
+    const resize = () => {
+      setMobile(media.matches);
+      setOpen(false);
+    };
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const trigger = menuRef.current;
+    const workspace = trigger?.closest<HTMLElement>('.hc-workspace');
+    if (workspace) workspace.inert = true;
+    const nav = navRef.current;
+    const current = nav?.querySelector<HTMLButtonElement>('[aria-current="page"]');
+    (current ?? nav?.querySelector('button'))?.focus();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('keydown', escape);
+      if (workspace) workspace.inert = false;
+      trigger?.focus();
+    };
+  }, [open]);
+
+  function openPage(path: string) {
+    setOpen(false);
+    openTab(path, path === '/invoices' ? { state: { invoiceView: 'all' } } : undefined);
+  }
+
+  const sidebarToggleLabel = (mobile ? !open : collapsed) ? '展开侧边栏' : '收起侧边栏';
   const activeTabButton = useRef<HTMLButtonElement>(null);
   const [currentUser, setCurrentUser] = useState<{ id?: string; user_metadata?: { username?: string; nickName?: string } } | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
@@ -111,19 +154,20 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   }, [tabMenu]);
 
   return (
-    <TLayout className="h-screen">
+    <TLayout className={`hc-shell h-screen ${open ? 'nav-open' : ''} ${slim ? 'nav-slim' : ''}`}>
+      {open && <button className="nav-dismiss" aria-label="收起侧边栏" onClick={() => setOpen(false)} />}
       {/* 侧边栏 */}
       <Aside
-        className="!bg-white border-r border-line"
-        width={collapsed ? '64px' : '216px'}
+        className="hc-rail"
+        width={slim ? '64px' : '200px'}
       >
         <div className="flex flex-col h-full">
           {/* Logo */}
-          <div className="flex items-center gap-3 px-4 h-[50px] shrink-0 border-b border-line">
-            <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center flex-shrink-0">
-              <Package size={18} className="text-white" />
+          <div className="hc-logo">
+            <div className="symbol">
+              <Layers size={22} className="text-white" />
             </div>
-            {!collapsed && (
+            {!slim && (
               <span className="text-ink font-semibold text-base whitespace-nowrap">
                 租赁综合管理
               </span>
@@ -131,19 +175,19 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </div>
 
           {/* 导航列表 */}
-          <nav aria-label="业务导航" className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          <nav ref={navRef} id="hc-navigation" aria-label="业务导航" className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
             {visibleGroups.map(group => (
               <section key={group.label} aria-label={group.label} className="mt-3">
-                {collapsed ? <hr className="mx-3 mb-2 border-line" /> :
+                {slim ? <hr className="mx-3 mb-2 border-line" /> :
                   <h2 className="mb-1 px-3 text-[11px] font-medium text-muted">{group.label}</h2>}
                 {group.children.map(({ path, label, Icon }) => (
-                  <button key={path} type="button" onClick={() => openTab(path, path === '/invoices' ? { state: { invoiceView: 'all' } } : undefined)}
+                  <button key={path} type="button" onClick={() => openPage(path)}
                     aria-current={activePath === path ? 'page' : undefined}
-                    title={collapsed ? label : undefined} aria-label={label}
-                    className={`sidebar-item ${activePath === path ? 'sidebar-item-active' : ''} ${collapsed ? 'justify-center' : ''}`}>
+                    title={slim ? label : undefined} aria-label={label}
+                    className={`sidebar-item ${activePath === path ? 'sidebar-item-active' : ''} ${slim ? 'justify-center' : ''}`}>
                     <Icon size={17} />
-                    {!collapsed && <span className="grow text-left">{label}</span>}
-                    {!collapsed && path === '/invoices' && pendingCount > 0 && <span className="text-xs tabular-nums">{pendingCount}</span>}
+                    {!slim && <span className="grow text-left">{label}</span>}
+                    {!slim && path === '/invoices' && pendingCount > 0 && <span className="text-xs tabular-nums">{pendingCount}</span>}
                   </button>
                 ))}
               </section>
@@ -152,16 +196,19 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
       </Aside>
 
-      <TLayout className="min-h-0 min-w-0">
+      <TLayout className="hc-workspace min-h-0 min-w-0">
         {/* 顶栏 */}
-        <Header className="!bg-white border-b border-line !h-[50px] shrink-0 flex min-w-0 items-center gap-2 px-3">
+        <Header className="hc-top !bg-white border-b border-line !h-[54px] shrink-0 flex min-w-0 items-center gap-2 px-3">
           <button
-            onClick={() => setCollapsed(!collapsed)}
+            ref={menuRef}
+            aria-expanded={mobile ? open : !collapsed}
+            aria-controls="hc-navigation"
+            onClick={() => mobile ? setOpen(!open) : setCollapsed(!collapsed)}
             className="text-gray-500 hover:text-primary"
             title={sidebarToggleLabel}
             aria-label={sidebarToggleLabel}
           >
-            {collapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
+            {mobile ? <Menu size={20} /> : slim ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
           </button>
 
           <span className="h-5 border-l border-line" />
@@ -196,16 +243,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               </div>
             ))}
           </div>
+          <JumpMenu groups={visibleGroups} go={openPage} disabled={open || !!tabMenu} />
           {canViewInvoices && pendingCount > 0 && (
-            <button className="flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-primary"
+            <button className="invoice-chip flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-primary"
               onClick={() => openTab('/invoices', { state: { invoiceView: 'all' } })} title="打开全部开票申请" aria-label={`待开票 ${pendingCount} 条，打开全部开票申请`}>
               <Receipt size={15} /> 待开票 {pendingCount}
             </button>
           )}
           <Dropdown trigger="click" options={[{ content: '退出登录', value: 'logout' }]} onClick={handleLogout}>
             <button aria-label="用户菜单" className="flex shrink-0 items-center gap-2 px-2 text-sm text-ink">
-              <User size={18} className="rounded bg-blue-50 p-0.5 text-primary" />
-              <span className="max-w-28 truncate">{currentUserName || '用户'}</span><ChevronDown size={14} />
+              <User size={28} className="rounded-full bg-blue-50 p-1.5 text-primary" />
+              <span className="user-name max-w-28 truncate">{currentUserName || '用户'}</span><ChevronDown size={14} />
             </button>
           </Dropdown>
         </Header>

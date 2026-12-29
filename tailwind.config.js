@@ -11,12 +11,12 @@ export default {
       },
       colors: {
         primary: {
-          DEFAULT: '#0052D9',
+          DEFAULT: '#235BE6',
           hover: '#266FE8',
           light: '#4787F0',
         },
-        canvas: '#F5F6F8',
-        ink: '#1F2733',
+        canvas: '#F4F6FA',
+        ink: '#17243E',
         muted: '#596579',
         line: '#E7EAF0',
         sidebar: {
