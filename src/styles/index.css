@@ -163,3 +163,23 @@
   color: #697386;
   opacity: 1;
 }
+
+/* 表格交互。TDesign 动态生成类名，放在 Tailwind 的按需裁剪层外。
+   只修改当前表的数据行，普通单元格和左右固定列均继承行色。 */
+.t-table--column-fixed .t-table__header--fixed :is(.t-table__cell--fixed-left-last, .t-table__cell--fixed-right-first)::after,
+.t-table__cell--fixed.t-table__header--fixed .t-table__header :is(.t-table__cell--fixed-left, .t-table__cell--fixed-right):last-child::after {
+  background-color: #F2F6FC;
+}
+
+/* 保持斑马纹表格奇偶行一致，空行和展开内容不参与高亮。 */
+.t-table.t-table--hoverable > .t-table__content > table > tbody > tr:not(.t-table__empty-row):not(.t-table__expanded-row):hover {
+  background-color: #F5F9FF;
+}
+
+.t-table > .t-table__content > table > tbody > tr:is(.t-table__row--selected, .t-table__row--active):not(.t-table__empty-row):not(.t-table__expanded-row) {
+  background-color: #EBF2FF;
+}
+
+.t-table.t-table--hoverable > .t-table__content > table > tbody > tr:is(.t-table__row--selected, .t-table__row--active):not(.t-table__empty-row):not(.t-table__expanded-row):hover {
+  background-color: #E1ECFF;
+}
