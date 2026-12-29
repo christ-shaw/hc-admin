@@ -197,6 +197,10 @@ export function InboundList() {
   const columns = [
     { colKey: 'inboundDate', title: '入库时间', width: 170, cell: ({ row }: { row: InboundRecord }) => formatDate(row.inboundDate, 'record') },
     { colKey: 'customerName', title: '客户名称', width: 120, ellipsis: true },
+    {
+      colKey: 'salesperson', title: '销售人员', width: 95, ellipsis: true,
+      cell: ({ row }: { row: InboundRecord }) => dictionaries.getLabel(DICT_CODES.salesperson, row.salesperson?.trim()) || '—',
+    },
     { colKey: 'type', title: '渠道类型', width: 95, cell: ({ row }: { row: InboundRecord }) => dictionaries.getLabel(DICT_CODES.channelType, row.type) || '-' },
     { colKey: 'shopName', title: '渠道名称', width: 110, ellipsis: true },
     { colKey: 'trackingNumber', title: '快递单号', width: 140, ellipsis: true, cell: ({ row }: { row: InboundRecord }) => row.trackingNumber || '-' },

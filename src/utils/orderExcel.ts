@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx';
 import { OrderRecord, ProductItem } from '../types';
 import { getBrandLabel, getDictLabel, getProductLabel, ORDER_SOURCE_MAP, ORDER_ATTRIBUTE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, CHANNEL_CATEGORY_MAP, ORDER_STATUS_MAP } from '../data/dict';
-import { getOrderProducts, getOrderPaymentSplits, hasOrderAmount } from './orderProducts';
+import { getOrderProducts, getOrderPaymentSplits, getOrderPricing, hasOrderAmount } from './orderProducts';
 
 /** 货品级字段（Excel 一行一条货品，其余列为订单公共字段；收款账户在订单级） */
 const PRODUCT_FIELD_KEYS = new Set<keyof OrderRecord>(['brand', 'productName', 'specification', 'quantity', 'unitPrice', 'amount']);
@@ -218,6 +218,8 @@ export function parseOrderExcel(file: File): Promise<OrderRecord[]> {
 /** 将订单数据导出为 Excel 文件并触发下载 */
 export function exportOrderExcel(records: OrderRecord[], filename?: string): void {
   const headerRow = EXPORT_COLUMNS.map(c => c.header);
+  const includeDiscounts = records.some(r => r.discounts?.length);
+  if (includeDiscounts) headerRow.push('订单优惠合计', '订单应收金额', '订单优惠明细');
   /** 需要做 key→中文 label 转换的字段 */
   const DICT_FIELDS: Partial<Record<keyof OrderRecord, Record<string, string>>> = {
     orderSource: ORDER_SOURCE_MAP,
@@ -232,8 +234,8 @@ export function exportOrderExcel(records: OrderRecord[], filename?: string): voi
   const dataRows = records.flatMap(r => {
     const items = getOrderProducts(r);
     const rows = items.length > 0 ? items : [undefined];
-    return rows.map(item =>
-      EXPORT_COLUMNS.map(c => {
+    return rows.map((item, index) => {
+      const row = EXPORT_COLUMNS.map(c => {
         const val = PRODUCT_FIELD_KEYS.has(c.key)
           ? (item ? item[c.key as keyof ProductItem] : '')
           : r[c.key];
@@ -250,8 +252,16 @@ export function exportOrderExcel(records: OrderRecord[], filename?: string): voi
         const dict = DICT_FIELDS[c.key];
         if (dict && typeof val === 'string' && val) return getDictLabel(dict, val);
         return val ?? '';
-      })
-    );
+      });
+      // 订单级金额只写在首行，避免多货品订单被重复汇总。
+      if (includeDiscounts && index === 0) {
+        const { discountCents, dueCents } = getOrderPricing(r);
+        const details = (r.discounts || []).map(d => `¥${d.amount.toFixed(2)} ${d.remark || ''}`.trim()).join('；');
+        const hasAmount = (r.products?.length ? r.products : [r]).every(p => hasOrderAmount(p.amount));
+        row.push(discountCents / 100, hasAmount ? dueCents / 100 : '', details);
+      }
+      return row;
+    });
   });
 
   const wsData = [headerRow, ...dataRows];
@@ -275,6 +285,8 @@ export function exportOrderExcel(records: OrderRecord[], filename?: string): voi
     if (c.key === 'customerName' || c.key === 'productName') return { wch: 14 };
     return { wch: 10 };
   });
+
+  if (includeDiscounts) ws['!cols'].push({ wch: 16 }, { wch: 16 }, { wch: 36 });
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, '订单明细');

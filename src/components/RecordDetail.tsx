@@ -223,6 +223,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
             />
             {isInbound && (
               <>
+                <DetailRow label="销售人员" value={dictionaries.getLabel(DICT_CODES.salesperson, (record as InboundRecord).salesperson?.trim()) || '—'} />
                 <DetailRow label="渠道类型" value={dictionaries.getLabel(DICT_CODES.channelType, (record as InboundRecord).type) || '-'} />
                 <DetailRow label="渠道名称" value={(record as InboundRecord).shopName || '-'} />
               </>

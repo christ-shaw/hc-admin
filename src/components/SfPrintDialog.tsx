@@ -49,6 +49,7 @@ interface RecordResult {
 
 interface SfPrintDialogProps {
   record: SfExpressWorkbenchRow | null;
+  autoStartSingle?: boolean;
   batchRecords?: SfExpressWorkbenchRow[];
   autoStartBatch?: boolean;
   preparedPdfWindows?: Array<Window | null>;
@@ -81,6 +82,7 @@ function getOrderLabel(record: SfExpressWorkbenchRow) {
 
 export function SfPrintDialog({
   record,
+  autoStartSingle = false,
   batchRecords = [],
   autoStartBatch = false,
   preparedPdfWindows = [],
@@ -118,6 +120,7 @@ export function SfPrintDialog({
 
   const refreshPrinters = async (showMessage = true) => {
     if (!bootstrap?.partnerID || !bootstrap.env) return;
+    if (autoStartSingle) autoStartedKeyRef.current = recordsKey;
     setRefreshing(true);
     try {
       const { instance } = await getSfPrintPlugin(bootstrap.partnerID, bootstrap.env);
@@ -177,7 +180,7 @@ export function SfPrintDialog({
           const saved = localStorage.getItem(`sf.print.printer.${result.env}`) || '';
           const nextName = nextPrinters.some(item => item.name === saved)
             ? saved
-            : nextPrinters[0]?.name || '';
+            : autoStartSingle && (saved || nextPrinters.length > 1) ? '' : nextPrinters[0]?.name || '';
           setPrinterName(nextName);
           if (nextName) setSfPrinter(sdk.instance, nextName);
         }
@@ -194,7 +197,7 @@ export function SfPrintDialog({
     return () => {
       active = false;
     };
-  }, [recordsKey]);
+  }, [recordsKey, autoStartSingle]);
 
   const handlePrinterChange = async (value: unknown) => {
     if (!bootstrap?.partnerID || !bootstrap.env) return;
@@ -267,6 +270,7 @@ export function SfPrintDialog({
 
   const handlePluginOperation = async (operation: 'print' | 'preview') => {
     if (!primaryRecord || !pluginUsable || working) return;
+    autoStartedKeyRef.current = recordsKey;
     setWorking(operation);
     try {
       let result = await executeOnce(primaryRecord, operation);
@@ -294,6 +298,7 @@ export function SfPrintDialog({
 
   const handlePdf = async () => {
     if (!primaryRecord || working) return;
+    autoStartedKeyRef.current = recordsKey;
     setWorking('pdf');
     try {
       const succeeded = await onPdfPrint(primaryRecord);
@@ -413,6 +418,14 @@ export function SfPrintDialog({
       setWorking('');
     }
   };
+
+  useEffect(() => {
+    if (!autoStartSingle || isBatch || !primaryRecord || working || initializing || !pluginUsable) return;
+    if (autoStartedKeyRef.current === recordsKey) return;
+    // 自动打印只在首次检测完成时触发。后续选打印机或刷新由操作人确认。
+    autoStartedKeyRef.current = recordsKey;
+    if (printerName) void handlePluginOperation('print');
+  }, [autoStartSingle, isBatch, primaryRecord, recordsKey, working, initializing, pluginUsable, printerName]);
 
   useEffect(() => {
     if (!isBatch || !autoStartBatch || working || batchResults.length > 0) return;
@@ -535,6 +548,14 @@ export function SfPrintDialog({
               <div className="rounded-lg bg-gray-50 px-4 py-3">
                 <div><span className="text-gray-500">订单：</span>{getOrderLabel(primaryRecord)}</div>
                 <div className="mt-1"><span className="text-gray-500">运单号：</span>{primaryRecord.currentSfOrder?.waybillNo || '-'}</div>
+                {autoStartSingle && (
+                  <div className="mt-2 text-blue-700">
+                    {initializing ? '运单已生成，正在检测打印机…'
+                      : working === 'print' ? '正在发送面单，请勿重复打印。'
+                      : pluginUsable && !printerName && printers.length > 0 ? '请选择打印机，再点击「直接打印」。系统会记住本次选择。'
+                      : '运单已生成。如未打印，可在这里补打，无需重新下单。'}
+                  </div>
+                )}
               </div>
               <div className="flex items-center justify-between gap-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
                 <div>
@@ -560,7 +581,7 @@ export function SfPrintDialog({
             <div className="space-y-3 rounded-lg border border-gray-200 p-4">
               <div className="flex items-center justify-between">
                 <div className="font-medium text-gray-800">
-                  {isBatch ? 'Windows 插件串行打印' : 'Windows 插件直接打印（可选）'}
+                  {isBatch ? 'Windows 插件串行打印' : 'Windows 插件直接打印'}
                 </div>
                 <Tag theme={pluginUsable ? 'success' : 'warning'} variant="light">
                   {initializing ? '检测中' : pluginUsable ? '可用' : bootstrapError ? '初始化失败' : bootstrap?.pluginPrintEnabled === false ? '当前环境未开启' : '不可用'}
@@ -595,7 +616,7 @@ export function SfPrintDialog({
                   placeholder={pluginUsable ? '请选择打印机' : '插件可用后选择打印机'}
                   value={printerName}
                   options={printerOptions}
-                  disabled={!pluginUsable || refreshing}
+                  disabled={!pluginUsable || refreshing || initializing || !!working}
                   onChange={handlePrinterChange}
                 />
                 <Button

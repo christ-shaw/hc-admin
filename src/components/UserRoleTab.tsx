@@ -41,22 +41,132 @@ interface ManageRolesResult {
 
 const EMPTY_USER_FORM = {
   userId: '',
-  identityType: 'wechat_openid',
   username: '',
   nickName: '',
   email: '',
   phone: '',
 };
 
-const IDENTITY_TYPE_OPTIONS = [
-  { label: '小程序 openid', value: 'wechat_openid' },
-  { label: 'CloudBase UID', value: 'cloudbase_uid' },
-];
+interface DirectoryEntry {
+  userId: string;
+  username: string;
+  nickName: string;
+  version: string;
+  change: 'same' | 'create' | 'update';
+  before?: { username: string; nickName: string };
+}
 
-function getIdentityTypeLabel(identityType?: string) {
-  if (identityType === 'wechat_openid') return '小程序 openid';
-  if (identityType === 'cloudbase_uid') return 'CloudBase UID';
-  return '未标记';
+interface DirectoryResult {
+  success: boolean;
+  data?: DirectoryEntry[];
+  conflicts?: number;
+  created?: number;
+  updated?: number;
+  errMsg?: string;
+}
+
+function isMini(user: UserRoleRecord) {
+  return user.identityType === 'wechat_openid' || !!user.openid || user.platforms?.includes('miniapp') === true;
+}
+
+function DirectoryDialog({ onClose, onSynced }: { onClose: () => void; onSynced: () => void }) {
+  const [entries, setEntries] = useState<DirectoryEntry[]>([]);
+  const [conflicts, setConflicts] = useState(0);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    callFunction<DirectoryResult>('manageUserRoles', { data: { action: 'directory' } })
+      .then(result => {
+        if (!active) return;
+        if (!result.success) setError(result.errMsg || '读取用户目录失败');
+        else {
+          setEntries(result.data || []);
+          setConflicts(result.conflicts || 0);
+        }
+      })
+      .catch(() => { if (active) setError('无法读取 CloudBase 用户目录，请重新打开后再试。'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const visible = entries.filter(u => [u.username, u.nickName, u.before?.username, u.before?.nickName]
+    .some(value => value?.toLowerCase().includes(query.trim().toLowerCase())));
+  const updates = visible.filter(u => u.change === 'update').map(u => u.userId);
+  const chosen = entries.filter(u => selected.includes(u.userId));
+  const newCount = chosen.filter(u => u.change === 'create').length;
+  const sync = async () => {
+    if (!chosen.length || saving || error) return;
+    setSaving(true);
+    try {
+      const result = await callFunction<DirectoryResult>('manageUserRoles', {
+        data: { action: 'syncUsers', confirmed: true, selected: chosen.map(({ userId, version }) => ({ userId, version })) },
+      });
+      if (!result.success) {
+        setError(result.errMsg || '同步失败，请重新打开目录核对。');
+        return;
+      }
+      MessagePlugin.success(`新增 ${result.created || 0} 个后台用户，更新 ${result.updated || 0} 个用户资料`);
+      onSynced();
+    } catch {
+      setError('同步结果未确认，请刷新用户列表并重新核对。');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog visible header="CloudBase 用户目录" width="min(680px, 94vw)"
+      onClose={() => { if (!saving) onClose(); }} onConfirm={sync}
+      confirmBtn={{ content: `同步所选（${chosen.length}）`, loading: saving, disabled: !chosen.length || !!error }}>
+      <div className="space-y-4">
+        <p className="text-sm text-gray-600">仅同步用户名和昵称，保留已有角色和联系方式。新增用户默认未分配角色。</p>
+        <Input value={query} onChange={value => setQuery(String(value))} clearable placeholder="搜索用户名或昵称，支持原名称" />
+        <div className="flex items-center justify-between gap-2">
+          <span>匹配 {visible.length} 个账号</span>
+          <Button size="small" variant="outline" disabled={!updates.length || saving || !!error}
+            onClick={() => setSelected(prev => Array.from(new Set([...prev, ...updates])).slice(0, 50))}>
+            选择已变更资料（{updates.length}）
+          </Button>
+        </div>
+        {loading && <p role="status">正在读取用户目录…</p>}
+        {error && <p role="alert" className="text-red-500">{error}</p>}
+        {!!conflicts && <p>已跳过 {conflicts} 个身份冲突的账号，请先核对。</p>}
+        {!loading && !error && !visible.length && <p>没有匹配的启用账号</p>}
+        <div style={{ maxHeight: '40vh', overflowY: 'auto' }}>
+          {visible.map(u => {
+            const checked = selected.includes(u.userId);
+            const disabled = saving || !!error || u.change === 'same' || (!checked && selected.length >= 50);
+            return (
+              <label key={u.userId} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 4px',
+                borderBottom: '1px solid var(--td-component-stroke, #e7e7e7)', cursor: disabled ? 'default' : 'pointer' }}>
+                <input type="checkbox" checked={checked} disabled={disabled} aria-label={u.username}
+                  onChange={() => setSelected(prev => checked ? prev.filter(id => id !== u.userId) : [...prev, u.userId])} />
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                  <strong>{u.username}</strong> · {u.nickName || '无昵称'}
+                  <span className="text-xs text-gray-500">　UID 尾号 {u.userId.slice(-6)}</span>
+                  {u.change === 'update' && <span className="block text-xs text-gray-500">
+                    HC 原资料　{u.before?.username || '无用户名'} · {u.before?.nickName || '无昵称'}
+                  </span>}
+                </span>
+                <span style={{ color: u.change === 'same' ? '#727b89' : 'var(--td-brand-color)' }}>
+                  {{ create: '待新增', update: '资料变更', same: '已同步' }[u.change]}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between">
+          <span>已选新增 {newCount} 个，更新 {chosen.length - newCount} 个（每次最多 50 个）</span>
+          <Button variant="text" size="small" disabled={!chosen.length || saving} onClick={() => setSelected([])}>清空选择</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
 }
 
 export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
@@ -64,7 +174,11 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // 用户编辑弹窗
+  const [mini, setMini] = useState(false);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const miniCount = users.filter(isMini).length;
+
+  // 微信小程序用户编辑弹窗
   const [userDialogVisible, setUserDialogVisible] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRoleRecord | null>(null);
   const [userForm, setUserForm] = useState(EMPTY_USER_FORM);
@@ -123,7 +237,6 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
     setEditingUser(user);
     setUserForm({
       userId: user.userId || '',
-      identityType: user.identityType || (user.openid ? 'wechat_openid' : 'cloudbase_uid'),
       username: user.username || '',
       nickName: user.nickName || '',
       email: user.email || '',
@@ -134,7 +247,7 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
 
   const handleSaveUser = async () => {
     if (!userForm.userId.trim()) {
-      MessagePlugin.warning('请填写用户唯一 ID');
+      MessagePlugin.warning('请填写微信小程序 OpenID');
       return;
     }
     if (!userForm.username.trim()) {
@@ -143,21 +256,19 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
     }
     setSavingUser(true);
     try {
-      console.log('[UserRoleTab] 调用 manageUserRoles, action:', editingUser ? 'updateUser' : 'createUser');
       const result = await callFunction<ManageUserRolesResult>('manageUserRoles', {
         data: {
           action: editingUser ? 'updateUser' : 'createUser',
           userId: userForm.userId.trim(),
-          openid: userForm.identityType === 'wechat_openid' ? userForm.userId.trim() : '',
-          identityType: userForm.identityType,
-          platforms: userForm.identityType === 'wechat_openid' ? ['miniapp'] : ['admin'],
+          openid: userForm.userId.trim(),
+          identityType: 'wechat_openid',
+          platforms: ['miniapp'],
           username: userForm.username.trim(),
           nickName: userForm.nickName.trim(),
           email: userForm.email.trim(),
           phone: userForm.phone.trim(),
         },
       });
-      console.log('[UserRoleTab] manageUserRoles 返回:', result);
       if (result.success) {
         MessagePlugin.success(editingUser ? '用户已更新' : '用户已添加');
         setUserDialogVisible(false);
@@ -173,20 +284,23 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
   };
 
   const handleDeleteUser = async (user: UserRoleRecord) => {
+    const removeMini = isMini(user);
+    const operation = removeMini ? '删除小程序用户及其角色' : '移除后台用户的角色';
+    if (!window.confirm(`确定要${operation}？（${user.username || user.userId}）`)) return;
     setDeletingUserId(user.userId);
     try {
       const result = await callFunction<ManageUserRolesResult>('manageUserRoles', {
-        data: { action: 'deleteUser', userId: user.userId },
+        data: { action: removeMini ? 'deleteUser' : 'remove', userId: user.userId },
       });
       if (result.success) {
-        MessagePlugin.success('用户已删除');
+        MessagePlugin.success(removeMini ? '小程序用户已删除' : '角色已移除');
         loadUsers();
         onChanged?.();
       } else {
-        MessagePlugin.error(result.errMsg || '删除用户失败');
+        MessagePlugin.error(result.errMsg || operation + '失败');
       }
     } catch (err) {
-      MessagePlugin.error('删除用户失败: ' + String(err));
+      MessagePlugin.error(operation + '失败: ' + String(err));
     } finally {
       setDeletingUserId('');
     }
@@ -280,14 +394,8 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
       cell: ({ row }: { row: UserRoleRecord }) => row.phone || '-',
     },
     {
-      colKey: 'identityType',
-      title: '身份类型',
-      width: 130,
-      cell: ({ row }: { row: UserRoleRecord }) => getIdentityTypeLabel(row.identityType),
-    },
-    {
       colKey: 'userId',
-      title: '用户唯一 ID / 小程序 openid',
+      title: mini ? '微信小程序 OpenID' : 'CloudBase UID',
       width: 240,
       ellipsis: true,
     },
@@ -301,53 +409,49 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
           <Button size="small" variant="text" theme="primary" icon={<UserCog size={14} />} onClick={() => openAssign(row)}>
             分配角色
           </Button>
-          <Button size="small" variant="text" theme="primary" icon={<Edit2 size={14} />} onClick={() => openEditUser(row)}>
+          {mini && <Button size="small" variant="text" theme="primary" icon={<Edit2 size={14} />} onClick={() => openEditUser(row)}>
             编辑
-          </Button>
-          <Button
-            size="small"
-            variant="text"
-            theme="danger"
-            icon={<Trash2 size={14} />}
-            loading={deletingUserId === row.userId}
-            onClick={() => handleDeleteUser(row)}
+          </Button>}
+          {(mini || row.roleId) && <Button
+            size="small" variant="text" theme="danger" icon={<Trash2 size={14} />}
+            loading={deletingUserId === row.userId} onClick={() => handleDeleteUser(row)}
           >
-            删除
-          </Button>
+            {mini ? '删除' : '移除角色'}
+          </Button>}
         </div>
       ),
     },
-  ], [deletingUserId, roles]);
+  ], [deletingUserId, mini, onChanged]);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-base font-medium text-gray-800">用户角色</h3>
-          <p className="text-sm text-gray-500 mt-1">手工维护用户镜像，并为用户分配角色</p>
-        </div>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex gap-2">
-          <Button variant="outline" icon={<RefreshCw size={16} />} onClick={loadUsers}>
-            刷新
+          <Button variant={mini ? 'outline' : 'base'} theme={mini ? 'default' : 'primary'} onClick={() => setMini(false)}>
+            后台登录用户（{users.length - miniCount}）
           </Button>
-          <Button variant="outline" loading={migratingWhitelist} onClick={handleMigrateLegacyWhitelist}>
-            迁移旧白名单
-          </Button>
-          <Button theme="primary" icon={<Plus size={16} />} onClick={openCreateUser}>
-            添加用户
+          <Button variant={mini ? 'base' : 'outline'} theme={mini ? 'primary' : 'default'} onClick={() => setMini(true)}>
+            微信小程序（{miniCount}）
           </Button>
         </div>
+        <div className="flex gap-2 flex-wrap">
+          <Button variant="outline" icon={<RefreshCw size={16} />} onClick={loadUsers}>刷新</Button>
+          {mini ? <>
+            <Button variant="outline" loading={migratingWhitelist} onClick={handleMigrateLegacyWhitelist}>迁移旧白名单</Button>
+            <Button theme="primary" icon={<Plus size={16} />} onClick={openCreateUser}>添加小程序用户</Button>
+          </> : <Button theme="primary" onClick={() => setDirectoryOpen(true)}>从 CloudBase 选择和同步</Button>}
+        </div>
       </div>
-
-      <div className="text-xs text-gray-400 bg-blue-50 rounded-lg p-3">
-        提示：小程序用户请填写登录失败页展示的 openid；后台 Web 用户可继续填写 CloudBase UID。
-      </div>
-
-      <Table data={users} columns={columns} loading={loading} rowKey="userId" stripe hover />
+      <p className="text-sm text-gray-500">{mini
+        ? '小程序用户通过微信 OpenID 单独管理。'
+        : '从 CloudBase 选择登录账号，按 UID 同步资料。后台访问权限由 HC 角色决定。'}</p>
+      <Table key={String(mini)} data={users.filter(u => isMini(u) === mini)} columns={columns} loading={loading} rowKey="userId" stripe hover />
+      {directoryOpen && <DirectoryDialog onClose={() => setDirectoryOpen(false)}
+        onSynced={() => { setDirectoryOpen(false); loadUsers(); }} />}
 
       {/* 用户编辑弹窗 */}
       <Dialog
-        header={editingUser ? '编辑用户' : '添加用户'}
+        header={editingUser ? '编辑小程序用户' : '添加小程序用户'}
         visible={userDialogVisible}
         onClose={() => setUserDialogVisible(false)}
         onConfirm={handleSaveUser}
@@ -356,23 +460,14 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-sm text-gray-600 mb-1">身份类型</label>
-            <Select
-              value={userForm.identityType}
-              onChange={val => setUserForm(prev => ({ ...prev, identityType: val as string }))}
-              options={IDENTITY_TYPE_OPTIONS}
-              disabled={!!editingUser}
-            />
-          </div>
-          <div>
             <label className="block text-sm text-gray-600 mb-1">
-              {userForm.identityType === 'wechat_openid' ? '小程序 openid' : 'CloudBase UID'}
+              微信小程序 OpenID
               <span className="text-red-500"> *</span>
             </label>
             <Input
               value={userForm.userId}
               onChange={val => setUserForm(prev => ({ ...prev, userId: val as string }))}
-              placeholder={userForm.identityType === 'wechat_openid' ? '从小程序登录失败页复制 openid' : '从 CloudBase 控制台复制用户 UID'}
+              placeholder="从小程序登录失败页复制 OpenID"
               disabled={!!editingUser}
             />
           </div>

@@ -319,6 +319,68 @@ test('已作废单不能编辑、生成或完成出库，未知出库状态不�
   assert.equal((await endpoint('completeOutbound', app)({ data: { outboundId: 'out', trackingNumber: 'manual' } })).success, false);
 });
 
+function copiedOrder() {
+  const s = setup(true);
+  const { orders, outbound_records } = s.app.tables;
+  const key = 'rrzu:123#1';
+  Object.assign(s.order, { orderSource: 'new', orderType: 'newBusiness', customerIngestVersion: 1,
+    customerIngestActor: 'user', products: [{ sourceOrderItemNo: key, productName: '耗材', quantity: 20 }] });
+  orders.original = { _id: 'original', status: 'shipped', importSource: 'hc-order-assist', importBatchState: 'single',
+    onlineOrderNumber: '123', salesChannel: s.order.salesChannel, outboundRecordId: 'originalOut',
+    products: [{ sourceOrderItemNo: key, productName: '手机', quantity: 20 }] };
+  outbound_records.originalOut = { _id: 'originalOut', orderIds: ['original'], outboundStatus: 'completed' };
+  s.app.tables.order_import_logs = { first: { _id: 'first', sourceOrderNo: '123', sourceOrderItemNo: key,
+    createdOrderId: 'original', status: 'success' } };
+  return s;
+}
+
+test('旧手工副本沿用原单导入键，仅撤销副本和独占待出库单', async () => {
+  const { app, preview, cancel } = copiedOrder();
+  const before = structuredClone(app.tables);
+  const p = (await preview()).preview;
+  assert.equal(p.allowed, true, p.reasons.join(' '));
+  assert.equal(p.quantity, 20);
+  assert.deepEqual(p.orderIds, ['source']);
+  const result = await cancel(p.previewVersion);
+  assert.equal(result.success, true);
+  assert.deepEqual(result.task.snapshot.importLogIds, []);
+  assert.equal(app.tables.orders.source.cancellationState, 'cancelled');
+  assert.equal(app.tables.outbound_records.out.outboundStatus, 'cancelled');
+  assert.deepEqual(app.tables.orders.original, before.orders.original);
+  assert.deepEqual(app.tables.outbound_records.originalOut, before.outbound_records.originalOut);
+  assert.deepEqual(app.tables.order_import_logs, before.order_import_logs);
+});
+
+test('副本缺少人工创建凭据、导入归属不唯一、原单有追加或涉及收款时仍拦截', async () => {
+  for (const change of [
+    t => { delete t.orders.source.customerIngestActor; },
+    t => { t.orders.source.customerIngestActor = 'service:hc-order-assist'; },
+    t => { t.orders.source.importSource = 'hc-order-assist'; },
+    t => { t.orders.source.importBatchState = 'appended'; },
+    t => { t.orders.original.importBatchState = 'appended'; },
+    t => { t.orders.original.salesChannel = 'other'; },
+    t => { t.orders.source.products.push({ sourceOrderItemNo: 'unverified', quantity: 1 }); },
+    t => { t.order_import_logs = {}; },
+    t => { t.order_import_logs.other = { ...t.order_import_logs.first, _id: 'other' }; },
+    t => { t.order_import_logs.first.createdOrderId = 'source'; },
+    t => { t.orders.source.paymentAccount = '微信'; },
+    t => { t.outbound_records.out.orderIds.push('original'); },
+  ]) {
+    const { app, preview } = copiedOrder();
+    change(app.tables);
+    assert.equal((await preview()).preview.allowed, false, String(change));
+  }
+});
+
+test('副本预览后原单导入归属变化，确认时再次核对', async () => {
+  const { app, preview, cancel } = copiedOrder();
+  const p = (await preview()).preview;
+  assert.equal(p.allowed, true);
+  app.tables.order_import_logs.first.status = 'pending';
+  assert.equal((await cancel(p.previewVersion)).success, false);
+  assert.equal(app.tables.outbound_records.out.outboundStatus, 'pending');
+});
+
 test('确认单一导入批次才撤销，保留成功日志及原请求重放结果', async () => {
   const s = setup();
   Object.assign(s.order, { importSource: 'hc-order-assist', onlineOrderNumber: 'EXT', products: [{ sourceOrderItemNo: 'L1', quantity: 1 }] });

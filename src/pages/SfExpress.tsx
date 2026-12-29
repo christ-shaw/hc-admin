@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FilterCard, DataTableCard } from '../components/ui/TableCards';
 import { StatusPill } from '../components/ui/StatusPill';
 import { Button, Dialog, Dropdown, Input, MessagePlugin, Select, Table, Tag } from 'tdesign-react';
-import { Link2, LoaderCircle, PackageCheck, Printer, RotateCcw, Search, Truck, Unlink, Unlock } from 'lucide-react';
+import { Link2, LoaderCircle, Printer, RotateCcw, Search, Truck } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import type {
   OrderRecord,
@@ -14,7 +14,6 @@ import type {
 import { callFunction } from '../lib/cloudbase';
 import { printSfPdf } from '../utils/sfPdfPrint';
 import { useDictionaries, DICT_CODES } from '../contexts/DictionaryContext';
-import { formatDate } from '../utils/format';
 import { getOrderProducts } from '../utils/orderProducts';
 import { getBrandLabel, getProductLabel } from '../data/dict';
 import { usePermission } from '../hooks/usePermission';
@@ -79,36 +78,8 @@ interface SfPrintResult extends SfActionResult {
   printedAt?: string;
 }
 
-interface ReusableShipmentCandidate {
-  _id: string;
-  waybillNo: string;
-  sfOrderId: string;
-  shipmentStatus: 'packing' | 'sealed';
-  shipmentVersion: number;
-  sourceOrderId: string;
-  sourceSerialNumber: number;
-  sourceOnlineOrderNumber: string;
-  salesperson: string;
-  consignee: string;
-  consigneePhone: string;
-  consigneeAddress: string;
-  shippingFee: string;
-  linkedOrderCount: number;
-  linkedOutboundCount: number;
-  applyTime: string;
-  reuseEnabledAt: string;
-}
-
 interface ShipmentActionResult {
   success: boolean;
-  data?: ReusableShipmentCandidate[];
-  waybillNo?: string;
-  shipmentStatus?: SfShipmentStatus;
-  shipmentVersion?: number;
-  reuseEnabled?: boolean;
-  linkedOrderCount?: number;
-  linkedOutboundCount?: number;
-  duplicated?: boolean;
   errMsg?: string;
 }
 
@@ -240,7 +211,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   const { can } = usePermission();
   const { openTab } = useTabWorkspace();
   const canPrintWaybill = can('sf:print');
-  const canReuseWaybill = can('orders:create') || can('orders:update');
+  const canManageOrders = can('orders:create') || can('orders:update');
   const [filters, setFilters] = useState<SfFilters>({ date: today() });
   const submittedFilters = useRef(filters);
   const latestRequest = useRef(0);
@@ -273,6 +244,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   const [cutoverDate, setCutoverDate] = useState('');
 
   const [applyTarget, setApplyTarget] = useState<TableRow | null>(null);
+  const applyingRef = useRef(false);
   const [applying, setApplying] = useState(false);
   const [batchApplyVisible, setBatchApplyVisible] = useState(false);
   const [batchApplyTargets, setBatchApplyTargets] = useState<TableRow[]>([]);
@@ -284,18 +256,15 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   const [queryingId, setQueryingId] = useState('');
   const [printingId, setPrintingId] = useState('');
   const [printTarget, setPrintTarget] = useState<TableRow | null>(null);
+  const [autoPrintSingle, setAutoPrintSingle] = useState(false);
   const [batchPrintTargets, setBatchPrintTargets] = useState<TableRow[]>([]);
   const [batchPrintAutoStart, setBatchPrintAutoStart] = useState(false);
   const preparedPdfWindowsRef = useRef<Record<string, Window>>({});
   const [cancelTarget, setCancelTarget] = useState<TableRow | null>(null);
   const [cancelling, setCancelling] = useState(false);
-  const [reuseTarget, setReuseTarget] = useState<TableRow | null>(null);
-  const [reuseCandidates, setReuseCandidates] = useState<ReusableShipmentCandidate[]>([]);
-  const [reuseLoading, setReuseLoading] = useState(false);
-  const [attachingShipmentId, setAttachingShipmentId] = useState('');
   const [shipmentConfirm, setShipmentConfirm] = useState<{
     row: TableRow;
-    action: 'enableReuse' | 'disableReuse' | 'detach' | 'confirmHandover';
+    action: 'detach' | 'confirmHandover';
   } | null>(null);
   const [shipmentActionLoading, setShipmentActionLoading] = useState(false);
 
@@ -389,7 +358,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
 
   const reloadCurrentPage = () => loadRows(submittedFilters.current, pageCursors[pageIndex] || null, pageIndex);
 
-  const prepareBatchPdfWindows = (targets: TableRow[]): boolean => {
+  const preparePdfWindows = (targets: TableRow[]): boolean => {
     preparedPdfWindowsRef.current = {};
     if (SF_PRINT_PLATFORM === 'windows') return true;
 
@@ -398,7 +367,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       const printWindow = window.open('', '_blank');
       if (!printWindow) {
         Object.values(prepared).forEach(openedWindow => openedWindow.close());
-        MessagePlugin.warning('浏览器已拦截批量打印窗口，请允许本站弹出多个窗口后重试');
+        MessagePlugin.warning(targets.length === 1
+          ? '打印窗口被拦截，尚未下单。请允许本站弹出窗口后重试'
+          : '浏览器已拦截批量打印窗口，请允许本站弹出多个窗口后重试');
         return false;
       }
       printWindow.document.title = '等待生成顺丰丰密面单';
@@ -497,9 +468,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
 
   const handleMerge = async () => {
     const primary = mergeTargets.find(row => row.order._id === mergeRecipientId);
-    if (!primary || merging || batchApplying || applying || !canPrintWaybill || !canReuseWaybill
+    if (!primary || merging || batchApplying || applying || !canPrintWaybill || !canManageOrders
       || dataModelVersion !== 2 || mergeTargets.length < 2 || mergeTargets.length > 20) return;
-    if (!prepareBatchPdfWindows([primary])) return;
+    if (!preparePdfWindows([primary])) return;
     setMerging(true);
     try {
       const result = await callFunction<SfActionResult>('applySfExpress', { data: {
@@ -548,27 +519,47 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     setApplyTarget(row);
   };
 
-  const handleApply = async () => {
-    if (!applyTarget) return;
+  const handleApply = async (printAfterApply: boolean) => {
+    if (!applyTarget || applyingRef.current || batchApplying || merging || printingId) return;
+    const shouldPrint = printAfterApply && canPrintWaybill;
+    if (shouldPrint && !preparePdfWindows([applyTarget])) return;
+    const orderId = applyTarget.order._id;
+    const pdfWindow = preparedPdfWindowsRef.current[orderId];
+    delete preparedPdfWindowsRef.current[orderId];
+    applyingRef.current = true;
     setApplying(true);
     try {
       const result = await callFunction<SfActionResult>('applySfExpress', {
-        data: { sourceOrderId: applyTarget.order._id },
+        data: { sourceOrderId: orderId },
       });
       if (!result.success) throw new Error(result.errMsg || '顺丰下单失败');
-      if (result.outboundSync?.action === 'conflict') {
-        MessagePlugin.warning(
-          `顺丰下单成功，运单号：${result.waybillNo || '-'}；但待出库记录已有其他单号 ${result.outboundSync.existingTrackingNumber || '-'}，请人工核对`
-        );
-      } else {
-        MessagePlugin.success(`顺丰下单成功，运单号：${result.waybillNo || '-'}`);
-      }
       setApplyTarget(null);
-      await reloadCurrentPage();
+      const printRow = createAppliedPrintRow(applyTarget, result);
+      if (result.outboundSync?.action === 'conflict') {
+        pdfWindow?.close();
+        MessagePlugin.warning(
+          `顺丰单号 ${result.waybillNo || '-'} 与待出库单号 ${result.outboundSync.existingTrackingNumber || '-'} 冲突，已暂停打印，请人工核对`
+        );
+      } else if (!shouldPrint) {
+        MessagePlugin.success(`顺丰下单成功，运单号：${result.waybillNo || '-'}`);
+      } else if (!printRow) {
+        pdfWindow?.close();
+        MessagePlugin.warning('顺丰下单成功，返回的打印信息不完整，请查询原单后补打');
+      } else if (SF_PRINT_PLATFORM === 'windows') {
+        setAutoPrintSingle(true);
+        setPrintTarget(printRow);
+      } else if (!pdfWindow || pdfWindow.closed || !(await handlePdfPrint(printRow, pdfWindow))) {
+        MessagePlugin.warning(`运单 ${result.waybillNo} 已生成，请在原单点击「打印」补打`);
+      } else {
+        MessagePlugin.success(`运单 ${result.waybillNo} 的面单已打开，请在打印窗口确认`);
+      }
     } catch (error) {
+      pdfWindow?.close();
+      setApplyTarget(null);
       MessagePlugin.error(error instanceof Error ? error.message : String(error));
-      await reloadCurrentPage();
     } finally {
+      await reloadCurrentPage();
+      applyingRef.current = false;
       setApplying(false);
     }
   };
@@ -583,7 +574,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
     if (selectedApplyRows.length === 0) {
-      if (!prepareBatchPdfWindows(selectedPrintRows)) return;
+      if (!preparePdfWindows(selectedPrintRows)) return;
       setSelectedRows({});
       setBatchPrintAutoStart(true);
       setBatchPrintTargets([...selectedPrintRows]);
@@ -624,7 +615,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   const handleBatchApply = async () => {
     if (!batchApplyTargets.length || batchApplying) return;
     const pendingPrintTargets = [...batchExistingPrintTargets, ...batchApplyTargets];
-    if (!prepareBatchPdfWindows(pendingPrintTargets)) return;
+    if (!preparePdfWindows(pendingPrintTargets)) return;
     setBatchApplying(true);
     setBatchApplyProgress(0);
     setBatchApplyingOrderId('');
@@ -741,63 +732,6 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     }
   };
 
-  const handleOpenReuse = async (row: TableRow) => {
-    if (!canReuseWaybill) {
-      MessagePlugin.warning('当前角色没有复用顺丰运单的权限');
-      return;
-    }
-    if (!row.order.outboundRecordId) {
-      MessagePlugin.warning('请先为该订单生成待出库单');
-      return;
-    }
-    setReuseTarget(row);
-    setReuseCandidates([]);
-    setReuseLoading(true);
-    try {
-      const result = await callFunction<ShipmentActionResult>('manageSfShipment', {
-        data: { action: 'listReusable', sourceOrderId: row.order._id },
-      });
-      if (!result.success) throw new Error(result.errMsg || '查询可复用运单失败');
-      setReuseCandidates(result.data || []);
-      if (!result.data?.length) {
-        MessagePlugin.warning('没有找到已开放追加且收件信息完全一致的顺丰包裹');
-      }
-    } catch (error) {
-      setReuseTarget(null);
-      MessagePlugin.error(error instanceof Error ? error.message : String(error));
-    } finally {
-      setReuseLoading(false);
-    }
-  };
-
-  const handleAttachShipment = async (candidate: ReusableShipmentCandidate) => {
-    if (!reuseTarget || attachingShipmentId) return;
-    setAttachingShipmentId(candidate._id);
-    try {
-      const result = await callFunction<ShipmentActionResult>('manageSfShipment', {
-        data: {
-          action: 'attach',
-          sourceOrderId: reuseTarget.order._id,
-          sfExpressOrderId: candidate._id,
-          shipmentVersion: candidate.shipmentVersion,
-          requestId: createShipmentRequestId(),
-        },
-      });
-      if (!result.success) throw new Error(result.errMsg || '复用顺丰运单失败');
-      MessagePlugin.success(
-        `订单已关联顺丰运单 ${result.waybillNo || candidate.waybillNo}，请完成新增出库单拍照`
-      );
-      setReuseTarget(null);
-      setReuseCandidates([]);
-      await reloadCurrentPage();
-    } catch (error) {
-      MessagePlugin.error(error instanceof Error ? error.message : String(error));
-      if (reuseTarget) await handleOpenReuse(reuseTarget);
-    } finally {
-      setAttachingShipmentId('');
-    }
-  };
-
   const handleShipmentAction = async () => {
     if (!shipmentConfirm) return;
     const { row, action } = shipmentConfirm;
@@ -815,13 +749,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         },
       });
       if (!result.success) throw new Error(result.errMsg || '包裹操作失败');
-      const message = action === 'enableReuse'
-        ? '该顺丰包裹已开放一次订单追加'
-        : action === 'disableReuse'
-          ? '已关闭该顺丰包裹的订单追加'
-          : action === 'detach'
-            ? '已解除该订单的共享运单，请重新安排物流'
-            : '已确认包裹交接顺丰，后续不能再追加订单';
+      const message = action === 'detach'
+        ? '已解除该订单的共享运单，请重新安排物流'
+        : '已确认包裹交接顺丰，后续不能再追加订单';
       MessagePlugin.success(message);
       setShipmentConfirm(null);
       await reloadCurrentPage();
@@ -928,9 +858,6 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         return (
           <div className="text-xs text-gray-500">
             <StatusPill theme={meta.theme === 'primary' ? 'info' : meta.theme} label={meta.label} />
-            {shipment.reuseEnabled && (
-              <Tag className="ml-1" theme="success" variant="light">可追加</Tag>
-            )}
             <div className="mt-1">
               {shipment.linkedOrderIds.length} 张订单 / {shipment.linkedOutboundIds.length} 张出库单
             </div>
@@ -994,7 +921,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           && !!row.currentSfOrder
           && !row.currentSfOrder.isLegacyShipment
           && ['packing', 'sealed'].includes(row.currentSfOrder.shipmentStatus);
-        const canManageReuse = canManageShipment && isPrimaryShipmentOrder;
+        const canManagePrimary = canManageShipment && isPrimaryShipmentOrder;
         const canDetachShipment = canManageShipment
           && !isPrimaryShipmentOrder
           && row.order.sharedWaybill === true;
@@ -1003,17 +930,12 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           && row.currentSfOrder.linkedOrderIds.length > 1
           && !!row.currentSfOrder.sourceOrderId;
         const needsHandoverConfirmation = canManageShipment
-          && (
-            !!row.currentSfOrder?.reuseEnabledAt
-            || (row.currentSfOrder?.linkedOrderIds.length || 0) > 1
-          );
+          && (row.currentSfOrder?.needsHandoverConfirmation || (row.currentSfOrder?.linkedOrderIds.length || 0) > 1);
         const canCancel = row.sfStatus === 'applied'
           && (row.currentSfOrder?.linkedOrderIds.length || 0) <= 1;
         const more = [
-          ...(canManageReuse && (row.currentSfOrder?.printCount || row.currentSfOrder?.lastPrintTime)
-            ? [{ content: '追加订单', value: 'append', disabled: !canReuseWaybill, onClick: () => setAppendTarget(row) }] : []),
-          ...(canManageReuse ? [{ content: row.currentSfOrder?.reuseEnabled ? '关闭追加' : '开放追加', value: 'reuse',
-            onClick: () => setShipmentConfirm({ row, action: row.currentSfOrder?.reuseEnabled ? 'disableReuse' : 'enableReuse' }) }] : []),
+          ...(canManagePrimary && row.currentSfOrder?.waybillNo
+            ? [{ content: '追加订单', value: 'append', disabled: !canManageOrders, onClick: () => setAppendTarget(row) }] : []),
           ...(needsHandoverConfirmation && isPrimaryShipmentOrder ? [{ content: '确认交接', value: 'handover',
             onClick: () => setShipmentConfirm({ row, action: 'confirmHandover' }) }] : []),
           ...(canDetachShipment ? [{ content: '解除共享', value: 'detach', theme: 'error' as const,
@@ -1027,22 +949,10 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
                 size="small"
                 theme="primary"
                 icon={<Truck size={14} />}
-                disabled={applying || batchApplying || dataModelVersion !== 2}
+                disabled={applying || batchApplying || !!printingId || dataModelVersion !== 2}
                 onClick={() => handleOpenApply(row)}
               >
                 {canRetry ? '重试' : row.sfStatus === 'cancelled' ? '重新生成' : '生成顺丰单'}
-              </Button>
-            )}
-            {canApply && (
-              <Button
-                size="small"
-                variant="outline"
-                icon={<Link2 size={14} />}
-                disabled={!canReuseWaybill || !row.order.outboundRecordId}
-                title={!row.order.outboundRecordId ? '请先生成待出库单' : ''}
-                onClick={() => handleOpenReuse(row)}
-              >
-                复用运单
               </Button>
             )}
             {canQuery && (
@@ -1096,7 +1006,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           {!embedded && <h1 className="flex items-center gap-2 text-2xl font-semibold text-gray-800">
             <Truck size={24} />顺丰快递
           </h1>}
-          <p className="mt-1 text-gray-500">勾选 2–20 条未出单、未打印的顺丰订单可合并出单；已打印面单可在操作栏追加订单。</p>
+          <p className="mt-1 text-gray-500">勾选 2–20 条未出单、未打印的顺丰订单可合并出单。已有单号的主单在交接前可通过「更多 → 追加订单」合寄，无需先打印。</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Tag theme={sfEnv === 'production' ? 'danger' : sfEnv === 'sandbox' ? 'success' : 'warning'} variant="light">
@@ -1107,7 +1017,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button theme="primary" icon={<Link2 size={16} />}
-            disabled={checkingSelection || loading || !canPrintWaybill || !canReuseWaybill || Object.keys(selectedRows).length < 2
+            disabled={checkingSelection || loading || !canPrintWaybill || !canManageOrders || Object.keys(selectedRows).length < 2
               || Object.keys(selectedRows).length > 20 || merging || batchApplying || applying || dataModelVersion !== 2}
             onClick={() => void verifySelection(() => { setMergeTargets(Object.values(selectedRows)); setMergeRecipientId(''); })}>
             合并出单（{Object.keys(selectedRows).length}）
@@ -1213,9 +1123,15 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         header={applyTarget?.sfStatus === 'failed' ? '确认重试顺丰下单' : applyTarget?.sfStatus === 'cancelled' ? '确认重新生成顺丰单' : '确认生成顺丰单'}
         visible={!!applyTarget}
         onClose={() => !applying && setApplyTarget(null)}
-        onConfirm={handleApply}
-        confirmBtn={{ content: '确认下单', loading: applying }}
-        cancelBtn={{ content: '取消', disabled: applying }}
+        footer={<div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" disabled={applying} onClick={() => setApplyTarget(null)}>取消</Button>
+          {canPrintWaybill && (
+            <Button variant="outline" disabled={applying} onClick={() => handleApply(false)}>仅生成单号</Button>
+          )}
+          <Button theme="primary" loading={applying} onClick={() => handleApply(canPrintWaybill)}>
+            {canPrintWaybill ? '确认下单并打印' : '确认下单'}
+          </Button>
+        </div>}
       >
         {applyTarget && (
           <div className="space-y-3 text-sm">
@@ -1226,6 +1142,13 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
             <div>收件人：{applyTarget.order.consignee}，{applyTarget.order.consigneePhone}</div>
             <div>付款方式：{getPaymentLabel(applyTarget.order.shippingFee)}</div>
             <div>货品：{getProductSummary(applyTarget.order)}</div>
+            {canPrintWaybill && <div>需要合寄时，请选「仅生成单号」，再从「更多 → 追加订单」添加订单后统一打印。</div>}
+            <div className="text-muted">
+              {!canPrintWaybill ? '当前账号没有面单打印权限，本次仅生成运单号。'
+                : SF_PRINT_PLATFORM === 'windows'
+                  ? '选择「确认下单并打印」时优先使用顺丰插件，插件不可用时可选择免插件打印。'
+                  : '选择「确认下单并打印」将自动打开面单，请在系统打印窗口确认打印。'}
+            </div>
           </div>
         )}
       </Dialog>
@@ -1332,12 +1255,15 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       </Dialog>
 
       <SfPrintDialog
+        key={printTarget?.currentSfOrder?._id || 'batch'}
         record={printTarget}
+        autoStartSingle={autoPrintSingle}
         batchRecords={batchPrintTargets}
         autoStartBatch={batchPrintAutoStart}
         preparedPdfWindows={batchPrintTargets.map(row => preparedPdfWindowsRef.current[row.order._id] || null)}
         onClose={() => {
           setPrintTarget(null);
+          setAutoPrintSingle(false);
           setBatchPrintTargets([]);
           setBatchPrintAutoStart(false);
           preparedPdfWindowsRef.current = {};
@@ -1362,86 +1288,15 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       </Dialog>
 
       <Dialog
-        header="选择需要复用的顺丰运单"
-        visible={!!reuseTarget}
-        onClose={() => {
-          if (attachingShipmentId) return;
-          setReuseTarget(null);
-          setReuseCandidates([]);
-        }}
-        width="780px"
-        footer={null}
-      >
-        <div className="space-y-4">
-          <div className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-700">
-            仅显示已由原订单明确“开放追加”，且收件人、电话、地址和付款方式完全一致的包裹。
-            关联成功后，新出库单仍需独立完成拍照。
-            {reuseTarget?.sfStatus === 'cancelled' && (
-              <p className="mt-1">原顺丰单已取消，可以追加到其他有效包裹，不会恢复原运单。</p>
-            )}
-          </div>
-          {reuseTarget && (
-            <div className="text-sm text-gray-600">
-              目标订单：{reuseTarget.order.onlineOrderNumber || `序号 ${reuseTarget.order.serialNumber}`}
-              <span className="ml-3">收件人：{reuseTarget.order.consignee}</span>
-            </div>
-          )}
-          {reuseLoading ? (
-            <div className="py-8 text-center text-muted">正在查询可复用顺丰包裹...</div>
-          ) : reuseCandidates.length === 0 ? (
-            <div className="py-8 text-center text-muted">
-              暂无可复用包裹，请先在原顺丰订单上点击“开放追加”
-            </div>
-          ) : (
-            <div className="max-h-[52vh] space-y-3 overflow-auto pr-1">
-              {reuseCandidates.map(candidate => (
-                <div key={candidate._id} className="rounded-lg border border-gray-200 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="font-medium text-gray-900">顺丰运单：{candidate.waybillNo}</div>
-                      <div className="mt-1 text-sm text-gray-500">
-                        原订单：{candidate.sourceOnlineOrderNumber || `序号 ${candidate.sourceSerialNumber}`}
-                        <span className="ml-3">人员：{candidate.salesperson || '-'}</span>
-                      </div>
-                    </div>
-                    <Button
-                      theme="primary"
-                      icon={<Link2 size={14} />}
-                      loading={attachingShipmentId === candidate._id}
-                      disabled={!!attachingShipmentId && attachingShipmentId !== candidate._id}
-                      onClick={() => handleAttachShipment(candidate)}
-                    >
-                      使用此运单
-                    </Button>
-                  </div>
-                  <div className="mt-3 grid grid-cols-1 gap-2 text-sm text-gray-600 sm:grid-cols-2">
-                    <div>收件人：{candidate.consignee}，{candidate.consigneePhone}</div>
-                    <div>付款方式：{getPaymentLabel(candidate.shippingFee)}</div>
-                    <div className="sm:col-span-2">地址：{candidate.consigneeAddress}</div>
-                    <div>已关联：{candidate.linkedOrderCount} 张订单</div>
-                    <div>出库单：{candidate.linkedOutboundCount} 张</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </Dialog>
-
-      <Dialog
         header={shipmentConfirm?.action === 'confirmHandover'
           ? '确认包裹已交顺丰'
-          : shipmentConfirm?.action === 'detach'
-            ? '解除共享顺丰运单'
-          : shipmentConfirm?.action === 'disableReuse'
-            ? '关闭订单追加'
-            : '开放订单追加'}
+          : '解除共享顺丰运单'}
         visible={!!shipmentConfirm}
         onClose={() => !shipmentActionLoading && setShipmentConfirm(null)}
         onConfirm={handleShipmentAction}
         confirmBtn={{
           content: shipmentConfirm?.action === 'confirmHandover' ? '确认交接' : '确认',
-          theme: ['confirmHandover', 'detach'].includes(shipmentConfirm?.action || '') ? 'danger' : 'primary',
+          theme: 'danger',
           loading: shipmentActionLoading,
         }}
         cancelBtn={{ content: '取消', disabled: shipmentActionLoading }}
@@ -1450,11 +1305,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           <p>
             {shipmentConfirm?.action === 'confirmHandover'
               ? '系统会检查全部关联出库单均已完成。确认后该运单永久禁止追加订单。'
-              : shipmentConfirm?.action === 'detach'
-                ? '仅尚未完成拍照出库的追加订单可以解除。解除后订单和出库单的物流单号将被清空。'
-              : shipmentConfirm?.action === 'disableReuse'
-                ? '关闭后，新订单将无法再选择此顺丰运单。'
-                : '开放后，无需先完成现有出库单拍照；仅收件信息和付款方式完全一致的订单可以选择此运单。'}
+              : '仅尚未完成拍照出库的追加订单可以解除。解除后订单和出库单的物流单号将被清空。'}
           </p>
           <p className="text-gray-500">
             运单号：{shipmentConfirm?.row.currentSfOrder?.waybillNo || '-'}

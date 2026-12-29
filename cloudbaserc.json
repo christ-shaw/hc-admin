@@ -3,7 +3,20 @@
   "version": "2.0",
   "functionRoot": "cloud_functions",
   "functions": [
+    { "name": "mobileIncomeDashboard", "handler": "index.main", "runtime": "Nodejs20.19", "timeout": 120, "memorySize": 512 },
+    {
+      "name": "rrzuFinance", "handler": "index.main", "runtime": "Nodejs20.19",
+      "timeout": 150, "memorySize": 512,
+      "triggers": [{ "name": "rrzuFinancePending", "type": "timer", "config": "30 */2 * * * * *" }]
+    },
     { "name": "manageDirectSf", "handler": "index.main", "runtime": "Nodejs18.15", "timeout": 120, "memorySize": 512 },
+    { "name": "manageZanchenTransactions", "handler": "index.main", "runtime": "Nodejs18.15", "timeout": 60, "memorySize": 512 },
+    { "name": "zanchenDataIngest", "handler": "index.main", "runtime": "Nodejs18.15", "timeout": 120, "memorySize": 512 },
+    {
+      "name": "zanchenFinanceCalculate", "handler": "index.main", "runtime": "Nodejs18.15",
+      "timeout": 150, "memorySize": 512,
+      "triggers": [{ "name": "zanchenFinancePending", "type": "timer", "config": "0 */2 * * * * *" }]
+    },
     {
       "name": "getAndIncrementCounter",
       "handler": "index.main",

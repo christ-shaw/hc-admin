@@ -153,8 +153,30 @@ test('批量追加任一订单不合格时整个事务不写回', async () => {
   assert.equal((await get(r, 'outbound_records', 'out-demo-order-2')).trackingNumber, '');
 });
 
-test('追加需要打印、未交接、正确版本及明确确认', async () => {
-  for (const patch of [{ printCount: 0, lastPrintTime: '' }, { shipmentStatus: 'handed_over' }, { shipmentStatus: 'picked_up' }, { status: 'cancelled' }, { shipmentVersion: 9 }]) {
+test('先出单再追加：只申请一次，首次打印包含两单备注', async () => {
+  const r = createRuntime();
+  for (const i of [1, 2]) {
+    const order = await get(r, 'orders', 'demo-order-' + i);
+    r.put('orders', { ...order, customerRemark: '备注' + i });
+  }
+  const { sfExpressOrderId, waybillNo } = ok(await r.invoke('applySfExpress', { sourceOrderId: 'demo-order-1' }));
+  const record = await get(r, 'sf_express_orders', sfExpressOrderId);
+  ok(await r.invoke('manageSfShipment', {
+    action: 'appendOrders', sfExpressOrderId, shipmentVersion: record.shipmentVersion,
+    sourceOrderIds: ['demo-order-2'], requestId: 'before-print', confirmShipmentRecipient: true,
+  }));
+  const updated = await get(r, 'sf_express_orders', sfExpressOrderId);
+  assert.equal(updated.printCount, 0);
+  assert.equal(updated.waybillNo, waybillNo);
+  assert.equal(r.calls.filter(call => call.service === 'EXP_RECE_CREATE_ORDER').length, 1);
+  const print = ok(await r.invoke('manageSfPluginPrint', { action: 'prepare', sfExpressOrderId, operation: 'print' }));
+  assert.equal(print.documents.length, 1);
+  assert.equal(print.documents[0].customData.hc_text, updated.shipmentPrintRemark);
+  assert.match(updated.shipmentPrintRemark, /备注1.*\n.*备注2/);
+});
+
+test('追加需要未交接、正确版本及明确确认', async () => {
+  for (const patch of [{ shipmentStatus: 'handed_over' }, { shipmentStatus: 'picked_up' }, { status: 'cancelled' }, { shipmentVersion: 9 }]) {
     const r = createRuntime(); const payload = await printed(r);
     r.put('sf_express_orders', { ...await get(r, 'sf_express_orders', payload.sfExpressOrderId), ...patch });
     assert.equal((await r.invoke('manageSfShipment', payload)).success, false);

@@ -3,7 +3,7 @@ import { OrderRecord, ProductItem, PaymentSplit } from '../types';
 /** 货品读取所需的最小订单字段集，便于 Layout 等只取部分字段的记录复用 */
 export type OrderProductSource = Pick<
   OrderRecord,
-  'products' | 'brand' | 'productName' | 'specification' | 'quantity' | 'unitPrice' | 'amount' | 'paymentAccount' | 'paymentSplits'
+  'products' | 'discounts' | 'brand' | 'productName' | 'specification' | 'quantity' | 'unitPrice' | 'amount' | 'paymentAccount' | 'paymentSplits'
 >;
 
 function parseSplits(value: OrderRecord['paymentSplits']): PaymentSplit[] | undefined {
@@ -55,8 +55,24 @@ export function displayOrderAmount(record: OrderProductSource) {
   return '¥' + getOrderTotalAmount(record).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+export function amountInCents(amount: number): number {
+  const cents = (Number(amount) || 0) * 100;
+  return Math.round(cents + Number.EPSILON * Math.abs(cents));
+}
+
+export function sumCents(items: { amount: number }[]): number {
+  return items.reduce((sum, item) => sum + amountInCents(item.amount), 0);
+}
+
+/** 货品保留原金额，优惠只在订单汇总时扣减一次。 */
+export function getOrderPricing(record: OrderProductSource) {
+  const grossCents = sumCents(getOrderProducts(record));
+  const discountCents = sumCents(record.discounts || []);
+  return { grossCents, discountCents, dueCents: grossCents - discountCents };
+}
+
 export function getOrderTotalAmount(record: OrderProductSource): number {
-  return getOrderProducts(record).reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+  return getOrderPricing(record).dueCents / 100;
 }
 
 /**

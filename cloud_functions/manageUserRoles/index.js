@@ -1,10 +1,11 @@
 /**
  * manageUserRoles - 用户角色分配
  *
- * action: list | assign | remove
+ * CloudBase profiles and WeChat identities share role assignments by stable user ID.
  */
 
 const cloud = require('wx-server-sdk');
+const { manageDirectory, isMini } = require('./directory');
 const { getCurrentUser } = require('./permissionAuth');
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
@@ -51,21 +52,6 @@ function getPayload(event) {
 
 function unique(values) {
   return Array.from(new Set((values || []).filter(Boolean).map(String)));
-}
-
-function normalizeIdentityType(value) {
-  const identityType = String(value || '').trim();
-  return identityType || 'cloudbase_uid';
-}
-
-function normalizePlatforms(values, identityType) {
-  const list = unique(values);
-  if (list.length > 0) return list;
-  return identityType === 'wechat_openid' ? ['miniapp'] : ['admin'];
-}
-
-function firstNonEmpty(values) {
-  return values.find(value => value !== undefined && value !== null && String(value) !== '') || '';
 }
 
 function hasPermission(actions, permission) {
@@ -178,155 +164,12 @@ async function getRoleMap() {
   return new Map(roles.map(role => [role._id, role]));
 }
 
-function normalizeCloudbaseUser(user) {
-  const metadata = user.user_metadata || user.userMetadata || user.metadata || {};
-  const id = firstNonEmpty([
-    user.id,
-    user.uid,
-    user.userId,
-    user.uuid,
-    user._id,
-    user.openid,
-    user.OPENID,
-  ]);
-
-  if (!id) return null;
-
-  return {
-    userId: String(id),
-    username: String(firstNonEmpty([
-      user.username,
-      user.userName,
-      metadata.username,
-      user.email,
-      user.phone,
-      user.phoneNumber,
-    ])),
-    nickName: String(firstNonEmpty([
-      user.nickName,
-      user.nickname,
-      metadata.nickName,
-      metadata.nickname,
-      user.name,
-    ])),
-    email: user.email || '',
-    phone: user.phone || user.phoneNumber || '',
-    rawUser: user,
-  };
-}
-
-function extractUserList(result) {
-  const candidates = [
-    result && result.users,
-    result && result.userList,
-    result && result.list,
-    result && result.data,
-    result && result.data && result.data.users,
-    result && result.data && result.data.userList,
-    result && result.data && result.data.list,
-  ];
-  return candidates.find(Array.isArray) || [];
-}
-
-function extractNextCursor(result, offset, limit, count) {
-  const next = firstNonEmpty([
-    result && result.nextCursor,
-    result && result.cursor,
-    result && result.data && result.data.nextCursor,
-    result && result.data && result.data.cursor,
-  ]);
-  if (next) return String(next);
-
-  const total = Number(firstNonEmpty([
-    result && result.total,
-    result && result.totalCount,
-    result && result.data && result.data.total,
-    result && result.data && result.data.totalCount,
-  ]));
-  if (Number.isFinite(total) && offset + count < total) return String(offset + limit);
-  return count === limit ? String(offset + limit) : null;
-}
-
-async function tryListUsersCall(target, methodName, argsList) {
-  if (!target || typeof target[methodName] !== 'function') return null;
-
-  for (const args of argsList) {
-    try {
-      const result = await target[methodName](args);
-      return result || {};
-    } catch (error) {
-      // 不同 CloudBase SDK 版本的用户列表参数形态不同，失败后继续尝试下一种参数。
-    }
-  }
-
-  return null;
-}
-
-async function listRegisteredCloudbaseUsers() {
-  return {
-    success: false,
-    code: 'CLOUDBASE_AUTH_USER_LIST_UNAVAILABLE',
-    errMsg: '请通过「添加用户」按钮手工录入用户镜像',
-  };
-}
-
 async function findLocalUser(userId) {
   const result = await db.collection(USER_COLLECTION)
     .where({ userId })
     .limit(1)
     .get();
   return result.data && result.data[0] || null;
-}
-
-async function upsertLocalUser(user, currentUser) {
-  const existing = await findLocalUser(user.userId);
-  const data = {
-    userId: user.userId,
-    username: user.username || '',
-    nickName: user.nickName || '',
-    email: user.email || '',
-    phone: user.phone || '',
-    source: 'cloudbase',
-    lastSyncedAt: now(),
-    updatedAt: now(),
-    updatedBy: currentUser.id,
-  };
-
-  if (existing) {
-    await db.collection(USER_COLLECTION).doc(existing._id).update({ data });
-    return { type: 'updated', _id: existing._id };
-  }
-
-  const result = await db.collection(USER_COLLECTION).add({
-    data: {
-      ...data,
-      createdAt: now(),
-      createdBy: currentUser.id,
-    },
-  });
-  return { type: 'created', _id: result._id };
-}
-
-async function syncCloudbaseUsers(payload, currentUser) {
-  const cloudbaseUsersResult = await listRegisteredCloudbaseUsers(payload);
-  if (!cloudbaseUsersResult.success) return cloudbaseUsersResult;
-
-  let created = 0;
-  let updated = 0;
-
-  for (const user of cloudbaseUsersResult.data) {
-    const result = await upsertLocalUser(user, currentUser);
-    if (result.type === 'created') created += 1;
-    if (result.type === 'updated') updated += 1;
-  }
-
-  return {
-    success: true,
-    total: cloudbaseUsersResult.data.length,
-    created,
-    updated,
-    errMsg: '用户同步完成',
-  };
 }
 
 async function findUserRole(userId) {
@@ -373,7 +216,7 @@ async function listUserRoles() {
         return {
           userId: user.userId,
           openid: user.openid || '',
-          identityType: user.identityType || '',
+          identityType: isMini(user) ? 'wechat_openid' : user.identityType || 'cloudbase_uid',
           platforms: user.platforms || [],
           username: user.username,
           nickName: user.nickName,
@@ -389,10 +232,10 @@ async function listUserRoles() {
       return {
         ...record,
         openid: user.openid || '',
-        identityType: user.identityType || '',
+        identityType: isMini(user) ? 'wechat_openid' : user.identityType || 'cloudbase_uid',
         platforms: user.platforms || [],
-        username: record.username || user.username,
-        nickName: record.nickName || user.nickName,
+        username: user.username ?? record.username,
+        nickName: user.nickName ?? record.nickName,
         email: user.email,
         phone: user.phone,
         roleName: role && role.name || '',
@@ -429,8 +272,8 @@ async function assignUserRole(payload, currentUser) {
   const existing = await findUserRole(userId);
   const record = {
     userId,
-    username: String(payload.username || localUser.username || '').trim(),
-    nickName: String(payload.nickName || localUser.nickName || '').trim(),
+    username: String(localUser.username || '').trim(),
+    nickName: String(localUser.nickName || '').trim(),
     roleId,
     assignedBy: currentUser.id,
     updatedAt: now(),
@@ -486,11 +329,12 @@ async function createUserRecord(payload, currentUser) {
     return { success: false, errMsg: '该用户 ID 已存在，请直接编辑' };
   }
 
-  const identityType = normalizeIdentityType(payload.identityType);
-  const platforms = normalizePlatforms(payload.platforms, identityType);
-  const openid = identityType === 'wechat_openid'
-    ? userId
-    : String(payload.openid || '').trim();
+  if (payload.identityType !== 'wechat_openid' || !/^o[\w-]{27}$/.test(userId)) {
+    return { success: false, errMsg: '仅支持手工添加微信小程序 openid。后台账号请从 CloudBase 目录选择。' };
+  }
+  const identityType = 'wechat_openid';
+  const openid = userId;
+  const platforms = ['miniapp'];
 
   const data = {
     userId,
@@ -522,6 +366,9 @@ async function updateUserRecord(payload, currentUser) {
     return { success: false, code: 'LOCAL_USER_NOT_FOUND', errMsg: '用户不存在' };
   }
 
+  if (!isMini(existing) || (payload.identityType && payload.identityType !== 'wechat_openid')) {
+    return { success: false, errMsg: '后台账号资料请从 CloudBase 同步。' };
+  }
   const data = {
     updatedAt: now(),
     updatedBy: currentUser.id,
@@ -530,20 +377,6 @@ async function updateUserRecord(payload, currentUser) {
   if (payload.nickName !== undefined) data.nickName = String(payload.nickName || '').trim();
   if (payload.email !== undefined) data.email = String(payload.email || '').trim();
   if (payload.phone !== undefined) data.phone = String(payload.phone || '').trim();
-  if (payload.identityType !== undefined) {
-    const identityType = normalizeIdentityType(payload.identityType);
-    data.identityType = identityType;
-    data.platforms = normalizePlatforms(payload.platforms, identityType);
-    data.openid = identityType === 'wechat_openid'
-      ? userId
-      : String(payload.openid || existing.openid || '').trim();
-  } else if (payload.platforms !== undefined) {
-    data.platforms = normalizePlatforms(payload.platforms, existing.identityType);
-  }
-  if (payload.openid !== undefined && data.openid === undefined) {
-    data.openid = String(payload.openid || '').trim();
-  }
-
   await db.collection(USER_COLLECTION).doc(existing._id).update({ data });
   return { success: true };
 }
@@ -555,6 +388,7 @@ async function deleteUserRecord(payload) {
   const existing = await findLocalUser(userId);
   if (!existing) return { success: true, removed: 0 };
 
+  if (!isMini(existing)) return { success: false, errMsg: '后台账号请使用移除角色，保留账号资料。' };
   // 同时移除该用户的角色映射
   const userRole = await findUserRole(userId);
   if (userRole) {
@@ -640,6 +474,11 @@ async function migrateLegacyWhitelist(currentUser) {
     if (!openid) continue;
 
     const existingUser = await findLocalUser(openid);
+    if (existingUser && !isMini(existingUser)) {
+      skippedUsers++;
+      skippedRoles++;
+      continue;
+    }
     if (!existingUser) {
       await db.collection(USER_COLLECTION).add({
         data: {
@@ -699,7 +538,6 @@ async function migrateLegacyWhitelist(currentUser) {
 exports.main = async (event, context) => {
   const payload = getPayload(event);
   const action = payload.action || 'list';
-  console.log('[manageUserRoles] 收到 action:', JSON.stringify(action), 'payload keys:', Object.keys(payload));
 
   try {
     const auth = await requireUserRoleManage(event, context);
@@ -715,7 +553,9 @@ exports.main = async (event, context) => {
       return { success: true, data: await listUserRoles() };
     }
 
-    if (action === 'syncUsers') return syncCloudbaseUsers(payload, auth.currentUser);
+    if (action === 'directory' || action === 'syncUsers') {
+      return await manageDirectory(payload, auth.currentUser, { db, fetchAll });
+    }
     if (action === 'createUser') return createUserRecord(payload, auth.currentUser);
     if (action === 'updateUser') return updateUserRecord(payload, auth.currentUser);
     if (action === 'deleteUser') return deleteUserRecord(payload);

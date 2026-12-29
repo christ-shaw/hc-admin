@@ -747,10 +747,14 @@ export function Invoices() {
   return (
     <div className="ui-redesign min-w-0 space-y-4 tabular-nums">
       <PageHeader title="开票管理" summary={invoices.loading ? '正在查询开票记录…' : invoices.error ? '开票记录查询失败' : `当前筛选共 ${invoices.totalRecords} 条开票申请`}>
-          <Button variant="outline" icon={<Download size={16} />} onClick={handleExportOpen}>导出 Excel</Button>
-          {mayCreate && <Button theme="primary" icon={<Plus size={16} />} onClick={handleAddOpen}>
+        <Button variant="outline" className="h-9 rounded-lg" icon={<Download size={16} />} onClick={handleExportOpen}>
+          导出 Excel
+        </Button>
+        {mayCreate && (
+          <Button theme="primary" className="h-9 rounded-lg" icon={<Plus size={16} />} onClick={handleAddOpen}>
             新增发票申请
-          </Button>}
+          </Button>
+        )}
       </PageHeader>
       <FilterCard>
         <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,1.3fr)_148px_128px] xl:grid-cols-[minmax(12rem,1.3fr)_148px_128px_minmax(18rem,1fr)_auto]">

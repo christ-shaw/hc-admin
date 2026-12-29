@@ -155,6 +155,18 @@ export function PermissionProvider({ children }: { children: React.ReactNode }) 
 
   const canAccessPage = useCallback((path: string) => {
     const normalizedPath = normalizePath(path);
+    if (normalizedPath === '/finance/mobile-income') {
+      return actionPermissions.includes('*') ||
+        (pagePermissions.includes(normalizedPath) && actionPermissions.includes('mobileIncome:read'));
+    }
+    if (normalizedPath === '/finance/rrzu-transactions') {
+      return actionPermissions.includes('*') ||
+        (pagePermissions.includes(normalizedPath) && actionPermissions.includes('rrzu:read'));
+    }
+    if (normalizedPath === '/finance/zanchen-transactions') {
+      return actionPermissions.includes('*') ||
+        (pagePermissions.includes(normalizedPath) && actionPermissions.includes('zanchen:read'));
+    }
     if (normalizedPath === '/stats/reconciliation') {
       return pagePermissions.includes('/stats') && (pagePermissions.includes('/orders') ||
         actionPermissions.includes('orders:read') || actionPermissions.includes('*'));

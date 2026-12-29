@@ -44,4 +44,35 @@ async function claimFinancialSources(db, tx, order) {
     await tx.collection('orders').doc(source._id).update({ data: { updateTime: db.serverDate() } });
   }
 }
-module.exports = { hasFinancialEvidence, claimFinancialSources };
+// 只有带优惠的订单使用新校验，避免改变历史订单和导入数据的收款规则。
+function validateOrderDiscounts(order, previous) {
+  const hadDiscount = previous?.discounts?.length > 0;
+  if (order.discounts == null && !hadDiscount) return;
+  if (!Array.isArray(order.discounts)) throw new Error('订单优惠格式无效');
+  if (!order.discounts.length && !hadDiscount) return;
+  const noPayment = order.orderSource === 'service' && ['postRentalShip', 'postRentalReturn', 'repair'].includes(order.orderType);
+  if (noPayment || !['rental2', '租赁2'].includes(order.orderAttribute)) {
+    if (order.discounts.length) throw new Error('仅租赁2收款订单支持优惠');
+    return;
+  }
+  const cents = value => {
+    const n = Number(value) * 100;
+    if (!Number.isSafeInteger(Math.round(n)) || n < 0 || Math.abs(n - Math.round(n)) > 0.00001) throw new Error('金额无效或超过两位小数');
+    return Math.round(n);
+  };
+  const discount = order.discounts.reduce((sum, row) => {
+    if (typeof row?.amount !== 'number' || row.amount <= 0) throw new Error('请填写大于 0 的优惠金额');
+    if (row.remark != null && typeof row.remark !== 'string') throw new Error('优惠备注格式无效');
+    const amount = cents(row.amount);
+    if (!amount) throw new Error('优惠金额至少为一分');
+    return sum + amount;
+  }, 0);
+  const gross = (order.products || []).reduce((sum, p) => sum + cents(p.amount), 0);
+  if (discount >= gross) throw new Error('优惠合计须小于货品合计');
+  const splits = order.paymentSplits;
+  if (!Array.isArray(splits) || splits.some(s => !s?.account || cents(s.amount) <= 0)
+    || splits.reduce((sum, s) => sum + cents(s.amount), 0) !== gross - discount) {
+    throw new Error('收款合计须等于优惠后的应收金额');
+  }
+}
+module.exports = { hasFinancialEvidence, claimFinancialSources, validateOrderDiscounts };

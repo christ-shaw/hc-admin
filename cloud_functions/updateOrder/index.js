@@ -9,7 +9,7 @@ const cloud = require('wx-server-sdk');
 const { getCurrentUser } = require('./permissionAuth');
 const { requireOrderPermission } = require('./customer/orderPermission');
 const { stripLinkFields, isRental2Renewal } = require('./customer/orderIngestion');
-const { claimFinancialSources } = require('./orderFinance');
+const { claimFinancialSources, validateOrderDiscounts } = require('./orderFinance');
 const { applyCustomerSelection } = require('./customerSelection');
 const {
   aggregateOutboundModels,
@@ -202,7 +202,12 @@ exports.main = async (event, context) => {
       const linkPatch = await applyCustomerSelection(db, transaction, existingOrder, updateData, { ...existingOrder, ...cleanData }, actor);
       Object.assign(cleanData, linkPatch);
       const nextOrder = { ...existingOrder, ...cleanData };
-      const financeFields = new Set(['onlineOrderNumber', 'salesChannel', 'orderType', 'paymentAccount', 'paymentSplits', 'products', 'paidRent', 'paidPeriod']);
+      if (Object.keys(cleanData).some(key => key.startsWith('discounts.'))) throw new Error('请整体提交订单优惠明细');
+      if ((nextOrder.discounts?.length || existingOrder.discounts?.length) && Object.keys(cleanData).some(key => /^(products|paymentSplits)\./.test(key))) {
+        throw new Error('优惠订单请整体提交货品和收款明细');
+      }
+      validateOrderDiscounts(nextOrder, existingOrder);
+      const financeFields = new Set(['discounts', 'onlineOrderNumber', 'salesChannel', 'orderType', 'paymentAccount', 'paymentSplits', 'products', 'paidRent', 'paidPeriod']);
       if (Object.keys(cleanData).some(key => financeFields.has(key) && JSON.stringify(cleanData[key]) !== JSON.stringify(existingOrder[key]))) {
         await claimFinancialSources(db, transaction, nextOrder);
       }

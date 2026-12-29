@@ -6,8 +6,8 @@ const sender = require('./senderConfig');
 const example = () => ({ HH: { contact: 'HH', tel: '18025412746', address: '示例寄件地址', province: '广东省', city: '深圳市', county: '龙岗区' } });
 function database() {
   let records = {}, fail = false;
-  const collection = data => ({ doc: id => ({ get: async () => { if (fail) throw new Error('网络不可用'); return { data: structuredClone(data[id] || null) }; }, update: async ({ data: patch }) => { data[id] = { ...data[id], ...structuredClone(patch) }; } }), add: async ({ data: row }) => { data[row._id] = structuredClone(row); } });
-  return { collection: () => collection(records), fail: () => { fail = true; }, startTransaction: async () => { const next = structuredClone(records); return { collection: () => collection(next), commit: async () => { records = next; }, rollback: async () => {} }; } };
+  const collection = data => ({ doc: id => ({ get: async () => { if (fail) throw new Error('网络不可用'); return { data: structuredClone(data[id] || null) }; }, update: async ({ data: patch }) => { const next = structuredClone(patch); if (next.senderMap?.__replace) next.senderMap = next.senderMap.value; else if (next.senderMap) next.senderMap = { ...data[id]?.senderMap, ...next.senderMap }; data[id] = { ...data[id], ...next }; } }), add: async ({ data: row }) => { data[row._id] = structuredClone(row); } });
+  return { command: { set: value => ({ __replace: true, value }) }, seed: row => { records[row._id] = structuredClone(row); }, collection: () => collection(records), fail: () => { fail = true; }, startTransaction: async () => { const next = structuredClone(records); return { collection: () => collection(next), commit: async () => { records = next; }, rollback: async () => {} }; } };
 }
 test('寄件人规范化保留信息，电话和人员标识校验', () => {
   const map = sender.normalizeMap(example());
@@ -51,4 +51,13 @@ test('寄件人管理接口拒绝未登录请求', async () => {
     const result = await module.exports.main({ data: { action, profile: 'hongcheng', env: 'production' } });
     assert.equal(result.code, 'LOGIN_REQUIRED');
   }
+});
+
+test('保存时整块替换人员映射，清除历史大写键而非合并产生重复', async () => {
+  const db = database();
+  db.seed({ _id: 'sf_senders_huichuan_production', profile: 'huichuan', env: 'production', revision: 1, senderMap: example() });
+  await sender.save(db, { profile: 'huichuan', env: 'production', expectedRevision: 1, senderMap: { hh: example().HH, zz: { ...example().HH, contact: 'ZZ' } } }, { id: 'admin' });
+  const result = await sender.read(db, 'huichuan', 'production');
+  assert.deepEqual(Object.keys(result.senderMap).sort(), ['hh', 'zz']);
+  assert.equal((await sender.resolve(db, 'huichuan', 'production', 'HH', () => assert.fail())).contact, 'HH');
 });

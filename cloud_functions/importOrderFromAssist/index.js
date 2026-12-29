@@ -34,6 +34,7 @@ const {
   isRentIntroductionOrder,
   normalizePositiveAmount,
 } = require('./renewalOrder');
+const { validateBuyoutScope, getBuyoutContext, buildBuyoutOrder, buyoutId, BuyoutError } = require('./buyoutOrder');
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
@@ -1028,6 +1029,53 @@ async function handleRenewalAttachmentUpload(event, headers) {
   }
 }
 
+async function handleBuyout(payload) {
+  const order = payload.order || {};
+  const preview = payload.action === 'getBuyoutContext';
+  try {
+    if (payload.source !== SOURCE) return fail(422, 'INVALID_FIELD', '请从赞晨订单发起买断');
+    validateBuyoutScope(order, SALES_CHANNEL_KEYS);
+    const scope = { onlineOrderNumber: order.sourceOrderNo, salesChannel: order.salesChannel };
+    const loadContext = async () => {
+      const { data } = await db.collection(ORDERS_COLLECTION).where(scope).limit(100).get();
+      return getBuyoutContext(data, order, SALES_CHANNEL_KEYS);
+    };
+    if (preview) return ok('OK', '查询成功', await loadContext());
+
+    const id = buyoutId(order.buyoutRequestId);
+    const signature = afterSaleHash(order);
+    const [brands, people, accounts] = await Promise.all([
+      fetchProductModels(), fetchDictItems(SALESPERSON_DICT_GROUP), fetchDictItems(PAYMENT_ACCOUNT_DICT_GROUP),
+    ]);
+    const result = await afterSaleTransaction(db, async tx => {
+      const existing = await afterSaleGet(tx, ORDERS_COLLECTION, id);
+      if (existing) {
+        if (existing.buyoutSignature !== signature) throw new BuyoutError('本次申请内容已变化，请先在 HC 核对建单结果');
+        return { serialNumber: existing.serialNumber, duplicated: true };
+      }
+      // 先在事务内分配序号。并发买断发生写冲突时，重试会重新查询剩余数量。
+      const serialNumber = await allocateOrderSerial(tx);
+      const context = await loadContext();
+      const doc = buildBuyoutOrder(order, context, { brands, people, accounts }, serialNumber, db.serverDate(), todayInBeijing());
+      if (doc.rental2TransferSourceOrderId) {
+        const source = await afterSaleGet(tx, ORDERS_COLLECTION, doc.rental2TransferSourceOrderId);
+        if (!source || source.onlineOrderNumber !== scope.onlineOrderNumber || source.salesChannel !== scope.salesChannel
+          || (source.cancellationState && source.cancellationState !== 'active')) throw new BuyoutError('来源订单已变化，请重新核对');
+        await tx.collection(ORDERS_COLLECTION).doc(source._id).update({ data: { updateTime: db.serverDate() } });
+      }
+      const prepared = await customerOrders.prepareOrder(doc, customerActor, tx);
+      await claimFinancialSources(db, tx, doc);
+      await tx.collection(ORDERS_COLLECTION).add({ data: { ...prepared, _id: id, buyoutSignature: signature, operator: cleanOperator(payload.operator) } });
+      return { serialNumber, duplicated: false };
+    });
+    await customerOrders.ingestOrder(id, customerActor);
+    return ok(result.duplicated ? 'DUPLICATED' : 'CREATED', '买断申请已处理', { orderId: id, ...result });
+  } catch (error) {
+    if (error instanceof BuyoutError) return fail(422, 'INVALID_BUYOUT', error.message);
+    return fail(500, 'INTERNAL_ERROR', '买断处理失败，请重试或在 HC 核对');
+  }
+}
+
 async function createRenewalOrder(payload) {
   const order = (payload && payload.order) || {};
   const sourceOrderNo = String(order.sourceOrderNo || '').trim();
@@ -1495,6 +1543,10 @@ exports.main = async (event) => {
   // 由插件“申请续租”发起，先使用当前赞晨订单信息创建虚拟续期租金订单，再尝试可信客户继承。
   if (payload && payload.action === 'createRenewalOrder') {
     return createRenewalOrder(payload);
+  }
+
+  if (payload?.action === 'getBuyoutContext' || payload?.action === 'createBuyoutOrder') {
+    return handleBuyout(payload);
   }
 
   const order = (payload && payload.order) || {};

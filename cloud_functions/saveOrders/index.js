@@ -9,7 +9,7 @@ const cloud = require('wx-server-sdk');
 const { getCurrentUser } = require('./permissionAuth');
 const { requireOrderPermission } = require('./customer/orderPermission');
 const { createOrderIngestion, isRental2Renewal } = require('./customer/orderIngestion');
-const { claimFinancialSources } = require('./orderFinance');
+const { claimFinancialSources, validateOrderDiscounts } = require('./orderFinance');
 const { createOrderArchive } = require('./customer/orderArchive');
 
 cloud.init({
@@ -79,6 +79,7 @@ exports.main = async (event, context) => {
           if (archiveRequested) orderData.customerArchiveRequested = true;
           if (archiveRequested && order.customerArchiveCheckId) orderData.customerArchiveCheckId = order.customerArchiveCheckId;
           orderData.createTime = now;
+          validateOrderDiscounts(orderData);
           await claimFinancialSources(db, transaction, orderData);
           addRes = await transaction.collection('orders').add({ data: orderData });
           await customerOrders.recordPreparedLink(addRes._id, orderData, actor, transaction);

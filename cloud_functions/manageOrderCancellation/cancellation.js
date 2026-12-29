@@ -68,6 +68,35 @@ function checkCancelledCarrier(record, orderId, outboundIds) {
   return `${label} 尚无确认取消记录，请先核实物流`;
 }
 
+// 旧版复制订单保留了货品行的导入键。只有服务端记录了人工创建，且每个键
+// 都能追溯到同一张其他订单时，才将其视为副本。原单的日志不进入撤销任务。
+async function verifiedManualCopy(db, store, order, lines, logs) {
+  if (logs.length || order.importSource || order.sourceOrderItemNo || order.importBatchState ||
+      order.importBatchPreviousId || order.importBatchNextId || order.importBatchFingerprint ||
+      order.customerIngestVersion !== 1 || typeof order.customerIngestActor !== 'string' ||
+      !order.customerIngestActor.trim() || order.customerIngestActor.startsWith('service:') ||
+      !order.onlineOrderNumber || !order.salesChannel || order.orderSource !== 'new' || order.orderType !== 'newBusiness') return false;
+  const keys = lines.map(line => line.sourceOrderItemNo).filter(Boolean);
+  if (!keys.length || new Set(keys).size !== keys.length) return false;
+  const number = order.onlineOrderNumber;
+  const matches = await related(db, 'order_import_logs', [{ sourceOrderNo: number }]);
+  let ownerId;
+  for (const key of keys) {
+    const rows = matches.filter(row => row.sourceOrderItemNo === key);
+    if (rows.length !== 1) return false;
+    const log = await get(store, 'order_import_logs', rows[0]._id);
+    if (!log || log.sourceOrderNo !== number || log.sourceOrderItemNo !== key || log.status !== 'success' ||
+        log.cancellationTaskId || !log.createdOrderId || log.createdOrderId === order._id ||
+        (ownerId && ownerId !== log.createdOrderId)) return false;
+    ownerId = log.createdOrderId;
+  }
+  const owner = await get(store, 'orders', ownerId);
+  return owner?.importSource === 'hc-order-assist' && owner.importBatchState === 'single' &&
+    (!owner.cancellationState || owner.cancellationState === 'active') &&
+    owner.onlineOrderNumber === number && owner.salesChannel === order.salesChannel &&
+    keys.every(key => owner.products?.some(line => line.sourceOrderItemNo === key));
+}
+
 async function inspect(db, store, order) {
   const id = order._id;
   const reasons = [];
@@ -192,7 +221,7 @@ async function inspect(db, store, order) {
   );
   const imported = logs.length || order.importBatchState ||
     (!standaloneAfterSale && (order.importSource || lines.some(line => line.sourceOrderItemNo)));
-  if (!reship && imported) {
+  if (!reship && imported && !(await verifiedManualCopy(db, store, order, lines, logs))) {
     // Each original per-item log contains the normalized *initial* batch; append logs do not.
     const matchesLines = rows => JSON.stringify((rows || []).map(l => [l.sourceOrderItemNo, Number(l.quantity)]).sort()) ===
       JSON.stringify(lines.map(l => [l.sourceOrderItemNo, Number(l.quantity)]).sort());

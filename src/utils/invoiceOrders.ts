@@ -1,11 +1,11 @@
 import type { InvoiceRecord, InvoiceLinkedOrder, OrderRecord } from '../types';
-import { getOrderProducts } from './orderProducts';
+import { getOrderProducts, getOrderTotalAmount } from './orderProducts';
 export type InvoiceDraft = Omit<InvoiceRecord, '_id' | 'createTime'>;
 export const money = (value: number) => `¥${(Number.isFinite(value) ? value : 0).toFixed(2)}`;
 export const orderTotal = (orders: InvoiceLinkedOrder[]) => orders.reduce((sum, order) => sum + Math.round(order.amount * 100), 0) / 100;
 export function orderSnapshot(order: OrderRecord): InvoiceLinkedOrder {
   const products = getOrderProducts(order);
-  return { orderId: order._id, serialNumber: order.serialNumber, onlineOrderNumber: order.onlineOrderNumber || '', customerName: order.customerName || '', salesChannel: order.salesChannel || '', orderDate: order.date || '', productSummary: products.map(p => [p.brand, p.productName, p.specification, p.quantity ? `×${p.quantity}` : ''].filter(Boolean).join(' ')).join('；'), amount: products.reduce((sum, p) => sum + Math.round((Number(p.amount) || 0) * 100), 0) / 100, attachments: order.attachments || [] };
+  return { orderId: order._id, serialNumber: order.serialNumber, onlineOrderNumber: order.onlineOrderNumber || '', customerName: order.customerName || '', salesChannel: order.salesChannel || '', orderDate: order.date || '', productSummary: products.map(p => [p.brand, p.productName, p.specification, p.quantity ? `×${p.quantity}` : ''].filter(Boolean).join(' ')).join('；'), amount: getOrderTotalAmount(order), attachments: order.attachments || [] };
 }
 export function replaceLinkedOrders(form: InvoiceDraft, orders: InvoiceLinkedOrder[], adjusted: boolean): InvoiceDraft {
   const total = orderTotal(orders);

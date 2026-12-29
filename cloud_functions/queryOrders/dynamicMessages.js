@@ -2,7 +2,7 @@ const DISPLAY_LIMIT = 20;
 const FIELDS = {
   _id: true, customerName: true, onlineOrderNumber: true, salesperson: true,
   date: true, createTime: true, serialNumber: true, returnStatus: true,
-  products: true, amount: true, brand: true, productName: true, quantity: true,
+  products: true, discounts: true, amount: true, brand: true, productName: true, quantity: true,
   paymentAccount: true, paymentSplits: true,
 };
 

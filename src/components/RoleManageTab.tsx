@@ -19,6 +19,9 @@ interface ManageRolesResult {
   errMsg?: string;
 }
 
+const rrzuEnabled = import.meta.env.VITE_RRZU_FINANCE_ENABLED === '1';
+const incomeEnabled = import.meta.env.DEV || import.meta.env.VITE_MOBILE_INCOME_ENABLED === '1';
+
 const PAGE_PERMISSION_OPTIONS = [
   { label: '首页', value: '/' },
   { label: '入库记录', value: '/inbound' },
@@ -34,6 +37,9 @@ const PAGE_PERMISSION_OPTIONS = [
   { label: '拍机堂钱包 · 查看余额和交易明细', value: '/paijitang/movement' },
   { label: '采购管理', value: '/purchases' },
   { label: '开票管理', value: '/invoices' },
+  ...(incomeEnabled ? [{ label: '收入看板', value: '/finance/mobile-income' }] : []),
+  { label: '租金收支', value: '/finance/zanchen-transactions' },
+  ...(rrzuEnabled ? [{ label: '人人租收支', value: '/finance/rrzu-transactions' }] : []),
   { label: '公司信息', value: '/companies' },
   { label: '系统设置', value: '/settings' },
 ];
@@ -67,6 +73,16 @@ const ACTION_PERMISSION_OPTIONS = [
   { label: '客户维护', value: 'customers:write' },
   { label: '客户合并 / 撤销合并', value: 'customers:merge' },
   { label: '同步拍机堂钱包', value: 'paijitang:sync' },
+  ...(incomeEnabled ? [{ label: '查看收入看板（赞晨和人人租汇总）', value: 'mobileIncome:read' }] : []),
+  { label: '查看赞晨租金汇总和核对金额', value: 'zanchen:read' },
+  { label: '发起赞晨租金重算', value: 'zanchen:calculate' },
+  { label: '查看赞晨租金明细', value: 'zanchen:detail' },
+  { label: '确认及撤销赞晨重复或独立收款', value: 'zanchen:review' },
+  ...(rrzuEnabled ? [
+    { label: '查看人人租收支汇总', value: 'rrzu:read' },
+    { label: '查看人人租流水与租金账单', value: 'rrzu:detail' },
+    { label: '重试人人租财务核算', value: 'rrzu:calculate' },
+  ] : []),
   { label: '采购查询', value: 'purchases:read' },
   { label: '采购新增', value: 'purchases:create' },
   { label: '采购编辑 / 退货调整', value: 'purchases:update' },

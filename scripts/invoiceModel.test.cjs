@@ -141,3 +141,10 @@ test('无效或超长发票备注不会保存', async () => {
     assert.equal(result.success, false); assert.deepEqual(db.read().invoices, {});
   }
 });
+
+test('关联开票从原货品金额扣除订单优惠，不要求重复调整', async () => {
+  const db = database({ orders: { a: { ...order(4500.09), discounts: [{ amount: 0.09, remark: '抹零' }] } } });
+  const result = await execute(db, 'save', { invoice: { ...linked(['a']), invoiceAmount: 4500, amountAdjustmentReason: '' } });
+  assert.equal(result.success, true);
+  assert.equal(db.read().invoices[result._id].linkedOrderTotal, 4500);
+});

@@ -90,9 +90,6 @@ test('新顺丰记录初始化为单订单包裹关系', () => {
       linkedOutboundIds: ['outbound-456'],
       shipmentStatus: 'packing',
       shipmentVersion: 1,
-      reuseEnabled: false,
-      reuseEnabledAt: '',
-      reuseDisabledAt: '',
       finalPackagePhotos: [],
       handedOverAt: '',
       shipmentHistory: [],
@@ -115,9 +112,7 @@ test('历史顺丰记录只读映射为历史锁定且不要求迁移', () => {
       isLegacyShipment: true,
       finalPackagePhotos: [],
       handedOverAt: '',
-      reuseEnabled: false,
-      reuseEnabledAt: '',
-      reuseDisabledAt: '',
+      needsHandoverConfirmation: false,
     },
   );
 });
@@ -141,42 +136,12 @@ test('新包裹关系兼容主订单并去重关联记录', () => {
       isLegacyShipment: false,
       finalPackagePhotos: ['cloud://photo'],
       handedOverAt: '',
-      reuseEnabled: false,
-      reuseEnabledAt: '',
-      reuseDisabledAt: '',
+      needsHandoverConfirmation: true,
     },
   );
 });
 
-test('复用候选必须严格匹配收件信息和付款方式，允许人员不同', () => {
-  const base = {
-    consignee: ' 张 三 ',
-    consigneePhone: '138-0013-8000',
-    consigneeAddress: '深圳市 南山区 科技园',
-    shippingFee: 'prepaid',
-    salesperson: 'XX',
-  };
-  assert.equal(
-    shipment.buildRecipientMatchKey(base),
-    shipment.buildRecipientMatchKey({
-      consignee: '张三',
-      consigneePhone: '13800138000',
-      consigneeAddress: '深圳市南山区科技园',
-      shippingFee: '包邮',
-      salesperson: 'YY',
-    }),
-  );
-  assert.notEqual(
-    shipment.buildRecipientMatchKey(base),
-    shipment.buildRecipientMatchKey({ ...base, shippingFee: 'cod' }),
-  );
-  assert.notEqual(
-    shipment.buildRecipientMatchKey(base),
-    shipment.buildRecipientMatchKey({ ...base, consigneeAddress: '深圳市福田区' }),
-  );
-});
-
-test('历史顺丰记录不能开放共享运单', () => {
+test('历史顺丰记录不能追加订单', () => {
   assert.throws(
     () => shipment.validateManagedShipment({
       isCurrent: true,
@@ -188,8 +153,9 @@ test('历史顺丰记录不能开放共享运单', () => {
   );
 });
 
-test('开放追加只校验顺丰包裹状态，不依赖出库是否完成', () => {
-  assert.doesNotThrow(() => shipment.validateReuseToggle({
+test('已打印包裹可以在出库前追加，交接后禁止追加', () => {
+  assert.doesNotThrow(() => shipment.validateAppendableShipment({
+    printCount: 1,
     isCurrent: true,
     status: 'applied',
     env: 'sandbox',
@@ -199,7 +165,8 @@ test('开放追加只校验顺丰包裹状态，不依赖出库是否完成', ()
     shipmentStatus: 'packing',
   }, 'sandbox'));
   assert.throws(
-    () => shipment.validateReuseToggle({
+    () => shipment.validateAppendableShipment({
+      printCount: 1,
       isCurrent: true,
       status: 'applied',
       env: 'sandbox',
@@ -325,7 +292,7 @@ test('合包备注按订单保存快照，追加和解除时重新汇总', () =>
     orderSnapshot: apply.buildOrderSnapshot(primary),
     shipmentRemarkEntries: [primaryEntry],
   };
-  const merged = shipment.buildShipmentRemarkData(record, { appendEntry: appendedEntry });
+  const merged = shipment.buildShipmentRemarkData(record, { ensureEntries: [appendedEntry] });
 
   assert.equal(merged.shipmentRemarkEntries.length, 2);
   assert.match(merged.shipmentRemarkFull, /主单 ME-PRIMARY：客户下单：Apple \/ iPhone 15×1；主单客户备注/);
@@ -361,8 +328,7 @@ test('解除后重新追加会补齐旧备注条目的新版打印字段', () =>
     ensureEntries: shipment.buildMissingRemarkEntries([primary], primary._id, ''),
   });
   const reattached = shipment.buildShipmentRemarkData({ ...record, ...refreshed }, {
-    ensureEntries: shipment.buildMissingRemarkEntries([primary], primary._id, ''),
-    appendEntry: shipment.buildShipmentRemarkEntry(appended, 'appended'),
+    ensureEntries: shipment.buildMissingRemarkEntries([primary, appended], primary._id, ''),
   });
 
   assert.equal(refreshed.shipmentRemarkEntries[0].printProductRemark, 'iPhone 15 / 256G×1');
@@ -588,22 +554,19 @@ test('全部关联出库完成后顺丰包裹自动封箱但不自动永久交�
   );
 });
 
-test('只有开放过追加或已经共享的包裹需要确认交接', () => {
-  assert.equal(shipment.requiresHandoverConfirmation({
-    sourceOrderId: 'order-1',
-    linkedOrderIds: ['order-1'],
-    reuseEnabledAt: '',
-  }), false);
-  assert.equal(shipment.requiresHandoverConfirmation({
-    sourceOrderId: 'order-1',
-    linkedOrderIds: ['order-1'],
-    reuseEnabledAt: '2026-07-28T12:00:00.000Z',
-  }), true);
-  assert.equal(shipment.requiresHandoverConfirmation({
-    sourceOrderId: 'order-1',
-    linkedOrderIds: ['order-1', 'order-2'],
-    reuseEnabledAt: '',
-  }), true);
+test('交接按钮与服务端一致，仅共享包裹和历史开放包裹需确认交接', () => {
+  for (const [fields, expected] of [
+    [{}, false],
+    [{ linkedOrderIds: ['order-1', 'order-1'] }, false],
+    [{ linkedOrderIds: ['order-1', 'order-2'] }, true],
+    [{ reuseEnabled: true }, true],
+    [{ reuseEnabledAt: '2026-07-28T12:00:00.000Z' }, true],
+    [{ shipmentHistory: [{ action: 'enable_reuse' }] }, true],
+  ]) {
+    const record = { sourceOrderId: 'order-1', linkedOrderIds: ['order-1'], shipmentStatus: 'sealed', ...fields };
+    assert.equal(shipment.requiresHandoverConfirmation(record), expected);
+    assert.equal(workbench.normalizeShipmentMeta(record).needsHandoverConfirmation, expected);
+  }
 });
 
 test('待出库查询不再因已有快递单号排除订单出库记录', () => {

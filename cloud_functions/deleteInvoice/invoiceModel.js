@@ -107,7 +107,10 @@ async function normalize(tx, data, existing, patch) {
     if (!order) throw new Error(`订单 ${id} 不存在`);
     if (order?.cancellationState && order.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
     const products = Array.isArray(order.products) && order.products.length ? order.products : [order];
-    const total = products.reduce((sum, item) => sum + cents(item.amount ?? 0, '订单金额'), 0);
+    const gross = products.reduce((sum, item) => sum + cents(item.amount ?? 0, '订单金额'), 0);
+    const discount = (order.discounts || []).reduce((sum, item) => sum + cents(item.amount, '订单优惠'), 0);
+    const total = gross - discount;
+    if (discount && total <= 0) throw new Error('订单优惠合计须小于货品合计');
     linkedOrders.push({ orderId: id, serialNumber: order.serialNumber ?? 0, onlineOrderNumber: order.onlineOrderNumber || '', customerName: order.customerName || '', salesChannel: order.salesChannel || '', orderDate: order.date || '', productSummary: products.map(item => [item.brand, item.productName, item.specification, item.quantity ? `×${item.quantity}` : ''].filter(Boolean).join(' ')).join('；'), amount: total / 100, attachments: (order.attachments || []).map(item => ({ fileID: item.fileID, fileName: item.fileName })) });
   }
   const total = linkedOrders.reduce((sum, item) => sum + cents(item.amount, '订单金额'), 0);

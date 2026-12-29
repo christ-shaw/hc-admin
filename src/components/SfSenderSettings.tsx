@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Input, MessagePlugin, Select } from 'tdesign-react';
 import { callFunction } from '../lib/cloudbase';
+import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
 
 type Sender = { contact: string; tel: string; company: string; country: string; province: string; city: string; county: string; address: string };
 type SenderMap = Record<string, Sender>;
@@ -12,6 +13,8 @@ const fields: { key: keyof Sender; label: string; required?: boolean }[] = [
   { key: 'address', label: '详细地址', required: true },
 ];
 export function SfSenderSettings({ canEdit, onDirtyChange }: { canEdit: boolean; onDirtyChange: (dirty: boolean) => void }) {
+  const dictionaries = useDictionaries();
+  const [newPerson, setNewPerson] = useState('');
   const [profile, setProfile] = useState('hongcheng');
   const [env, setEnv] = useState('production');
   const [senders, setSenders] = useState<SenderMap>({});
@@ -38,6 +41,21 @@ export function SfSenderSettings({ canEdit, onDirtyChange }: { canEdit: boolean;
     finally { if (token === request.current) setLoading(false); }
   }
   useEffect(() => { void load(); return () => { request.current++; }; }, [profile, env]);
+  function addSender() {
+    if (!canEdit || !loaded || loading || saving) return;
+    const person = newPerson.trim().toLowerCase();
+    if (!person || /[.$]/.test(person) || person.length > 60) {
+      MessagePlugin.warning('请选择有效的订单人员'); return;
+    }
+    if (Object.keys(senders).some(key => key.trim().toLowerCase() === person)) {
+      MessagePlugin.warning('该人员已配置寄件人，请展开现有配置修改'); return;
+    }
+    if (Object.keys(senders).length >= 100) {
+      MessagePlugin.warning('最多配置 100 位人员'); return;
+    }
+    setSenders(prev => ({ ...prev, [person]: { contact: '', tel: '', company: '', country: 'CN', province: '', city: '', county: '', address: '' } }));
+    setNewPerson('');
+  }
   async function save() {
     for (const [person, sender] of Object.entries(senders)) {
       if (!sender.contact.trim() || !sender.address.trim() || !/^\d{6,20}$/.test(sender.tel.trim())) {
@@ -68,7 +86,14 @@ export function SfSenderSettings({ canEdit, onDirtyChange }: { canEdit: boolean;
     {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</div>}
     {loading && <p role="status" className="text-sm text-gray-500">正在加载寄件人配置…</p>}
     {loaded && !loading && <div className="space-y-3">
-      {Object.entries(senders).map(([person, sender]) => <details key={person} className="rounded-lg border border-gray-200 p-3">
+      {canEdit && <div className="flex flex-wrap items-center gap-3">
+        <Select aria-label="新增寄件配置的订单人员" placeholder="选择订单人员" value={newPerson} filterable disabled={saving}
+          style={{ width: 220 }} options={dictionaries.getOptions(DICT_CODES.salesperson).filter(option => !Object.keys(senders).some(key => key.trim().toLowerCase() === option.value.trim().toLowerCase()))}
+          onChange={value => setNewPerson(String(value))} />
+        <Button disabled={saving || !newPerson || Object.keys(senders).length >= 100} onClick={addSender}>新增人员配置</Button>
+        <span className="text-xs text-gray-500">人员选项来自字典管理；新增后请填写寄件资料并保存。</span>
+      </div>}
+      {Object.entries(senders).map(([person, sender]) => <details key={person} open={!saved || !Object.prototype.hasOwnProperty.call(JSON.parse(saved), person)} className="rounded-lg border border-gray-200 p-3">
         <summary className="cursor-pointer text-sm font-medium text-gray-800">{person.toUpperCase()} · {sender.contact} · {sender.tel}<span className="ml-3 text-xs font-normal text-gray-400">展开查看或修改</span></summary>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
           {fields.map(field => <label key={field.key} className={`block text-xs text-gray-500 ${field.key === 'address' ? 'md:col-span-2' : ''}`}>{field.label}{field.required && ' *'}

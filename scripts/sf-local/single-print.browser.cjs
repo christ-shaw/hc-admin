@@ -1,0 +1,122 @@
+// Run against npm run dev:sf-ui. All shipping requests go to the local in-memory backend.
+const assert = require('node:assert/strict');
+const { chromium } = require('../paijitang-local/node_modules/playwright');
+const origin = 'http://127.0.0.1:5192';
+
+async function check(browser, scenario) {
+  const windows = scenario.startsWith('win');
+  const context = await browser.newContext({
+    userAgent: windows ? 'Mozilla/5.0 (Windows NT 10.0) Chrome/130' : 'Mozilla/5.0 (Macintosh) Chrome/130',
+    viewport: { width: 1600, height: 960 },
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    const calls = [];
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await context.request.post(origin + '/__sf-local', { data: { name: 'reset' } });
+    await page.addInitScript(mode => {
+      const platform = mode.startsWith('win') ? 'Windows' : 'macOS';
+      Object.defineProperty(navigator, 'userAgentData', { value: { platform } });
+      Object.defineProperty(navigator, 'platform', { value: platform === 'Windows' ? 'Win32' : 'MacIntel' });
+      window.jobs = [];
+      if (mode === 'blocked') window.open = () => null;
+      if (mode === 'win-saved') localStorage.setItem('sf.print.printer.sandbox', 'B');
+      window.SCPPrint = class {
+        constructor({ callback }) { queueMicrotask(() => callback({ code: 1 })); }
+        getPrinters(done) {
+          const names = ['win-saved', 'win-select'].includes(mode) ? ['A', 'B'] : ['A'];
+          done({ code: 1, printers: names.map((name, index) => ({ name, index })) });
+        }
+        setPrinter(name) { this.name = name; }
+        print(data, done) {
+          window.jobs.push(this.name);
+          done({ code: 1, requestID: data.requestID });
+        }
+      };
+    }, scenario);
+    await page.route('**/__sf-local', async route => {
+      const { name, data } = route.request().postDataJSON();
+      calls.push(['manageSfPluginPrint', 'manageSfShipment'].includes(name) ? data.action : name);
+      if (scenario === 'apply-failed' && name === 'applySfExpress') {
+        return route.fulfill({ json: { success: false, errMsg: '模拟申请失败' } });
+      }
+      if (scenario === 'failure' && name === 'printSfWaybill' && calls.filter(n => n === name).length === 1) {
+        return route.fulfill({ json: { success: false, errMsg: '模拟打印失败' } });
+      }
+      if (scenario === 'conflict' && name === 'applySfExpress') {
+        const response = await route.fetch();
+        return route.fulfill({ json: { ...await response.json(), outboundSync: { action: 'conflict', existingTrackingNumber: 'OTHER' } } });
+      }
+      if (scenario === 'win-disabled' && name === 'manageSfPluginPrint') {
+        return route.fulfill({ json: { success: true, pluginPrintEnabled: false } });
+      }
+      return route.continue();
+    });
+    await page.goto(origin + '/sf-express' + (scenario === 'no-print-permission' ? '?noPrint' : ''));
+    const row = page.locator('tr').filter({ has: page.getByText('LOCAL-001', { exact: true }) }).first();
+    const button = name => page.getByRole('button', { name, exact: true }).first();
+    await row.getByText('生成顺丰单', { exact: true }).click();
+    const appendFirst = scenario === 'append-first';
+    await button(appendFirst ? '仅生成单号' : scenario === 'no-print-permission' ? '确认下单' : '确认下单并打印').click();
+    if (appendFirst) {
+      await row.getByText('申请成功', { exact: true }).waitFor();
+      assert.equal(context.pages().length, 1);
+      assert.equal(calls.includes('printSfWaybill'), false);
+      await row.getByText('更多', { exact: true }).click();
+      await page.getByText('追加订单', { exact: true }).click();
+      const dialog = page.locator('.t-dialog').filter({ hasText: '追加订单到顺丰包裹' });
+      await dialog.locator('tr').filter({ hasText: 'LOCAL-002' }).locator('.t-checkbox').click();
+      await dialog.getByText(/已核对所选订单/).click();
+      await dialog.getByText('确认追加（1）', { exact: true }).click();
+      await row.getByText(/2 张订单/).waitFor();
+      assert.equal(calls.filter(n => n === 'appendOrders').length, 1);
+      assert.equal(calls.includes('printSfWaybill'), false);
+      await row.getByText('打印', { exact: true }).click();
+      await button('免插件打印').click();
+    } else if (scenario === 'no-print-permission') {
+      await row.getByText('申请成功', { exact: true }).waitFor();
+    } else if (scenario === 'apply-failed') {
+      await page.getByText('模拟申请失败').first().waitFor();
+    } else if (scenario === 'blocked') {
+      await page.getByText(/打印窗口被拦截/).first().waitFor();
+    } else if (scenario === 'conflict') {
+      await page.getByText(/已暂停打印/).first().waitFor();
+    } else if (scenario === 'win-select') {
+      await page.getByText(/请选择打印机，再点击/).waitFor();
+    } else if (scenario === 'win-disabled') {
+      await page.getByText('当前环境未开启').first().waitFor();
+      await button('免插件打印').click();
+    } else if (windows) {
+      await page.getByText(/面单已发送到打印机/).first().waitFor();
+    } else if (scenario === 'failure') {
+      await page.getByText(/补打/).first().waitFor();
+      await row.getByText('打印', { exact: true }).click();
+      await button('免插件打印').click();
+    }
+    const expectsPdf = ['mac', 'failure', 'win-disabled', 'append-first'].includes(scenario);
+    if (expectsPdf) await page.getByText(/面单已打开|丰密面单已生成/).first().waitFor({ timeout: 4500 }).catch(async error => {
+      console.error(scenario, calls, errors, await page.locator('body').innerText().then(s => s.slice(-300)));
+      throw error;
+    });
+    await page.waitForLoadState('networkidle');
+    if (!expectsPdf) assert.equal(context.pages().length, 1);
+    assert.deepEqual(errors, []);
+    assert.equal(calls.filter(n => n === 'applySfExpress').length, scenario === 'blocked' ? 0 : 1);
+    assert.equal(calls.filter(n => n === 'printSfWaybill').length, scenario === 'failure' ? 2 : Number(expectsPdf));
+    const printers = scenario === 'win-saved' ? ['B'] : scenario === 'win-one' ? ['A'] : [];
+    assert.deepEqual(await page.evaluate(() => window.jobs), printers);
+    assert.equal(calls.filter(n => n === 'record').length, printers.length);
+    console.log(scenario, 'ok');
+  } finally { await context.close(); }
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.SF_TEST_CHROMIUM });
+  try {
+    for (const mode of ['append-first', 'mac', 'failure', 'conflict', 'blocked', 'win-one', 'win-saved', 'win-select', 'win-disabled', 'apply-failed', 'no-print-permission']) {
+      await check(browser, mode);
+    }
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

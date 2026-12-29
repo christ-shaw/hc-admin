@@ -20,6 +20,7 @@ function harness({ canEdit = true, conflict = false } = {}) {
     if (id === 'react') return hooks;
     if (id === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
     if (id === 'tdesign-react') return { Input: 'Input', Select: 'Select', Button: 'Button', MessagePlugin: { success() {}, warning() {} } };
+    if (id === '../contexts/DictionaryContext') return { DICT_CODES: { salesperson: 'salesperson' }, useDictionaries: () => ({ getOptions: () => [{ label: 'HH', value: 'hh' }, { label: '新增人员', value: 'NEW' }] }) };
     if (id === '../lib/cloudbase') return { callFunction: async (_, { data }) => { calls.push(data); return data.action === 'setSenders' && conflict ? { success: false, errMsg: '其他管理员已修改，请重新加载' } : { success: true, initialized: true, revision: data.action === 'setSenders' ? 2 : 1, senderMap: data.senderMap || structuredClone(draft) }; } };
     throw Error(id);
   } });
@@ -47,4 +48,26 @@ test('只有读取权限的用户不能编辑保存', async () => {
   const h = harness({ canEdit: false }); await h.settle();
   assert.equal(h.find('Input').every(n => n.props.readonly), true);
   assert.equal(h.find('Button').find(n => n.props.children === '保存寄件人配置').props.disabled, true);
+});
+
+test('新增人员填写后保存，按订单人员标识匹配，阻止重复和只读新增', async () => {
+  const h = harness(); await h.settle();
+  const picker = () => h.find('Select').find(n => n.props['aria-label'] === '新增寄件配置的订单人员');
+  assert.equal(picker().props.options.some(o => o.value === 'hh'), false);
+  picker().props.onChange('NEW');
+  h.find('Button').find(n => n.props.children === '新增人员配置').props.onClick(); await h.settle();
+  assert.equal(h.find('details').find(n => n.props.open).props.children[0].props.children[0], 'NEW');
+  const input = label => h.find('Input').find(n => n.props['aria-label'] === label);
+  input('NEW 寄件人姓名').props.onChange('新寄件人');
+  input('NEW 寄件电话').props.onChange('13800138000');
+  input('NEW 详细地址').props.onChange('新寄件地址');
+  h.find('Button').find(n => n.props.children === '保存寄件人配置').props.onClick(); await h.settle();
+  const saved = h.calls.find(c => c.action === 'setSenders');
+  assert.equal(saved.senderMap.new.contact, '新寄件人');
+  assert.equal(saved.senderMap.hh.contact, 'HH');
+  picker().props.onChange(' NEW ');
+  h.find('Button').find(n => n.props.children === '新增人员配置').props.onClick(); await h.settle();
+  assert.equal(h.find('details').length, 2);
+  const reader = harness({ canEdit: false }); await reader.settle();
+  assert.equal(reader.find('Button').some(n => n.props.children === '新增人员配置'), false);
 });

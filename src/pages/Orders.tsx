@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Table, Button, Input, Select, Tag, Dialog, Drawer, Dropdown, MessagePlugin, Textarea, Switch } from 'tdesign-react';
 import type { DropdownOption } from 'tdesign-react';
 import { Search, RotateCcw, Upload, Plus, Pencil, Trash2, Minus, X, ChevronRight, ChevronLeft, FileDown, Check } from 'lucide-react';
-import { OrderRecord, OrderFilters, InboundRecord, OutboundRecord, PhoneBrand, PhoneModelItem, ProductItem, TransferProductItem, OrderAttachment, PaymentSplit, dictToOptions, getDictLabel } from '../types';
+import { OrderRecord, OrderFilters, InboundRecord, OutboundRecord, PhoneBrand, PhoneModelItem, ProductItem, OrderDiscount, TransferProductItem, OrderAttachment, PaymentSplit, dictToOptions, getDictLabel } from '../types';
 import { StatusPill } from '../components/ui/StatusPill';
 import { PageHeader } from '../components/ui/PageHeader';
 import { DataTableCard, FilterCard } from '../components/ui/TableCards';
@@ -11,7 +11,7 @@ import { useOrders } from '../hooks/useOrders';
 import { usePhoneModels } from '../hooks/usePhoneModels';
 import { formatDate, getTotalQuantity } from '../utils/format';
 import { parseOrderExcel, exportOrderExcel } from '../utils/orderExcel';
-import { displayOrderAmount, getOrderProducts, getOrderTotalAmount, getOrderTotalQuantity, getOrderPaymentSplits, hasUnreceivedPayment } from '../utils/orderProducts';
+import { amountInCents, sumCents, getOrderPricing, displayOrderAmount, getOrderProducts, getOrderTotalAmount, getOrderTotalQuantity, getOrderPaymentSplits, hasUnreceivedPayment } from '../utils/orderProducts';
 import { getBrandLabel, getProductLabel } from '../data/dict';
 import {
   parseConsigneeInfo,
@@ -101,6 +101,7 @@ interface OrderFormData {
   status: string;
   customerRemark: string;
   transferProducts: TransferProductItem[];
+  discounts: OrderDiscount[];
   products: ProductItem[];
   paymentAccount: string;           // 订单级收款账户（展示值，由拆分推导）
   paymentSplits: PaymentSplit[];    // 订单级多账户拆分，合计对齐订单总金额
@@ -218,6 +219,7 @@ const EMPTY_ORDER: OrderFormData = {
   status: 'unknown',
   customerRemark: '',
   transferProducts: [],
+  discounts: [],
   products: [{ ...EMPTY_PRODUCT }],
   paymentAccount: '',
   paymentSplits: [],
@@ -453,9 +455,12 @@ function shouldShowOrderPaymentSection(form: Pick<OrderFormData, 'orderSource' |
   );
 }
 
-/** 订单总金额 = 各货品金额之和（隐藏收款的货品金额已被清零） */
-function getFormTotalAmount(form: Pick<OrderFormData, 'products'>): number {
-  return form.products.reduce((sum, product) => sum + (Number(product.amount) || 0), 0);
+function canApplyDiscounts(form: OrderFormData): boolean {
+  return ['rental2', '租赁2'].includes(form.orderAttribute) && shouldShowOrderPaymentSection(form);
+}
+
+function calculateProductAmount(quantity: number, unitPrice: number): number {
+  return amountInCents(quantity * unitPrice) / 100;
 }
 
 function parsePaymentSplits(value: OrderRecord['paymentSplits'] | ProductItem['paymentSplits']): PaymentSplit[] {
@@ -481,8 +486,8 @@ function normalizePaymentSplits(source: Pick<ProductItem, 'paymentAccount' | 'am
 }
 
 /** 订单级收款拆分的可编辑视图：无拆分时给一行默认（金额=订单总额） */
-function getEditableOrderPaymentSplits(form: Pick<OrderFormData, 'paymentAccount' | 'paymentSplits' | 'products'>): PaymentSplit[] {
-  const total = getFormTotalAmount(form);
+function getEditableOrderPaymentSplits(form: Pick<OrderFormData, 'paymentAccount' | 'paymentSplits' | 'products' | 'discounts'>): PaymentSplit[] {
+  const total = getOrderTotalAmount(form);
   const rawSplits = parsePaymentSplits(form.paymentSplits)
     .map(split => ({
       account: String(split.account || ''),
@@ -500,12 +505,29 @@ function getPaymentAccountValue(splits: PaymentSplit[]): string {
 }
 
 /** 订单级收款校验：每笔拆分账户+金额齐全，合计等于订单总金额 */
-function isOrderPaymentValid(form: Pick<OrderFormData, 'paymentAccount' | 'paymentSplits' | 'products'>): boolean {
-  const total = getFormTotalAmount(form);
-  const splits = normalizePaymentSplits({ paymentAccount: form.paymentAccount, amount: total, paymentSplits: form.paymentSplits });
+function isOrderPaymentValid(form: Pick<OrderFormData, 'paymentAccount' | 'paymentSplits' | 'products' | 'discounts'>): boolean {
+  const { dueCents } = getOrderPricing(form);
+  const splits = normalizePaymentSplits({ paymentAccount: form.paymentAccount, amount: dueCents / 100, paymentSplits: form.paymentSplits });
   if (splits.length === 0 || splits.some(split => !split.account || split.amount <= 0)) return false;
-  const splitTotal = splits.reduce((sum, split) => sum + (Number(split.amount) || 0), 0);
-  return Math.abs(splitTotal - total) < 0.01;
+  return sumCents(splits) === dueCents;
+}
+
+function getProductStepError(form: OrderFormData): string {
+  const { products, orderSource, orderType, orderAttribute } = form;
+  if (!products.length) return '请至少添加一条货品';
+  if (products.some(p => !p.brand)) return '请选择货品品牌';
+  if (products.some(p => !p.productName)) return '请选择货品名称';
+  if (products.some(p => !p.specification)) return '请选择规格';
+  if (products.some(p => !p.quantity || p.quantity <= 0)) return '请填写数量';
+  const priced = products.filter(p => shouldShowProductPaymentFields(orderSource, orderType, orderAttribute, p.brand));
+  if (priced.some(p => !p.unitPrice || p.unitPrice <= 0)) return '请填写单价';
+  if (form.discounts.length) {
+    if (!canApplyDiscounts(form)) return '仅租赁2收款订单支持优惠';
+    if (form.discounts.some(d => !Number.isFinite(d.amount) || amountInCents(d.amount) <= 0)) return '请填写大于 0 的优惠金额，或删除该行';
+    if (getOrderPricing(form).dueCents <= 0) return '优惠合计须小于货品合计';
+  }
+  if (priced.length && !isOrderPaymentValid(form)) return '请填写收款账户，并确保收款合计等于应收金额';
+  return '';
 }
 
 function formatPaymentSplits(source: Pick<OrderRecord, 'paymentAccount' | 'amount' | 'paymentSplits'>): string {
@@ -522,19 +544,50 @@ function serializeProductForSave(product: ProductItem): ProductItem {
 }
 
 /** 货品金额变化后同步订单级收款：单一拆分自动跟随订单总额，多拆分保持人工填写 */
-function syncOrderPaymentSplits(form: Pick<OrderFormData, 'paymentAccount' | 'paymentSplits' | 'products'>): PaymentSplit[] {
-  const total = getFormTotalAmount(form);
+function syncOrderPaymentSplits(form: Pick<OrderFormData, 'paymentAccount' | 'paymentSplits' | 'products' | 'discounts'>): PaymentSplit[] {
+  if (form.paymentSplits.length > 1) return form.paymentSplits;
+  const total = Math.max(0, getOrderTotalAmount(form));
   const splits = normalizePaymentSplits({ paymentAccount: form.paymentAccount, amount: total, paymentSplits: form.paymentSplits });
-  if (splits.length > 1) return splits;
   return [{ account: splits[0]?.account || form.paymentAccount || '', amount: total }];
 }
 
 /** 保存前归一化订单级收款：区块隐藏时清空 */
-function serializeOrderPayment(form: Pick<OrderFormData, 'orderSource' | 'orderType' | 'orderAttribute' | 'products' | 'paymentAccount' | 'paymentSplits'>): { paymentAccount: string; paymentSplits: PaymentSplit[] } {
-  if (!shouldShowOrderPaymentSection(form)) return { paymentAccount: '', paymentSplits: [] };
-  const total = getFormTotalAmount(form);
-  const paymentSplits = normalizePaymentSplits({ paymentAccount: form.paymentAccount, amount: total, paymentSplits: form.paymentSplits });
-  return { paymentAccount: getPaymentAccountValue(paymentSplits), paymentSplits };
+function serializeOrderPayment(form: OrderFormData) {
+  if (!shouldShowOrderPaymentSection(form)) return { paymentAccount: '', paymentSplits: [], discounts: [] };
+  const paymentSplits = normalizePaymentSplits({ ...form, amount: getOrderTotalAmount(form) });
+  const discounts = canApplyDiscounts(form)
+    ? form.discounts.map(({ amount, remark }) => ({ amount, remark: (remark || '').trim() }))
+    : [];
+  return { paymentAccount: getPaymentAccountValue(paymentSplits), paymentSplits, discounts };
+}
+
+/** 订单类型切换后，清除不再适用的优惠并重新计算单笔收款。 */
+function syncPaymentFields(form: OrderFormData): OrderFormData {
+  const next = { ...form, products: clearHiddenProductPaymentFields(form) };
+  if (!canApplyDiscounts(next)) next.discounts = [];
+  return { ...next, paymentSplits: syncOrderPaymentSplits(next) };
+}
+
+// 空白行只用于录入，打开未填写明细的订单时不修改表单数据。
+function getTransferRows(items: TransferProductItem[]): TransferProductItem[] {
+  return items.length ? items : [EMPTY_TRANSFER_PRODUCT];
+}
+
+function hasTransferInfo(item: TransferProductItem): boolean {
+  return Boolean(item.brand || item.productName || item.specification || item.paidPeriod || item.paidRent);
+}
+
+function serializeTransferProducts(transferProducts: TransferProductItem[]) {
+  const items = transferProducts.filter(hasTransferInfo);
+  const first = items[0];
+  return {
+    transferBrand: first?.brand || '',
+    transferProductName: first?.productName || '',
+    transferSpecification: first?.specification || '',
+    paidPeriod: first?.paidPeriod || 0,
+    paidRent: first?.paidRent || 0,
+    transferItems: items.length ? JSON.stringify(items) : '',
+  };
 }
 
 function buildEditFormFromRecord(record: OrderRecord): OrderFormData {
@@ -576,6 +629,7 @@ function buildEditFormFromRecord(record: OrderRecord): OrderFormData {
     status: record.status,
     customerRemark: record.customerRemark,
     transferProducts,
+    discounts: record.discounts || [],
     products: (() => {
       const items = getOrderProducts(record);
       if (items.length === 0) return [{ ...EMPTY_PRODUCT }];
@@ -608,6 +662,8 @@ function buildCopyFormFromRecord(record: OrderRecord): OrderFormData {
 
   return {
     ...copied,
+    // 货品行的导入幂等键属于原单，手工复制时不继承。编辑原单时仍须保留。
+    products: copied.products.map(({ sourceOrderItemNo: _source, ...product }) => product),
     serialNumber: 0,
     date,
     // 平台订单号应对应本次新建的订单，避免沿用原订单号。
@@ -641,6 +697,7 @@ function buildRenewalFormFromRecord(record: OrderRecord): OrderFormData {
       unitPrice: 0,
       amount: 0,
     }],
+    discounts: [],
     paymentAccount: '',
     paymentSplits: [],
     trackingNumber: '',
@@ -689,6 +746,7 @@ function buildRental2TransferFormFromRecord(record: OrderRecord, mode: Rental2Tr
       unitPrice: 0,
       amount: 0,
     }],
+    discounts: [],
     paymentAccount: '',
     paymentSplits: [],
     trackingNumber: '',
@@ -1330,15 +1388,8 @@ export function Orders() {
       if (!addForm.salesChannel) { MessagePlugin.warning('请选择销售渠道'); return; }
     }
     if (addStep === 3) {
-      if (addForm.products.length === 0) { MessagePlugin.warning('请至少添加一条货品'); return; }
-      if (addForm.products.some(p => !p.brand)) { MessagePlugin.warning('请选择货品品牌'); return; }
-      if (addForm.products.some(p => !p.productName)) { MessagePlugin.warning('请选择货品名称'); return; }
-      if (addForm.products.some(p => !p.specification)) { MessagePlugin.warning('请选择规格'); return; }
-      if (addForm.products.some(p => !p.quantity || p.quantity <= 0)) { MessagePlugin.warning('请填写数量'); return; }
-      if (addForm.products.some(p => shouldShowProductPaymentFields(addForm.orderSource, addForm.orderType, addForm.orderAttribute, p.brand) && (!p.unitPrice || p.unitPrice <= 0))) { MessagePlugin.warning('请填写单价'); return; }
-      if (shouldShowOrderPaymentSection(addForm) && !isOrderPaymentValid(addForm)) { MessagePlugin.warning('请填写收款账户，并确保收款金额合计等于订单总金额'); return; }
-      if (addForm.products.some(p => p.productName === '部分转租赁2' || p.productName === '全部转租赁2') && addForm.transferProducts.some(t => !t.paidPeriod || t.paidPeriod <= 0)) { MessagePlugin.warning('转租赁2请填写已交租期'); return; }
-      if (addForm.products.some(p => p.productName === '部分转租赁2' || p.productName === '全部转租赁2') && addForm.transferProducts.some(t => !t.paidRent || t.paidRent <= 0)) { MessagePlugin.warning('转租赁2请填写已交租金'); return; }
+      const error = getProductStepError(addForm);
+      if (error) { MessagePlugin.warning(error); return; }
     }
     if (addStep === 4) {
       const virtualProductOrder = isVirtualProductOrder(addForm.products);
@@ -1375,10 +1426,10 @@ export function Orders() {
         addForm.shippingFee || addForm.trackingNumber.trim() ||
         addNeedsOutboundDecision !== null || addAutoOutbound.enabled !== null ||
         addForm.customerRemark.trim() ||
-        addForm.transferProducts.some(t => t.brand || t.productName || t.specification || t.paidPeriod || t.paidRent) ||
+        addForm.transferProducts.some(hasTransferInfo) ||
         addAttachFiles.length > 0) return true;
     // 检查货品/订单收款是否有数据
-    if (addForm.paymentSplits.some(split => split.account || split.amount > 0)) return true;
+    if (addForm.discounts.length || addForm.paymentSplits.some(split => split.account || split.amount > 0)) return true;
     return addForm.products.some(p => p.brand || p.productName || p.specification || p.quantity || p.unitPrice);
   };
 
@@ -1463,7 +1514,6 @@ export function Orders() {
       }
       const serialNumber = counterResult.value;
 
-      const firstTransfer = addForm.transferProducts[0];
       const shipmentFields = getEffectiveShipmentFields(addForm);
       const recipientFields = getRecipientFieldsForSave({ ...addForm, shippingFee: shipmentFields.shippingFee });
       const newRecord: OrderRecord = {
@@ -1493,12 +1543,7 @@ export function Orders() {
         shippingFee: addForm.needsOutbound ? shipmentFields.shippingFee : '',
         status: shipmentFields.status,
         customerRemark: addForm.customerRemark,
-        transferBrand: firstTransfer?.brand || '',
-        transferProductName: firstTransfer?.productName || '',
-        transferSpecification: firstTransfer?.specification || '',
-        paidPeriod: firstTransfer?.paidPeriod || 0,
-        paidRent: firstTransfer?.paidRent || 0,
-        transferItems: addForm.transferProducts.length > 0 ? JSON.stringify(addForm.transferProducts) : '',
+        ...serializeTransferProducts(addForm.transferProducts),
         attachments,
         returnStatus: addForm.returnStatus || '',
         returnTrackingNumbers: addForm.returnTrackingNumbers || '',
@@ -1949,16 +1994,8 @@ export function Orders() {
       if (!editForm.salesChannel) { MessagePlugin.warning('请选择销售渠道'); return; }
     }
     if (editStep === 3) {
-      if (editForm.products.length === 0) { MessagePlugin.warning('请至少添加一条货品'); return; }
-      if (editForm.products.some(p => !p.brand)) { MessagePlugin.warning('请选择货品品牌'); return; }
-      if (editForm.products.some(p => !p.productName)) { MessagePlugin.warning('请选择货品名称'); return; }
-      if (editForm.products.some(p => !p.specification)) { MessagePlugin.warning('请选择规格'); return; }
-      if (editForm.products.some(p => !p.quantity || p.quantity <= 0)) { MessagePlugin.warning('请填写数量'); return; }
-      if (editForm.products.some(p => shouldShowProductPaymentFields(editForm.orderSource, editForm.orderType, editForm.orderAttribute, p.brand) && (!p.unitPrice || p.unitPrice <= 0))) { MessagePlugin.warning('请填写单价'); return; }
-      if (shouldShowOrderPaymentSection(editForm) && !isOrderPaymentValid(editForm)) { MessagePlugin.warning('请填写收款账户，并确保收款金额合计等于订单总金额'); return; }
-      const editHasTransfer = editForm.products.some(p => p.productName === '部分转租赁2' || p.productName === '全部转租赁2');
-      if (editHasTransfer && editForm.transferProducts.some(t => !t.paidPeriod || t.paidPeriod <= 0)) { MessagePlugin.warning('转租赁2请填写已交租期'); return; }
-      if (editHasTransfer && editForm.transferProducts.some(t => !t.paidRent || t.paidRent <= 0)) { MessagePlugin.warning('转租赁2请填写已交租金'); return; }
+      const error = getProductStepError(editForm);
+      if (error) { MessagePlugin.warning(error); return; }
     }
     if (editStep === 4) {
       const { status } = getEffectiveShipmentFields(editForm);
@@ -1993,7 +2030,6 @@ export function Orders() {
       }
       const allAttachments = [...editForm.attachments, ...newAttachments];
 
-      const firstTransfer = editForm.transferProducts[0];
       const shipmentFields = getEffectiveShipmentFields(editForm);
       const updateData: Omit<OrderRecord, '_id' | 'createTime'> = {
         serialNumber: editForm.serialNumber,
@@ -2033,12 +2069,7 @@ export function Orders() {
         shippingFee: shipmentFields.shippingFee,
         status: shipmentFields.status,
         customerRemark: editForm.customerRemark,
-        transferBrand: firstTransfer?.brand || '',
-        transferProductName: firstTransfer?.productName || '',
-        transferSpecification: firstTransfer?.specification || '',
-        paidPeriod: firstTransfer?.paidPeriod || 0,
-        paidRent: firstTransfer?.paidRent || 0,
-        transferItems: editForm.transferProducts.length > 0 ? JSON.stringify(editForm.transferProducts) : '',
+        ...serializeTransferProducts(editForm.transferProducts),
         attachments: allAttachments,
         returnStatus: editForm.returnStatus || '',
         returnTrackingNumbers: editForm.returnTrackingNumbers || '',
@@ -2545,6 +2576,7 @@ export function Orders() {
             </section>
             <section className="glass-card p-4">
               <h3 className="mb-2 font-semibold">收款与履约</h3>
+              <DiscountDetails order={currentRecord} />
               {/* 收款在订单级；旧数据货品级收款由 getOrderPaymentSplits 自动折算展示 */}
               {shouldShowOrderPaymentSection({ ...currentRecord, products: getOrderProducts(currentRecord) }) && (() => {
                 const splits = getOrderPaymentSplits(currentRecord);
@@ -3016,7 +3048,7 @@ export function Orders() {
         )}
         {addRental2TransferSource && (
           <div className="mb-4 rounded-lg border border-violet-100 bg-violet-50 px-3 py-2 text-sm leading-6 text-violet-700">
-            已生成“{addRental2TransferSource.mode === 'partial' ? '部分' : '全部'}转租赁2”草稿并关联来源订单。原货品已带入转租赁2明细，请在货品步骤核对转换范围，并填写金额、收款账户、已交租期和已交租金；转换订单无需出库。
+            已生成“{addRental2TransferSource.mode === 'partial' ? '部分' : '全部'}转租赁2”草稿并关联来源订单。请核对金额和收款账户。转租赁2信息为选填，已带入原货品，可按需修改或删除。转换订单无需出库。
           </div>
         )}
         <AddOrderWizard
@@ -3314,6 +3346,48 @@ export function Orders() {
   );
 }
 
+function PricingSummary({ grossCents, discountCents, dueCents }: ReturnType<typeof getOrderPricing>) {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+      <span>货品合计 ¥{(grossCents / 100).toFixed(2)}</span>
+      <span>优惠合计 −¥{(discountCents / 100).toFixed(2)}</span>
+      <strong className={dueCents > 0 ? 'text-ink' : 'text-red-500'}>应收金额 ¥{(dueCents / 100).toFixed(2)}</strong>
+    </div>
+  );
+}
+
+function DiscountDetails({ order }: { order: OrderRecord | OrderFormData }) {
+  if (!order.discounts?.length) return null;
+  return (
+    <div className="my-2 space-y-1 rounded bg-gray-50 p-2 text-xs">
+      <h4 className="font-medium">订单优惠</h4>
+      {order.discounts.map((d, i) => <div key={i} className="break-words">−¥{d.amount.toFixed(2)} {d.remark}</div>)}
+      <PricingSummary {...getOrderPricing(order)} />
+    </div>
+  );
+}
+
+/** 输入时保留小数末尾的 0（如 4200.0），失焦后显示实际保存的数值。 */
+function OrderMoneyInput({ value, onChange, placeholder, unitPrice }: {
+  value: number;
+  onChange: (value: number) => void;
+  placeholder: string;
+  unitPrice?: boolean;
+}) {
+  const [draft, setDraft] = useState<string>();
+  return (
+    <Input type="number" placeholder={placeholder}
+      value={draft ?? (value ? String(value) : '')}
+      onBlur={() => setDraft(undefined)}
+      onChange={text => {
+        const amount = Number(text);
+        if (!Number.isFinite(amount) || amount < 0) return;
+        setDraft(String(text));
+        onChange(unitPrice ? amount : amountInCents(amount) / 100);
+      }} />
+  );
+}
+
 /** 新增订单 6 步向导 */
 function AddOrderWizard({
   step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft, hideReturnStatus = false,
@@ -3399,9 +3473,7 @@ function AddOrderWizard({
   }, [onChange]);
   /** 货品变更后统一收敛：清理隐藏字段、联动虚拟单状态、同步订单级收款金额 */
   const applyProductsChange = useCallback((prev: OrderFormData, products: ProductItem[]): OrderFormData => {
-    const cleanedProducts = clearHiddenProductPaymentFields({ ...prev, products });
-    const next = applyVirtualProductStatus(prev, cleanedProducts);
-    return { ...next, paymentSplits: syncOrderPaymentSplits(next) };
+    return syncPaymentFields(applyVirtualProductStatus(prev, products));
   }, []);
   const updateProduct = useCallback((index: number, patch: Partial<ProductItem>) => {
     if (mode === 'add' && patch.brand !== undefined && patch.brand !== form.products[index]?.brand) {
@@ -3424,6 +3496,12 @@ function AddOrderWizard({
       return applyProductsChange(prev, prev.products.filter((_, i) => i !== index));
     });
   }, [mode, form.products.length, onChange, onOutboundDecisionChange, applyProductsChange]);
+  const changeDiscounts = (discounts: OrderDiscount[]) => {
+    onChange(prev => {
+      const next = { ...prev, discounts };
+      return { ...next, paymentSplits: syncOrderPaymentSplits(next) };
+    });
+  };
   // 订单级收款拆分编辑
   const updateOrderPaymentSplits = useCallback((splits: PaymentSplit[]) => {
     const cleanedSplits = splits.map(split => ({
@@ -3441,19 +3519,19 @@ function AddOrderWizard({
   }, [form, updateOrderPaymentSplits]);
   const removeOrderPaymentSplit = useCallback((splitIndex: number) => {
     const nextSplits = getEditableOrderPaymentSplits(form).filter((_, i) => i !== splitIndex);
-    updateOrderPaymentSplits(nextSplits.length > 0 ? nextSplits : [{ account: '', amount: getFormTotalAmount(form) }]);
+    updateOrderPaymentSplits(nextSplits.length > 0 ? nextSplits : [{ account: '', amount: getOrderTotalAmount(form) }]);
   }, [form, updateOrderPaymentSplits]);
 
   // 转租赁2货品 CRUD
   const updateTransferProduct = useCallback((index: number, patch: Partial<TransferProductItem>) => {
     onChange(prev => {
-      const transferProducts = [...prev.transferProducts];
+      const transferProducts = [...getTransferRows(prev.transferProducts)];
       transferProducts[index] = { ...transferProducts[index], ...patch };
       return { ...prev, transferProducts };
     });
   }, [onChange]);
   const addTransferProduct = useCallback(() => {
-    onChange(prev => ({ ...prev, transferProducts: [...prev.transferProducts, { ...EMPTY_TRANSFER_PRODUCT }] }));
+    onChange(prev => ({ ...prev, transferProducts: [...getTransferRows(prev.transferProducts), { ...EMPTY_TRANSFER_PRODUCT }] }));
   }, [onChange]);
   const removeTransferProduct = useCallback((index: number) => {
     onChange(prev => {
@@ -3523,6 +3601,12 @@ function AddOrderWizard({
     return form.products.some(p => p.productName === '部分转租赁2' || p.productName === '全部转租赁2');
   }, [form.products.map(p => p.productName).join(',')]);
 
+  const transferItems = form.transferProducts.filter(hasTransferInfo);
+  const splits = getEditableOrderPaymentSplits(form);
+  const { grossCents, discountCents, dueCents } = getOrderPricing(form);
+  const splitCents = sumCents(splits);
+  const diffCents = dueCents - splitCents;
+
   // 是否显示归还状态（订单类型为租后发货或租后退货时；租赁2换机补发单由原单退货登记追踪，不展示旧归还状态）
   const showReturnStatus = useMemo(() => {
     return !hideReturnStatus && (form.orderType === 'postRentalShip' || form.orderType === 'postRentalReturn');
@@ -3554,13 +3638,6 @@ function AddOrderWizard({
       return { ...prev, status: 'noShip', shippingFee: '', trackingNumber: '' };
     });
   }, [form.status, onChange, virtualProductOrder]);
-
-  // 当 hasTransferProduct 变为 true 且 transferProducts 为空时，自动添加一组默认条目
-  useEffect(() => {
-    if (hasTransferProduct && form.transferProducts.length === 0) {
-      onChange(prev => ({ ...prev, transferProducts: [{ ...EMPTY_TRANSFER_PRODUCT }] }));
-    }
-  }, [hasTransferProduct]);
 
   const handleSmartParse = useCallback(async () => {
     if (!pasteText.trim()) { MessagePlugin.warning('请先粘贴收件人信息'); return; }
@@ -3646,8 +3723,7 @@ function AddOrderWizard({
                       updated.orderType = '';
                     }
                   }
-                  updated.products = clearHiddenProductPaymentFields({ ...updated, products: prev.products });
-                  return updated;
+                  return syncPaymentFields(updated);
                 });
               }} options={ORDER_SOURCE_OPTIONS} />
             </div>
@@ -3660,8 +3736,7 @@ function AddOrderWizard({
                   if (['rental2', '租赁2'].includes(newAttribute)) {
                     updated.products = prev.products.map(p => p.productName === '续期租金' ? { ...EMPTY_PRODUCT, brand: p.brand } : p);
                   }
-                  updated.products = clearHiddenProductPaymentFields(updated);
-                  return updated;
+                  return syncPaymentFields(updated);
                 });
               }} options={ORDER_ATTRIBUTE_OPTIONS} />
             </div>
@@ -3682,9 +3757,8 @@ function AddOrderWizard({
                       return p;
                     });
                   }
-                  updated.products = clearHiddenProductPaymentFields({ ...updated, products: updated.products || prev.products });
                   // 新建订单必须在收件人步骤显式选择；编辑订单保留原有智能联动。
-                  return applyNeedsOutbound(updated, mode === 'add' ? false : defaultNeedsOutbound(newType, updated.products));
+                  return applyNeedsOutbound(syncPaymentFields(updated), mode === 'add' ? false : defaultNeedsOutbound(newType, updated.products));
                 });
               }} options={filteredOrderTypeOptions} />
             </div>
@@ -3764,24 +3838,20 @@ function AddOrderWizard({
                       <Input type="number" placeholder="数量"
                         value={product.quantity ? String(product.quantity) : ''} onChange={val => {
                           const q = Math.max(0, Number(val));
-                          updateProduct(idx, { quantity: q, amount: q * product.unitPrice });
+                          updateProduct(idx, { quantity: q, amount: calculateProductAmount(q, product.unitPrice) });
                         }} />
                     </div>
                     {shouldShowPaymentFields && (
                       <div>
                         <label className="block text-xs text-gray-500 mb-1">单价 <span className="text-red-500">*</span></label>
-                        <Input type="number" placeholder="单价"
-                          value={product.unitPrice ? String(product.unitPrice) : ''} onChange={val => {
-                            const p = Math.max(0, Number(val));
-                            updateProduct(idx, { unitPrice: p, amount: product.quantity * p });
-                          }} />
+                        <OrderMoneyInput placeholder="单价" unitPrice value={product.unitPrice}
+                          onChange={price => updateProduct(idx, { unitPrice: price, amount: calculateProductAmount(product.quantity, price) })} />
                       </div>
                     )}
                     {shouldShowPaymentFields && (
                       <div>
                         <label className="block text-xs text-gray-500 mb-1">金额</label>
-                        <Input type="number" placeholder="自动计算"
-                          value={product.amount ? String(product.amount) : ''} readOnly />
+                        <Input type="number" placeholder="自动计算" value={product.amount ? String(product.amount) : ''} readOnly />
                       </div>
                     )}
                   </div>
@@ -3790,18 +3860,43 @@ function AddOrderWizard({
             })()
           ))}
 
-          {/* 订单级收款：与货品解耦，只填一次，拆分合计对齐订单总金额 */}
+          {canApplyDiscounts(form) && (
+            <div className="mt-4 pt-4 border-t-2 border-gray-200">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-sm font-medium text-gray-600">订单优惠</h4>
+                <Button size="small" variant="outline" icon={<Plus size={14} />}
+                  onClick={() => changeDiscounts([...form.discounts, { amount: 0, remark: '' }])}>添加优惠</Button>
+              </div>
+              {form.discounts.length > 0 && (
+                <table className="w-full mt-2 text-left text-xs" aria-label="订单优惠记录">
+                  <thead className="text-muted">
+                    <tr><th className="w-36 font-normal pb-1">优惠金额（元）</th><th className="font-normal pb-1">备注（选填）</th><th className="w-14" /></tr>
+                  </thead>
+                  <tbody>{form.discounts.map((item, index) => {
+                    const update = (patch: Partial<OrderDiscount>) => changeDiscounts(form.discounts.map((d, i) => i === index ? { ...d, ...patch } : d));
+                    return (
+                      <tr key={index}>
+                        <td className="pr-2 pb-2"><OrderMoneyInput placeholder="优惠金额" value={item.amount} onChange={amount => update({ amount })} /></td>
+                        <td className="pb-2"><Input placeholder="如：抹零" value={item.remark} onChange={remark => update({ remark })} /></td>
+                        <td className="pb-2 text-right"><Button size="small" theme="danger" variant="text"
+                          onClick={() => changeDiscounts(form.discounts.filter((_, i) => i !== index))}>删除</Button></td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table>
+              )}
+              {form.discounts.length > 0 && <PricingSummary grossCents={grossCents} discountCents={discountCents} dueCents={dueCents} />}
+            </div>
+          )}
+
+          {/* 订单级收款按优惠后的应收金额校验 */}
           {shouldShowOrderPaymentSection(form) && (
             <div className="mt-4 pt-4 border-t-2 border-gray-200">
               <div className="flex items-center justify-between mb-2">
                 <h4 className="text-sm font-medium text-gray-600">订单收款 <span className="text-red-500">*</span></h4>
                 <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={addOrderPaymentSplit}>添加收款</Button>
               </div>
-              {getEditableOrderPaymentSplits(form).map((split, splitIndex) => {
-                const splits = getEditableOrderPaymentSplits(form);
-                const splitTotal = splits.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
-                const orderTotal = getFormTotalAmount(form);
-                const diff = orderTotal - splitTotal;
+              {splits.map((split, splitIndex) => {
                 return (
                   <div key={splitIndex} className="grid grid-cols-[1fr_160px_36px] items-center gap-2 mb-2">
                     <Select placeholder="请选择收款账户" value={split.account || ''}
@@ -3810,16 +3905,16 @@ function AddOrderWizard({
                         nextSplits[splitIndex] = { ...nextSplits[splitIndex], account: val as string };
                         updateOrderPaymentSplits(nextSplits);
                       }} options={PAYMENT_ACCOUNT_OPTIONS} />
-                    <Input type="number" placeholder="金额" value={split.amount ? String(split.amount) : ''}
-                      onChange={val => {
+                    <OrderMoneyInput placeholder="金额" value={split.amount}
+                      onChange={amount => {
                         const nextSplits = [...splits];
-                        nextSplits[splitIndex] = { ...nextSplits[splitIndex], amount: Math.max(0, Number(val) || 0) };
+                        nextSplits[splitIndex] = { ...nextSplits[splitIndex], amount };
                         updateOrderPaymentSplits(nextSplits);
                       }} />
                     <Button size="small" variant="text" theme="danger" icon={<Minus size={14} />} disabled={splits.length <= 1} onClick={() => removeOrderPaymentSplit(splitIndex)} />
                     {splitIndex === splits.length - 1 && (
-                      <div className={`col-span-3 text-xs ${Math.abs(diff) < 0.01 ? 'text-muted' : 'text-red-500'}`}>
-                        收款合计 ¥{splitTotal || 0}，订单总金额 ¥{orderTotal || 0}{Math.abs(diff) >= 0.01 ? `，差额 ¥${diff}` : ''}
+                      <div className={`col-span-3 text-xs ${diffCents === 0 ? 'text-muted' : 'text-red-500'}`}>
+                        收款合计 ¥{(splitCents / 100).toFixed(2)}，应收金额 ¥{(dueCents / 100).toFixed(2)}{diffCents !== 0 ? `，差额 ¥${(diffCents / 100).toFixed(2)}` : ''}
                       </div>
                     )}
                   </div>
@@ -3832,12 +3927,12 @@ function AddOrderWizard({
           {hasTransferProduct && (
             <div className="mt-4 pt-4 border-t-2 border-blue-200">
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-medium text-blue-600">📦 转租赁2 信息</h4>
+                <h4 className="text-sm font-medium text-blue-600">📦 转租赁2 信息（选填）</h4>
                 <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={addTransferProduct}>添加一组</Button>
               </div>
-              {form.transferProducts.map((tp, tIdx) => (
+              {getTransferRows(form.transferProducts).map((tp, tIdx) => (
                 <div key={tIdx} className={`${tIdx > 0 ? 'mt-3 pt-3 border-t border-blue-100' : ''} mb-3`}>
-                  {form.transferProducts.length > 1 && (
+                  {(form.transferProducts.length > 1 || hasTransferInfo(tp)) && (
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-xs text-blue-400">第 {tIdx + 1} 组</span>
                       <Button size="small" variant="text" theme="danger" icon={<Minus size={14} />} onClick={() => removeTransferProduct(tIdx)}>删除</Button>
@@ -3845,32 +3940,32 @@ function AddOrderWizard({
                   )}
                   <div className="grid grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs text-gray-500 mb-1">品牌 <span className="text-red-500">*</span></label>
+                      <label className="block text-xs text-gray-500 mb-1">品牌</label>
                       <Select placeholder="请选择品牌" value={tp.brand || ''}
                         onChange={val => updateTransferProduct(tIdx, { brand: val as string, productName: '', specification: '' })}
                         options={brandOptions} filterable disabled={productModelLoading || !!productModelLoadError || brandOptions.length <= 1} />
                     </div>
                     <div>
-                      <label className="block text-xs text-gray-500 mb-1">货品名称 <span className="text-red-500">*</span></label>
+                      <label className="block text-xs text-gray-500 mb-1">货品名称</label>
                       <Select placeholder="请先选择品牌" value={tp.productName || ''}
                         onChange={val => updateTransferProduct(tIdx, { productName: val as string, specification: '' })}
                         options={transferProductOptionsMap[tp.brand] || [PLACEHOLDER_OPTION]} filterable />
                     </div>
                     <div>
-                      <label className="block text-xs text-gray-500 mb-1">规格 <span className="text-red-500">*</span></label>
+                      <label className="block text-xs text-gray-500 mb-1">规格</label>
                       <Select placeholder="请先选择货品" value={tp.specification || ''}
                         onChange={val => updateTransferProduct(tIdx, { specification: val as string })}
                         options={transferSpecOptionsMap[`${tp.brand}|${tp.productName}`] || [PLACEHOLDER_OPTION]} />
                     </div>
                     <div>
-                      <label className="block text-xs text-gray-500 mb-1">已交租期 <span className="text-red-500">*</span></label>
+                      <label className="block text-xs text-gray-500 mb-1">已交租期</label>
                       <Input type="number" placeholder="已交租期"
                         value={tp.paidPeriod ? String(tp.paidPeriod) : ''} onChange={val => updateTransferProduct(tIdx, { paidPeriod: Math.max(0, Number(val)) })} />
                     </div>
                     <div>
-                      <label className="block text-xs text-gray-500 mb-1">已交租金 <span className="text-red-500">*</span></label>
-                      <Input type="number" placeholder="已交租金"
-                        value={tp.paidRent ? String(tp.paidRent) : ''} onChange={val => updateTransferProduct(tIdx, { paidRent: Math.max(0, Number(val)) })} />
+                      <label className="block text-xs text-gray-500 mb-1">已交租金</label>
+                      <OrderMoneyInput placeholder="已交租金" value={tp.paidRent}
+                        onChange={paidRent => updateTransferProduct(tIdx, { paidRent })} />
                     </div>
                   </div>
                 </div>
@@ -4144,21 +4239,22 @@ function AddOrderWizard({
                   </div>
                 );
               })}
+              <DiscountDetails order={form} />
               {shouldShowOrderPaymentSection(form) && (
                 <PreviewItem label="收款账户" value={formatPaymentSplits({
                   paymentAccount: form.paymentAccount,
-                  amount: getFormTotalAmount(form),
+                  amount: getOrderTotalAmount(form),
                   paymentSplits: form.paymentSplits,
                 })} />
               )}
             </PreviewSection>
-            {hasTransferProduct && form.transferProducts.length > 0 && (
+            {hasTransferProduct && transferItems.length > 0 && (
               <PreviewSection title="转租赁2 信息">
-                {form.transferProducts.map((t, i) => (
+                {transferItems.map((t, i) => (
                   <div key={i} className="text-xs text-gray-600 ml-2 border-l-2 border-blue-200 pl-2 mb-1">
-                    {form.transferProducts.length > 1 && <span className="text-blue-500 font-medium">第{i + 1}组：</span>}
+                    {transferItems.length > 1 && <span className="text-blue-500 font-medium">第{i + 1}组：</span>}
                     {t.brand ? getBrandLabel(t.brand) : '-'} / {t.productName ? getProductLabel(t.productName) : '-'} / {t.specification || '-'}，
-                    已交租期 {t.paidPeriod || 0}，已交租金 ¥{t.paidRent || 0}
+                    已交租期 {t.paidPeriod || '-'}，已交租金 {t.paidRent ? `¥${t.paidRent}` : '-'}
                   </div>
                 ))}
               </PreviewSection>

@@ -74,7 +74,7 @@ export function SfAppendOrdersDialog({ target, onClose, onSuccess }: Props) {
   };
 
   const recipient = shipment?.orderSnapshot || target?.order;
-  return <Dialog className="order-form-dialog" header="追加订单到已打印面单" visible={!!target} width="960px"
+  return <Dialog className="order-form-dialog" header="追加订单到顺丰包裹" visible={!!target} width="960px"
     onClose={() => !saving && onClose()} onConfirm={append}
     confirmBtn={{ content: `确认追加（${selected.length}）`, loading: saving,
       disabled: loading || !confirmed || !selected.length || selected.length > 20 }}
@@ -85,6 +85,9 @@ export function SfAppendOrdersDialog({ target, onClose, onSuccess }: Props) {
         <p>{recipient?.consignee} · {recipient?.consigneePhone} · {paymentLabel(recipient?.shippingFee || '')}</p>
         <p>{recipient?.consigneeAddress}</p>
         <p>追加后继续使用原单号和原面单收件信息，不生成新单号。包裹回到打包中，新增出库单仍需拍照出库。</p>
+        <p>{shipment?.printCount || shipment?.lastPrintTime
+          ? '纸质面单不会自动更新。如需显示追加订单的备注，请从主单重新打印。'
+          : '追加后请从主单统一打印一张面单。'}面单上的货品和备注合计最多显示 100 个字符。</p>
       </div>
       <div className="flex flex-wrap gap-2">
         <input type="date" aria-label="待追加订单日期" className="rounded border px-2" value={date}
@@ -111,7 +114,7 @@ export function SfAppendOrdersDialog({ target, onClose, onSuccess }: Props) {
       <label className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-3">
         <input type="checkbox" checked={confirmed} disabled={saving || !selected.length}
           onChange={event => setConfirmed(event.target.checked)} />
-        <span>已核对所选订单，确认全部随此包裹寄出，并使用上方原面单的收件人、电话、地址和收费方式。原纸质面单上的货品备注不会自动更新，如需更新请重新打印。</span>
+        <span>已核对所选订单，确认全部随此包裹寄出，并使用上方的收件人、电话、地址和收费方式。</span>
       </label>
     </div>
   </Dialog>;

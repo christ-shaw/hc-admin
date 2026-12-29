@@ -42,6 +42,7 @@ export interface InboundRecord {
   _id: string;
   customerName: string;
   inboundDate: string;
+  salesperson?: string;
   type: string; // 渠道类型: return | afterSale | recycle | purchase | normal
   shopName: string;
   trackingNumber: string;
@@ -223,9 +224,7 @@ export interface SfExpressOrderRecord {
   shipmentStatus: SfShipmentStatus;
   shipmentVersion: number;
   isLegacyShipment: boolean;
-  reuseEnabled: boolean;
-  reuseEnabledAt?: string;
-  reuseDisabledAt?: string;
+  needsHandoverConfirmation: boolean;
   finalPackagePhotos?: string[];
   handedOverAt?: string;
   applyRequestId?: string;
@@ -394,6 +393,7 @@ export interface OrderRecord {
   customerIngestActor?: string;
   customerLinkedBy?: string;        // 最近关联操作人
   products?: ProductItem[];         // 货品明细（新结构：一条订单多条货品）
+  discounts?: OrderDiscount[];       // 租赁2订单优惠，独立于货品原金额和收款
   /** @deprecated 旧扁平结构单货品字段，仅兼容未迁移数据；读取货品请用 getOrderProducts() */
   brand?: string;                   // 品牌
   /** @deprecated 见 brand */
@@ -675,6 +675,11 @@ export interface CustomerAuditRecord {
   actorId: string;
   changedFields: string[];
   createdAt: string;
+}
+
+export interface OrderDiscount {
+  amount: number;
+  remark: string;
 }
 
 /** 转租赁2货品条目（支持多组） */

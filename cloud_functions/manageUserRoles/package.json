@@ -5,6 +5,7 @@
   "main": "index.js",
   "dependencies": {
     "@cloudbase/node-sdk": "^3.16.0",
+    "tencentcloud-sdk-nodejs-common": "4.1.220",
     "wx-server-sdk": "~2.6.3"
   }
 }

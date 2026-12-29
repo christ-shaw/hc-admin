@@ -3,15 +3,12 @@ const sfProfile = require('./sfProfile');
  * manageSfShipment - 管理一个顺丰实际包裹关联的多张订单/出库单。
  *
  * actions:
- * - listReusable: 查询与目标订单完全匹配且已明确开放追加的包裹
- * - enableReuse: 顺丰单申请成功且尚未交接时开放一次追加
- * - disableReuse: 主动关闭追加
- * - attach: 将目标订单及其待出库单关联到已有顺丰包裹
+ * - listAppendOrders: 查询未交接主单可追加的订单
+ * - appendOrders: 确认原收件信息后批量追加
  * - detach: 交接前解除一张尚未完成出库的追加订单
  * - confirmHandover: 全部关联出库单完成后确认已交顺丰并永久锁定
  */
 
-const crypto = require('node:crypto');
 const cloud = require('wx-server-sdk');
 const { getCurrentUser } = require('./permissionAuth');
 
@@ -25,11 +22,9 @@ const CONFIG_COLLECTION = 'system_config';
 const SF_CONFIG_DOC_ID = 'sf_express';
 const ROLE_COLLECTION = 'roles';
 const USER_ROLE_COLLECTION = 'user_roles';
-const MAX_CANDIDATES = 20;
-const MAX_REUSE_SCAN = 100;
 const MAX_HISTORY = 50;
 const PENDING_ORDER_STATUSES = new Set(['', 'unknown', '--', 'unshipped']);
-const REUSABLE_SHIPMENT_STATUSES = new Set(['packing', 'sealed']);
+const MANAGEABLE_SHIPMENT_STATUSES = new Set(['packing', 'sealed']);
 
 function trimString(value) {
   return String(value || '').trim();
@@ -54,34 +49,6 @@ function normalizeShippingFee(value) {
   if (['cod', '到付', '收方付'].includes(normalized)) return 'cod';
   if (['pickup', '自提'].includes(normalized)) return 'pickup';
   return normalized;
-}
-
-function normalizePhone(value) {
-  return trimString(value).replace(/[^\d]/g, '');
-}
-
-function normalizeAddress(value) {
-  return trimString(value).replace(/\s+/g, '').toLowerCase();
-}
-
-function normalizeName(value) {
-  return trimString(value).replace(/\s+/g, '').toLowerCase();
-}
-
-function buildRecipientMatchKey(order) {
-  const parts = [
-    normalizeName(order && order.consignee),
-    normalizePhone(order && order.consigneePhone),
-    normalizeAddress(order && order.consigneeAddress),
-    normalizeShippingFee(order && order.shippingFee),
-  ];
-  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-}
-
-function maskPhone(value) {
-  const phone = trimString(value);
-  if (phone.length <= 7) return phone;
-  return `${phone.slice(0, 3)}****${phone.slice(-4)}`;
 }
 
 function appendHistory(record, entry) {
@@ -215,7 +182,7 @@ function normalizeShipmentRemarkEntry(entry, sourceOrderId) {
   };
 }
 
-function buildShipmentRemarkData(record, { appendEntry, ensureEntries, removeOrderId } = {}) {
+function buildShipmentRemarkData(record, { ensureEntries, removeOrderId } = {}) {
   const sourceOrderId = trimString(record && record.sourceOrderId);
   const entriesByOrderId = new Map();
   for (const rawEntry of Array.isArray(record && record.shipmentRemarkEntries)
@@ -243,8 +210,6 @@ function buildShipmentRemarkData(record, { appendEntry, ensureEntries, removeOrd
       });
     }
   }
-  const normalizedAppendEntry = normalizeShipmentRemarkEntry(appendEntry, sourceOrderId);
-  if (normalizedAppendEntry) entriesByOrderId.set(normalizedAppendEntry.orderId, normalizedAppendEntry);
   const removedOrderId = trimString(removeOrderId);
   if (removedOrderId) entriesByOrderId.delete(removedOrderId);
 
@@ -331,7 +296,7 @@ async function requireShipmentPermission() {
     || actions.includes('orders:update');
   return allowed
     ? { allowed: true, currentUser }
-    : { allowed: false, code: 'ACCESS_DENIED', errMsg: '无权复用顺丰运单' };
+    : { allowed: false, code: 'ACCESS_DENIED', errMsg: '无权管理顺丰包裹' };
 }
 
 function validateManagedShipment(record, env) {
@@ -344,13 +309,6 @@ function validateManagedShipment(record, env) {
     throw new Error('历史顺丰单默认锁定，不能追加订单');
   }
   if (!trimString(record.waybillNo)) throw new Error('顺丰包裹缺少运单号');
-}
-
-function validateReuseToggle(record, env) {
-  validateManagedShipment(record, env);
-  if (!REUSABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) {
-    throw new Error('包裹已经交接或取消，不能修改追加状态');
-  }
 }
 
 async function resolveLinkedState(store, record) {
@@ -392,6 +350,8 @@ function requiresHandoverConfirmation(record) {
     ...((record && record.linkedOrderIds) || []),
   ]);
   return linkedOrderIds.length > 1
+    // 旧版曾开放的单订单包裹仍需完成交接，只读兼容历史标记。
+    || record?.reuseEnabled === true
     || !!trimString(record && record.reuseEnabledAt)
     || (Array.isArray(record && record.shipmentHistory)
       && record.shipmentHistory.some(entry => trimString(entry && entry.action) === 'enable_reuse'));
@@ -406,11 +366,11 @@ function buildMissingRemarkEntries(orders, sourceOrderId, attachedAt) {
     ));
 }
 
-async function getReusableOutbound(store, targetOrder, env) {
+async function getPendingOutboundForAppend(store, targetOrder, env) {
   if (!targetOrder) throw new Error('目标订单不存在');
   if (trimString(targetOrder.trackingNumber)) throw new Error('目标订单已经关联物流单号');
   if (!PENDING_ORDER_STATUSES.has(trimString(targetOrder.status)) || targetOrder.needsOutbound === false) {
-    throw new Error('仅需要出库的未发货订单可以复用顺丰运单');
+    throw new Error('仅需要出库的未发货订单可以追加到顺丰包裹');
   }
   const targetOutbound = await getDoc(store, OUTBOUND_COLLECTION, targetOrder.outboundRecordId);
   if (!targetOutbound || trimString(targetOutbound.outboundStatus) !== 'pending') {
@@ -429,106 +389,21 @@ async function getReusableOutbound(store, targetOrder, env) {
     if (!previous || previous.status !== 'cancelled' || previous.isCurrent !== true
       || normalizeSfEnv(previous.env) !== env
       || trimString(previous.sourceOrderId) !== trimString(targetOrder._id)) {
-      throw new Error('目标订单仍关联有效或无法核实的顺丰记录，不能复用运单');
+      throw new Error('目标订单仍关联有效或无法核实的顺丰记录，不能追加到包裹');
     }
   }
   return targetOutbound;
 }
 
-async function listReusable(sourceOrderId, env) {
-  const targetOrder = await getOrderWithShipping(db, sourceOrderId);
-  await getReusableOutbound(db, targetOrder, env);
-  const targetKey = buildRecipientMatchKey(targetOrder);
-
-  const result = await db.collection(SF_ORDERS_COLLECTION)
-    .where({ reuseEnabled: true })
-    .limit(MAX_REUSE_SCAN)
-    .get();
-  const candidates = [];
-  for (const record of result.data || []) {
-    try {
-      validateManagedShipment(record, env);
-      if (!REUSABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) continue;
-      const sourceOrder = await getOrderWithShipping(db, record.sourceOrderId);
-      if (!sourceOrder || buildRecipientMatchKey(sourceOrder) !== targetKey) continue;
-      candidates.push({
-        _id: record._id,
-        waybillNo: trimString(record.waybillNo),
-        sfOrderId: trimString(record.sfOrderId),
-        shipmentStatus: trimString(record.shipmentStatus),
-        shipmentVersion: Math.max(1, Number(record.shipmentVersion || 1)),
-        sourceOrderId: trimString(record.sourceOrderId),
-        sourceSerialNumber: Number(sourceOrder.serialNumber || record.sourceSerialNumber || 0),
-        sourceOnlineOrderNumber: trimString(sourceOrder.onlineOrderNumber),
-        salesperson: trimString(sourceOrder.salesperson),
-        consignee: trimString(sourceOrder.consignee),
-        consigneePhone: maskPhone(sourceOrder.consigneePhone),
-        consigneeAddress: trimString(sourceOrder.consigneeAddress),
-        shippingFee: normalizeShippingFee(sourceOrder.shippingFee),
-        linkedOrderCount: uniqueStrings([record.sourceOrderId, ...(record.linkedOrderIds || [])]).length,
-        linkedOutboundCount: uniqueStrings(record.linkedOutboundIds).length,
-        applyTime: trimString(record.applyTime),
-        reuseEnabledAt: trimString(record.reuseEnabledAt),
-      });
-    } catch (_) {
-      // 无效、历史或其他环境的记录不作为候选。
-    }
+function validateAppendableShipment(record, env) {
+  validateManagedShipment(record, env);
+  if (!MANAGEABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) {
+    throw new Error('包裹已经交接或取消，不能追加订单');
   }
-  candidates.sort((a, b) => b.reuseEnabledAt.localeCompare(a.reuseEnabledAt));
-  return candidates.slice(0, MAX_CANDIDATES);
-}
-
-async function setReuseEnabled(sfExpressOrderId, env, actorId, enabled) {
-  const transaction = await db.startTransaction();
-  try {
-    const record = await getDoc(transaction, SF_ORDERS_COLLECTION, sfExpressOrderId);
-    validateReuseToggle(record, env);
-    const linkedState = await resolveLinkedState(transaction, record);
-    const shipmentRemarkData = buildShipmentRemarkData(record, {
-      ensureEntries: buildMissingRemarkEntries(linkedState.orders, record.sourceOrderId, record.createdAt),
-    });
-    const now = new Date().toISOString();
-    const nextVersion = Math.max(1, Number(record.shipmentVersion || 1)) + 1;
-    await transaction.collection(SF_ORDERS_COLLECTION).doc(record._id).update({
-      data: {
-        linkedOrderIds: linkedState.orderIds,
-        linkedOutboundIds: linkedState.outboundIds,
-        ...shipmentRemarkData,
-        reuseEnabled: enabled,
-        reuseEnabledAt: enabled ? now : trimString(record.reuseEnabledAt),
-        reuseDisabledAt: enabled ? '' : now,
-        shipmentStatus: 'packing',
-        shipmentVersion: nextVersion,
-        shipmentHistory: appendHistory(record, {
-          action: enabled ? 'enable_reuse' : 'disable_reuse',
-          actorId,
-          time: now,
-        }),
-        updatedAt: now,
-      },
-    });
-    await transaction.commit();
-    return {
-      success: true,
-      sfExpressOrderId: record._id,
-      waybillNo: trimString(record.waybillNo),
-      shipmentStatus: 'packing',
-      shipmentVersion: nextVersion,
-      reuseEnabled: enabled,
-    };
-  } catch (error) {
-    try { await transaction.rollback(); } catch (_) { /* ignore */ }
-    throw error;
-  }
-}
-
-function validatePrintedShipment(record, env) {
-  validateReuseToggle(record, env);
-  if (!(Number(record.printCount) > 0 || trimString(record.lastPrintTime))) throw new Error('仅已打印的顺丰面单可以追加订单');
 }
 
 async function getAppendableOutbound(store, order, env) {
-  if (order && order.outboundRecordId) return getReusableOutbound(store, order, env);
+  if (order && order.outboundRecordId) return getPendingOutboundForAppend(store, order, env);
   if (!order || trimString(order.trackingNumber) || order.needsOutbound === false
     || !PENDING_ORDER_STATUSES.has(trimString(order.status))) throw new Error('仅未发货且没有运单的订单可以追加');
   if (order.sfExpressOrderRecordId) {
@@ -541,7 +416,7 @@ async function getAppendableOutbound(store, order, env) {
 
 async function listAppendOrders(payload, env) {
   const record = await getDoc(db, SF_ORDERS_COLLECTION, trimString(payload.sfExpressOrderId));
-  validatePrintedShipment(record, env);
+  validateAppendableShipment(record, env);
   const date = trimString(payload.date);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('请选择订单日期');
   const condition = { date };
@@ -567,7 +442,7 @@ async function appendOrders(payload, env, actorId) {
   const transaction = await db.startTransaction();
   try {
     const record = await getDoc(transaction, SF_ORDERS_COLLECTION, trimString(payload.sfExpressOrderId));
-    validatePrintedShipment(record, env);
+    validateAppendableShipment(record, env);
     if (record.lastLinkRequestId === payload.requestId) {
       await transaction.rollback();
       return { success: true, duplicated: true, waybillNo: record.waybillNo };
@@ -605,7 +480,7 @@ async function appendOrders(payload, env, actorId) {
     await transaction.collection(SF_ORDERS_COLLECTION).doc(record._id).update({ data: {
       linkedOrderIds, linkedOutboundIds, ...remarks,
       shipmentVersion: Number(record.shipmentVersion || 1) + 1, shipmentStatus: 'packing',
-      reuseEnabled: false, reuseDisabledAt: now, finalPackagePhotos: [], packagePhotoInvalidatedAt: now,
+      finalPackagePhotos: [], packagePhotoInvalidatedAt: now,
       lastLinkRequestId: payload.requestId,
       shipmentHistory: appendHistory(record, { action: 'append_orders', orderIds: ids,
         recipientConfirmed: true, actorId, requestId: payload.requestId, time: now }),
@@ -613,115 +488,6 @@ async function appendOrders(payload, env, actorId) {
     } });
     await transaction.commit();
     return { success: true, waybillNo: record.waybillNo, linkedOrderCount: linkedOrderIds.length };
-  } catch (error) {
-    try { await transaction.rollback(); } catch (_) { /* ignore */ }
-    throw error;
-  }
-}
-
-async function attachOrder(payload, env, actorId) {
-  const sourceOrderId = trimString(payload.sourceOrderId);
-  const sfExpressOrderId = trimString(payload.sfExpressOrderId);
-  const requestId = trimString(payload.requestId);
-  const expectedVersion = Number(payload.shipmentVersion);
-  if (!sourceOrderId || !sfExpressOrderId || !requestId) throw new Error('缺少关联请求参数');
-
-  const transaction = await db.startTransaction();
-  try {
-    const record = await getDoc(transaction, SF_ORDERS_COLLECTION, sfExpressOrderId);
-    validateManagedShipment(record, env);
-    const targetOrder = await getOrderWithShipping(transaction, sourceOrderId);
-    if (!targetOrder) throw new Error('目标订单不存在');
-    if (trimString(targetOrder.sfExpressOrderRecordId) === record._id
-      && trimString(targetOrder.trackingNumber) === trimString(record.waybillNo)) {
-      await transaction.rollback();
-      return {
-        success: true,
-        duplicated: true,
-        sfExpressOrderId: record._id,
-        waybillNo: trimString(record.waybillNo),
-      };
-    }
-    if (!record.reuseEnabled || !REUSABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) {
-      throw new Error('该包裹尚未开放追加或已经被锁定');
-    }
-    if (Number.isFinite(expectedVersion) && expectedVersion > 0
-      && Number(record.shipmentVersion || 1) !== expectedVersion) {
-      throw new Error('包裹状态已经变化，请刷新候选列表后重试');
-    }
-
-    await getReusableOutbound(transaction, targetOrder, env);
-    const targetOutboundId = trimString(targetOrder.outboundRecordId);
-
-    const primaryOrder = await getOrderWithShipping(transaction, record.sourceOrderId);
-    if (!primaryOrder || buildRecipientMatchKey(primaryOrder) !== buildRecipientMatchKey(targetOrder)) {
-      throw new Error('收件人、电话、地址或付款方式不一致，不能复用运单');
-    }
-
-    const linkedState = await resolveLinkedState(transaction, record);
-    if (linkedState.orderIds.includes(sourceOrderId)) throw new Error('目标订单已经在该包裹中');
-    const linkedOrderIds = uniqueStrings([...linkedState.orderIds, sourceOrderId]);
-    const linkedOutboundIds = uniqueStrings([...linkedState.outboundIds, targetOutboundId]);
-    const now = new Date().toISOString();
-    const shipmentRemarkData = buildShipmentRemarkData(record, {
-      ensureEntries: buildMissingRemarkEntries(linkedState.orders, record.sourceOrderId, record.createdAt),
-      appendEntry: buildShipmentRemarkEntry(targetOrder, 'appended', now),
-    });
-    const nextVersion = Math.max(1, Number(record.shipmentVersion || 1)) + 1;
-    await transaction.collection(SF_ORDERS_COLLECTION).doc(record._id).update({
-      data: {
-        linkedOrderIds,
-        linkedOutboundIds,
-        ...shipmentRemarkData,
-        shipmentStatus: 'packing',
-        shipmentVersion: nextVersion,
-        reuseEnabled: false,
-        reuseDisabledAt: now,
-        finalPackagePhotos: [],
-        packagePhotoInvalidatedAt: now,
-        lastLinkRequestId: requestId,
-        shipmentHistory: appendHistory(record, {
-          action: 'attach_order',
-          orderId: sourceOrderId,
-          outboundRecordId: targetOutboundId,
-          requestId,
-          actorId,
-          time: now,
-        }),
-        updatedAt: now,
-      },
-    });
-    for (const orderId of linkedOrderIds) {
-      await transaction.collection(ORDERS_COLLECTION).doc(orderId).update({
-        data: {
-          ...(orderId === sourceOrderId
-            ? {
-                trackingNumber: trimString(record.waybillNo),
-                expressProvider: 'sf',
-                sfExpressOrderRecordId: record._id,
-              }
-            : {}),
-          sharedWaybill: true,
-          updateTime: db.serverDate(),
-        },
-      });
-    }
-    await transaction.collection(OUTBOUND_COLLECTION).doc(targetOutboundId).update({
-      data: {
-        trackingNumber: trimString(record.waybillNo),
-        sfExpressOrderRecordId: record._id,
-      },
-    });
-    await transaction.commit();
-    return {
-      success: true,
-      sfExpressOrderId: record._id,
-      waybillNo: trimString(record.waybillNo),
-      shipmentStatus: 'packing',
-      shipmentVersion: nextVersion,
-      linkedOrderCount: linkedOrderIds.length,
-      linkedOutboundCount: linkedOutboundIds.length,
-    };
   } catch (error) {
     try { await transaction.rollback(); } catch (_) { /* ignore */ }
     throw error;
@@ -738,7 +504,7 @@ async function detachOrder(payload, env, actorId) {
   try {
     const record = await getDoc(transaction, SF_ORDERS_COLLECTION, sfExpressOrderId);
     validateManagedShipment(record, env);
-    if (!REUSABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) {
+    if (!MANAGEABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) {
       throw new Error('包裹已经交接或取消，不能解除共享运单');
     }
     if (sourceOrderId === trimString(record.sourceOrderId)) {
@@ -774,8 +540,6 @@ async function detachOrder(payload, env, actorId) {
         linkedOutboundIds,
         ...shipmentRemarkData,
         shipmentVersion: nextVersion,
-        reuseEnabled: false,
-        reuseDisabledAt: now,
         shipmentHistory: appendHistory(record, {
           action: 'detach_order',
           orderId: sourceOrderId,
@@ -817,7 +581,6 @@ async function detachOrder(payload, env, actorId) {
       waybillNo: trimString(record.waybillNo),
       shipmentStatus: trimString(record.shipmentStatus),
       shipmentVersion: nextVersion,
-      reuseEnabled: false,
       linkedOrderCount: linkedOrderIds.length,
       linkedOutboundCount: linkedOutboundIds.length,
     };
@@ -832,7 +595,7 @@ async function confirmHandover(sfExpressOrderId, env, actorId) {
   try {
     const record = await getDoc(transaction, SF_ORDERS_COLLECTION, sfExpressOrderId);
     validateManagedShipment(record, env);
-    if (!REUSABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) {
+    if (!MANAGEABLE_SHIPMENT_STATUSES.has(trimString(record.shipmentStatus))) {
       throw new Error('包裹当前状态不能确认交接');
     }
     if (!requiresHandoverConfirmation(record)) {
@@ -852,8 +615,6 @@ async function confirmHandover(sfExpressOrderId, env, actorId) {
         ...shipmentRemarkData,
         shipmentStatus: 'handed_over',
         shipmentVersion: nextVersion,
-        reuseEnabled: false,
-        reuseDisabledAt: now,
         handedOverAt: now,
         shipmentHistory: appendHistory(record, {
           action: 'confirm_handover',
@@ -870,7 +631,6 @@ async function confirmHandover(sfExpressOrderId, env, actorId) {
       waybillNo: trimString(record.waybillNo),
       shipmentStatus: 'handed_over',
       shipmentVersion: nextVersion,
-      reuseEnabled: false,
     };
   } catch (error) {
     try { await transaction.rollback(); } catch (_) { /* ignore */ }
@@ -890,19 +650,6 @@ exports.main = async (event) => {
     if (action === 'listAppendOrders') return await listAppendOrders(payload, env);
     if (action === 'appendOrders') return await appendOrders(payload, env, actorId);
 
-    if (action === 'listReusable') {
-      const candidates = await listReusable(trimString(payload.sourceOrderId), env);
-      return { success: true, env, data: candidates, errMsg: '查询成功' };
-    }
-    if (action === 'enableReuse') {
-      return await setReuseEnabled(trimString(payload.sfExpressOrderId), env, actorId, true);
-    }
-    if (action === 'disableReuse') {
-      return await setReuseEnabled(trimString(payload.sfExpressOrderId), env, actorId, false);
-    }
-    if (action === 'attach') {
-      return await attachOrder(payload, env, actorId);
-    }
     if (action === 'detach') {
       return await detachOrder(payload, env, actorId);
     }
@@ -918,7 +665,6 @@ exports.main = async (event) => {
 
 exports.__test__ = {
   normalizeShippingFee,
-  buildRecipientMatchKey,
   appendHistory,
   buildOrderProductsRemark,
   buildPrintProductsRemark,
@@ -926,7 +672,7 @@ exports.__test__ = {
   buildShipmentRemarkData,
   buildMissingRemarkEntries,
   validateManagedShipment,
-  validateReuseToggle,
+  validateAppendableShipment,
   requiresHandoverConfirmation,
 };
 

@@ -143,7 +143,11 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                     className={`sidebar-item ${activePath === path ? 'sidebar-item-active' : ''} ${collapsed ? 'justify-center' : ''}`}>
                     <Icon size={17} />
                     {!collapsed && <span className="grow text-left">{label}</span>}
-                    {!collapsed && path === '/invoices' && pendingCount > 0 && <span className="text-xs tabular-nums">{pendingCount}</span>}
+                    {!collapsed && path === '/invoices' && pendingCount > 0 && (
+                      <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums ${
+                        activePath === path ? 'bg-white/20 text-white' : 'bg-[#EBF2FF] text-primary'
+                      }`}>{pendingCount}</span>
+                    )}
                   </button>
                 ))}
               </section>
@@ -165,36 +169,43 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </button>
 
           <span className="h-5 border-l border-line" />
-          <div className="workspace-tabs-scroll flex min-w-0 flex-1 gap-1 overflow-x-auto">
-            {tabs.map(tab => (
-              <div key={tab.path} className={`flex h-9 shrink-0 items-center rounded-lg text-sm transition-colors ${activePath === tab.path
-                ? 'bg-blue-50 font-medium text-primary' : 'text-muted hover:bg-gray-100 hover:text-ink'}`}>
-                <button type="button" ref={tab.path === activePath ? activeTabButton : undefined}
-                  className="flex h-full items-center gap-2 pl-3 pr-2"
-                  aria-current={activePath === tab.path ? 'page' : undefined}
-                  aria-label={tab.title + (isTabDirty(tab.path) ? '，未保存' : '')}
-                  onClick={() => openTab(tab.path)}
-                  onKeyDown={event => {
-                    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-                    event.preventDefault();
-                    menuTrigger.current = event.currentTarget;
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setTabMenu({ path: tab.path, x: rect.left, y: rect.bottom });
-                  }}
-                  onContextMenu={event => {
-                    event.preventDefault();
-                    menuTrigger.current = event.currentTarget;
-                    setTabMenu({ path: tab.path, x: event.clientX, y: event.clientY });
-                  }}>
-                  {isTabDirty(tab.path) && <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />}
-                  {tab.title}
-                </button>
-                {tab.closable && <button type="button" aria-label={`关闭${tab.title}`}
-                  onClick={() => closeTab(tab.path)} className="mr-1 rounded p-1 text-muted hover:bg-gray-200 hover:text-ink">
-                  <X size={13} />
-                </button>}
-              </div>
-            ))}
+          <div className="workspace-tabs-scroll flex h-full min-w-0 flex-1 items-stretch gap-1 overflow-x-auto">
+            {tabs.map(tab => {
+              const isActive = activePath === tab.path;
+              return (
+                <div key={tab.path} className={`relative flex h-full shrink-0 items-center text-sm transition-colors ${isActive
+                  ? 'bg-[#F2F7FF] font-medium text-primary' : 'text-muted hover:bg-[#F5F8FD] hover:text-ink'}`}>
+                  <button type="button" ref={isActive ? activeTabButton : undefined}
+                    className="flex h-full items-center gap-2 pl-3 pr-2"
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-label={tab.title + (isTabDirty(tab.path) ? '，未保存' : '')}
+                    onClick={() => openTab(tab.path)}
+                    onKeyDown={event => {
+                      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+                      event.preventDefault();
+                      menuTrigger.current = event.currentTarget;
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setTabMenu({ path: tab.path, x: rect.left, y: rect.bottom });
+                    }}
+                    onContextMenu={event => {
+                      event.preventDefault();
+                      menuTrigger.current = event.currentTarget;
+                      setTabMenu({ path: tab.path, x: event.clientX, y: event.clientY });
+                    }}>
+                    {isTabDirty(tab.path) && <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />}
+                    {tab.title}
+                  </button>
+                  {tab.closable && <button type="button" aria-label={`关闭${tab.title}`}
+                    onClick={() => closeTab(tab.path)}
+                    className={`mr-1.5 rounded p-1 transition-colors ${isActive
+                      ? 'text-primary/70 hover:bg-primary/10 hover:text-primary'
+                      : 'text-muted hover:bg-gray-200/80 hover:text-ink'}`}>
+                    <X size={13} />
+                  </button>}
+                  {isActive && <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-primary" />}
+                </div>
+              );
+            })}
           </div>
           {canViewInvoices && pendingCount > 0 && (
             <button className="flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-primary"

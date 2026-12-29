@@ -89,9 +89,11 @@ function normalizeShipmentMeta(record) {
       ? record.finalPackagePhotos
       : [],
     handedOverAt: trimString(record && record.handedOverAt),
-    reuseEnabled: record && record.reuseEnabled === true,
-    reuseEnabledAt: trimString(record && record.reuseEnabledAt),
-    reuseDisabledAt: trimString(record && record.reuseDisabledAt),
+    needsHandoverConfirmation: linkedOrderIds.length > 1
+      || record?.reuseEnabled === true
+      || !!trimString(record?.reuseEnabledAt)
+      || (Array.isArray(record?.shipmentHistory)
+        && record.shipmentHistory.some(entry => trimString(entry?.action) === 'enable_reuse')),
   };
 }
 

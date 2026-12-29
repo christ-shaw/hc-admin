@@ -35,16 +35,11 @@
   }
   
   .sidebar-item {
-    @apply relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-gray-50 hover:text-ink;
+    @apply relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-sm text-muted transition-colors hover:bg-[#F2F6FC] hover:text-ink;
   }
 
   .sidebar-item-active {
-    @apply bg-[#EBF2FF] font-medium text-primary hover:bg-[#EBF2FF] hover:text-primary;
-  }
-
-  .sidebar-item-active::before {
-    content: '';
-    @apply absolute left-0 h-4 w-[3px] rounded-r bg-primary;
+    @apply bg-primary font-medium text-white shadow-sm hover:bg-primary-hover hover:text-white;
   }
 
   .stat-card {
@@ -54,15 +49,36 @@
   .gradient-text {
     @apply text-primary font-semibold;
   }
-  
-  /* 异常订单行（未收款/未退回）：红色背景标识，异常原因由状态列小字提示传达 */
+
+  /* 全局表格表头：极浅冷蓝，拉开表头与数据行层次 */
+  .t-table thead th,
+  .t-table .t-table__header th,
+  .t-table__header--fixed:not(.t-table__header--multiple) > tr > th,
+  .order-table .t-table th {
+    background-color: #F2F6FC;
+    color: #3D4B66;
+    font-weight: 500;
+    border-bottom-color: #DCE6F5;
+  }
+
+  /* 异常订单/异常记录行（未收款/未退回/异常）：保持红色语义优先级，不被浅蓝悬停/选中覆盖 */
   .order-row-unreceived,
   .order-row-unreceived td {
-    background-color: #fff7f7 !important;
+    background-color: #FFF7F7 !important;
+  }
+
+  .t-table--hoverable tbody tr.order-row-unreceived:hover,
+  .t-table--hoverable tbody tr.order-row-unreceived:hover td {
+    background-color: #FFECEC !important;
+  }
+
+  .t-table tbody tr.order-row-unreceived.t-table__row--selected,
+  .t-table tbody tr.order-row-unreceived.t-table__row--selected td {
+    background-color: #FFE4E6 !important;
   }
 
   .order-row-unreceived td:first-child { box-shadow: inset 3px 0 #E34D59; }
-  .order-table .t-table th { @apply bg-[#F7F8FA] text-xs font-medium text-muted; }
+  .order-table .t-table th { @apply text-xs; }
   .order-table .t-table td { @apply text-[13px] tabular-nums; }
   .order-form-dialog .t-dialog { @apply rounded-2xl; }
   .order-form-dialog .t-input, .order-form-dialog .t-button,
@@ -134,9 +150,13 @@
 .ui-login input {
   @apply h-11 w-full rounded-lg border border-gray-300 pl-3 text-sm text-ink;
 }
-.ui-login :focus-visible, .workspace-tabs-scroll button:focus-visible {
+.ui-login :focus-visible {
   outline: 2px solid #0052d9;
   outline-offset: 2px;
+}
+.workspace-tabs-scroll button:focus-visible {
+  outline: 2px solid #0052d9;
+  outline-offset: -2px;
 }
 .ui-login input::placeholder, .order-filter-panel input::placeholder,
 .ui-redesign input::placeholder, .ui-redesign textarea::placeholder {

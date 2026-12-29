@@ -45,7 +45,7 @@ async function save(db, payload, user) {
     const revision = existing?.revision || 0;
     if (revision !== payload.expectedRevision) throw new Error('寄件人配置已被其他管理员修改，请重新加载后再保存');
     const data = { profile: payload.profile, env: payload.env, senderMap, revision: revision + 1, updatedAt: new Date().toISOString(), updatedBy: user.id };
-    if (existing) await tx.collection(COLLECTION).doc(id).update({ data });
+    if (existing) await tx.collection(COLLECTION).doc(id).update({ data: { ...data, senderMap: db.command.set(senderMap) } });
     else await tx.collection(COLLECTION).add({ data: { _id: id, ...data } });
     await tx.commit();
     return { success: true, initialized: true, ...data };
