@@ -317,7 +317,7 @@ export function TabWorkspace() {
                   aria-hidden={!active}
                 >
                   <div id={portalId} />
-                  <div className="flex min-h-full min-w-0 flex-col p-6">
+                  <div className="hc-page flex min-h-full min-w-0 flex-col">
                     <div className="min-w-0 flex-1">
                       <ConfigProvider globalConfig={{ attach: `#${portalId}` }} notSet>
                         <WorkspacePageErrorBoundary title={tab.title}>
@@ -327,7 +327,7 @@ export function TabWorkspace() {
                         </WorkspacePageErrorBoundary>
                       </ConfigProvider>
                     </div>
-                    <footer className="mt-8 py-4 text-center text-sm text-muted">
+                    <footer className="hc-footer">
                       Copyright 2026 Hongcheng. All Rights Reserved
                     </footer>
                   </div>

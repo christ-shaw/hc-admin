@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   AlertCircle,
+  ArrowUpRight,
+  Plus,
   ArrowDownCircle,
   ArrowUpCircle,
   Bell,
@@ -11,6 +13,7 @@ import {
   Smartphone,
   WalletCards,
 } from 'lucide-react';
+import { getAppRoute } from '../routes/appRoutes';
 import { callFunction } from '../lib/cloudbase';
 import { OrderRecord } from '../types';
 import { formatDate } from '../utils/format';
@@ -133,6 +136,13 @@ export function Dashboard() {
   const topShippedModels = stats?.topShippedModels ?? [];
   const { status: permissionStatus, can, canAccessPage } = usePermission();
 
+  const maxShipped = Math.max(1, ...topShippedModels.map(row => row.发货台数));
+  const shortcuts = ['/orders', '/sf-express', '/customers', '/inventory', '/inbound', '/outbound', '/invoices']
+    .flatMap(path => {
+      const route = getAppRoute(path);
+      return route && permissionStatus === 'ready' && canAccessPage(path) ? [route] : [];
+    });
+
   const loadDailyShipmentStats = async () => {
     const id = ++statRequest.current;
     setDailyStatsLoading(true);
@@ -157,23 +167,19 @@ export function Dashboard() {
   const statsRangeText = dailyStatsLoading ? '正在加载统计…' : statsError && !stats ? '统计加载失败' : stats?.startDate && stats.endDate ? `统计区间：${stats.startDate} 至 ${stats.endDate}` : '等待每日 0 点日切统计生成';
 
   return (
-    <div className="space-y-4">
+    <div className="dash space-y-4">
       <PageHeader title="工作台" summary={`${new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })} · ${statsRangeText}`}>
         <button disabled={dailyStatsLoading} onClick={loadDailyShipmentStats} className="dashboard-shortcut">
           <RefreshCw size={15} /> 刷新统计
         </button>
         {canAccessPage('/orders') && can('orders:create') && <button className="dashboard-shortcut !bg-primary !text-white"
-          onClick={() => navigate('/orders', { state: { createOrder: true } })}>新建订单</button>}
-        {canAccessPage('/inbound') && <button className="dashboard-shortcut" onClick={() => navigate('/inbound')}>入库记录</button>}
-        {canAccessPage('/outbound') && <button className="dashboard-shortcut" onClick={() => navigate('/outbound')}>出库记录</button>}
-        {permissionStatus === 'ready' && canAccessPage('/invoices') && <button className="dashboard-shortcut"
-          onClick={() => navigate('/invoices', { state: { invoiceView: 'pending' } })}>待开票处理</button>}
+          onClick={() => navigate('/orders', { state: { createOrder: true } })}><Plus size={16} />新建订单</button>}
       </PageHeader>
       {statsError && <div role="alert" className="flex items-center gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">
         统计读取失败{stats && `，当前显示 ${stats.statDate || stats.endDate} 的快照`}
         <button className="underline" onClick={loadDailyShipmentStats}>重试</button>
       </div>}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="tiles grid grid-cols-2 gap-3 lg:grid-cols-4">
         {DEFAULT_STATS.map(stat => (
           <button key={stat.title} disabled={!canAccessPage(stat.path)} onClick={() => navigate(stat.path)} className="stat-card text-left enabled:hover:border-primary/40">
             <div className="flex items-center justify-between">
@@ -190,31 +196,31 @@ export function Dashboard() {
                 {stat.icon}
               </div>
             </div>
-            {canAccessPage(stat.path) && <span className="mt-1 block text-xs text-muted">打开列表 ↗</span>}
+            {canAccessPage(stat.path) && <span className="open-list">打开列表 <ArrowUpRight size={13} /></span>}
           </button>
         ))}
       </div>
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="min-w-0 space-y-4">
+      <div className="dash-grid">
+        <div className="dash-charts">
           <div className="glass-card p-4">
             <div className="mb-4">
               <h2 className="text-lg font-semibold text-gray-800">近 7 日发货统计</h2>
-              <div className="flex gap-4 text-xs text-muted mt-2"><span><span className="text-primary">●</span> 发货数量（条）</span><span><span className="text-[#006747]">●</span> 发货台数（台）</span></div>
-              <p className="mt-1 text-sm text-gray-500">{statsRangeText}</p>
+              <div className="flex gap-4 text-xs text-muted mt-2"><span><span className="text-primary">●</span> 发货数量（条）</span><span><span className="text-[#118777]">●</span> 发货台数（台）</span></div>
+              <p className="sr-only">{statsRangeText}</p>
             </div>
             {dailyStatsLoading ? (
-              <div className="h-72 animate-pulse rounded-lg bg-gray-50" />
+              <div className="h-52 animate-pulse rounded-lg bg-gray-50" />
             ) : shipmentTrend.length === 0 ? (
-              <div className="flex h-72 items-center justify-center text-sm text-muted">{statsError ? "统计加载失败" : "暂无日切发货统计数据"}</div>
+              <div className="flex h-52 items-center justify-center text-sm text-muted">{statsError ? "统计加载失败" : "暂无日切发货统计数据"}</div>
             ) : (
-              <ResponsiveContainer width="100%" height={288}>
-                <BarChart data={shipmentTrend}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
+              <ResponsiveContainer width="100%" height={205}>
+                <BarChart data={shipmentTrend} barGap={4} barCategoryGap="22%" margin={{ left: -16, right: 4, top: 8 }}>
+                  <CartesianGrid vertical={false} strokeDasharray="4 4" stroke="#eef2f7" />
                   <XAxis dataKey="date" fontSize={12} tickLine={false} axisLine={false} />
                   <YAxis fontSize={12} tickLine={false} axisLine={false} />
                   <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#E7EAF0' }} />
-                  <Bar dataKey="发货数量" fill="#4787F0" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="发货台数" fill="#00A870" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="发货数量" fill="#3268ee" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                  <Bar dataKey="发货台数" fill="#22b39e" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -225,39 +231,43 @@ export function Dashboard() {
           <div className="glass-card p-4">
             <div className="mb-4">
               <h2 className="text-lg font-semibold text-gray-800">近 7 日发货型号 TOP 5</h2>
-              <p className="mt-1 text-sm text-gray-500">{statsRangeText}</p>
+              <p className="sr-only">{statsRangeText}</p>
             </div>
             {dailyStatsLoading ? (
-              <div className="h-72 animate-pulse rounded-lg bg-gray-50" />
+              <div className="h-52 animate-pulse rounded-lg bg-gray-50" />
             ) : topShippedModels.length === 0 ? (
-              <div className="flex h-72 items-center justify-center text-sm text-muted">{statsError ? "统计加载失败" : "暂无日切发货型号数据"}</div>
+              <div className="flex h-52 items-center justify-center text-sm text-muted">{statsError ? "统计加载失败" : "暂无日切发货型号数据"}</div>
             ) : (
-              <ResponsiveContainer width="100%" height={288}>
-                <BarChart data={topShippedModels} margin={{ top: 8, right: 12, left: 0, bottom: 32 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#eef2f7" />
-                  <XAxis
-                    dataKey="model"
-                    fontSize={12}
-                    tickLine={false}
-                    axisLine={false}
-                    interval={0}
-                    angle={-20}
-                    textAnchor="end"
-                    height={52}
-                  />
-                  <YAxis fontSize={12} tickLine={false} axisLine={false} />
-                  <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#E7EAF0' }} />
-                  <Bar dataKey="发货台数" fill="#ED7B2F" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
+              <ol className="models">
+                {topShippedModels.map((item, index) => (
+                  <li key={item.model}>
+                    <span>{String(index + 1).padStart(2, '0')}</span>
+                    <strong>{item.model}</strong>
+                    <div aria-hidden="true"><i style={{ width: `${100 * item.发货台数 / maxShipped}%` }} /></div>
+                    <b>{item.发货台数} <small>台</small></b>
+                  </li>
+                ))}
+              </ol>
             )}
             {!!topShippedModels.length && <details className="text-xs text-muted"><summary className="cursor-pointer">查看型号明细</summary>
               {topShippedModels.map(item => <p key={item.model} className="mt-1 break-all">{item.model} · {item.发货台数} 台</p>)}</details>}
           </div>
         </div>
-        <aside className="order-first min-w-0 space-y-4 xl:order-last">
+        <aside className="dash-support">
           {canAccessPage('/orders') && <OrderTasks />}
-          <section className="glass-card flex items-center justify-between gap-2 p-4">
+          {shortcuts.length > 0 && (
+            <section className="glass-card quick">
+              <h2>快捷操作</h2>
+              <div>
+                {shortcuts.map(({ path, Icon, label }) => (
+                  <button key={path} onClick={() => navigate(path, path === '/invoices' ? { state: { invoiceView: 'pending' } } : undefined)}>
+                    <Icon size={18} />{path === '/invoices' ? '待开票处理' : label}<ArrowUpRight size={14} />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          <section className="glass-card bulletin flex items-center justify-between gap-2 p-4">
             <h2 className="font-semibold text-ink">系统公告</h2>
             <AnnouncementCenter />
           </section>
@@ -305,7 +315,7 @@ function OrderTasks() {
   ] as const;
   const total = categories.find(item => item.key === category)?.count;
   return (
-    <div className="glass-card overflow-hidden">
+    <div className="glass-card tasks overflow-hidden">
       <div className="border-b border-gray-100 p-4">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -328,13 +338,13 @@ function OrderTasks() {
         </div>
       </div>
 
-      {total != null && <p className="px-4 pt-3 text-xs leading-5 text-muted">共 {total} 项{total > messages.length && `，展示最近 ${messages.length} 项`}。同单可有多项提醒，历史订单筛选范围可能不同。</p>}
+      {total != null && <p className="task-summary">共 {total} 项{total > messages.length && `，展示最近 ${messages.length} 项`}。同单可有多项提醒，历史订单筛选范围可能不同。</p>}
       {messagesError && (
         <div role="alert" className="px-4 pt-3 text-sm text-red-600">
           {messagesError}{summary ? '（当前显示上次结果）' : ''}
         </div>
       )}
-      <div className="max-h-[25rem] min-h-24 overflow-y-auto p-3">
+      <div className="task-list min-h-24 overflow-y-auto">
         {messagesLoading && messages.length === 0 ? (
           <div className="flex h-full items-center justify-center text-sm text-muted">正在加载动态消息...</div>
         ) : messagesError && !summary ? (
@@ -345,12 +355,12 @@ function OrderTasks() {
             暂无需要跟进的订单
           </div>
         ) : (
-          <div className="space-y-1.5">
+          <div className="divide-y divide-gray-100">
             {messages.map(message => (
               <button key={message.id} onClick={() => navigate('/orders', {
                 state: { filter: { orderId: message.orderId }, focusOrderId: message.orderId },
               })}
-                className="flex w-full items-start gap-2.5 rounded-lg border border-gray-100 bg-white px-3 py-2 text-left shadow-sm hover:border-primary/30 hover:bg-primary/5"
+                className="flex w-full items-center gap-2.5 bg-white px-1 py-3 text-left hover:bg-primary/5"
               >
                 <div className={`mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg ${
                   message.type === 'return' ? 'bg-orange-50 text-orange-600' : 'bg-red-50 text-red-600'
