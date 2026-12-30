@@ -1,7 +1,7 @@
 // Run against npm run dev:sf-ui. All shipping requests go to the local in-memory backend.
 const assert = require('node:assert/strict');
 const { chromium } = require('../paijitang-local/node_modules/playwright');
-const origin = 'http://127.0.0.1:5192';
+const origin = `http://127.0.0.1:${Number(process.env.SF_UI_PORT || 5192)}`;
 
 async function check(browser, scenario) {
   const windows = scenario.startsWith('win');
@@ -42,10 +42,13 @@ async function check(browser, scenario) {
       if (scenario === 'apply-failed' && name === 'applySfExpress') {
         return route.fulfill({ json: { success: false, errMsg: '模拟申请失败' } });
       }
+      if (scenario === 'mixed' && name === 'printSfWaybill' && calls.filter(n => n === name).length === 2) {
+        return route.fulfill({ json: { success: false, errMsg: '模拟补打失败' } });
+      }
       if (scenario === 'failure' && name === 'printSfWaybill' && calls.filter(n => n === name).length === 1) {
         return route.fulfill({ json: { success: false, errMsg: '模拟打印失败' } });
       }
-      if (scenario === 'conflict' && name === 'applySfExpress') {
+      if ((scenario === 'conflict' || (scenario === 'mixed' && data.sourceOrderId === 'demo-order-1')) && name === 'applySfExpress') {
         const response = await route.fetch();
         return route.fulfill({ json: { ...await response.json(), outboundSync: { action: 'conflict', existingTrackingNumber: 'OTHER' } } });
       }
@@ -57,6 +60,54 @@ async function check(browser, scenario) {
     await page.goto(origin + '/sf-express' + (scenario === 'no-print-permission' ? '?noPrint' : ''));
     const row = page.locator('tr').filter({ has: page.getByText('LOCAL-001', { exact: true }) }).first();
     const button = name => page.getByRole('button', { name, exact: true }).first();
+    if (scenario === 'mixed') {
+      await row.locator('.t-checkbox').click();
+      await page.locator('tr').filter({ hasText: 'LOCAL-002' }).locator('.t-checkbox').click();
+      await button('逐单生成并打印（2）').click();
+      await button('生成并继续打印（2）').click();
+      await page.getByText(/已生成 1 张面单并打开系统打印窗口/).first().waitFor();
+      assert.equal(calls.filter(name => name === 'printSfWaybill').length, 1);
+      const dialog = page.locator('.t-dialog:visible').filter({hasText:'批量打印顺丰面单'});
+      assert.match(await dialog.innerText(), /LOCAL-002/);
+      assert.doesNotMatch(await dialog.innerText(), /LOCAL-001/);
+      // 首次打印成功、第二次补打失败后，第三次仍需确认。取消时不发请求。
+      for (const proceed of [true, false]) {
+        const confirmation = page.waitForEvent('dialog').then(async prompt => {
+          assert.match(prompt.message(), /确认继续补打/);
+          await (proceed ? prompt.accept() : prompt.dismiss());
+        });
+        await dialog.getByRole('button', { name: /再次免插件批量打印/ }).click();
+        await confirmation;
+        if (proceed) await dialog.getByText(/面单生成失败/).first().waitFor();
+      }
+      assert.equal(calls.filter(name => name === 'printSfWaybill').length, 2);
+      await dialog.locator('.t-dialog__close').click();
+      await page.getByText(/待出库记录已有单号 OTHER/).waitFor();
+      assert.equal(calls.filter(name => name === 'applySfExpress').length, 2);
+      assert.deepEqual(errors, []);
+      console.log('mixed ok');
+      return;
+    }
+    if (scenario === 'reprint') {
+      await page.locator('tr').filter({hasText:'LOCAL-003'}).getByText('补打',{exact:true}).click();
+      await page.getByText(/已有打印记录/).first().waitFor();
+      const reprint = button('免插件补打');
+      for (const proceed of [false, true]) {
+        const confirmation = page.waitForEvent('dialog').then(async dialog => {
+          assert.match(dialog.message(), /确认继续补打/);
+          await (proceed ? dialog.accept() : dialog.dismiss());
+        });
+        await reprint.click();
+        await confirmation;
+        if (!proceed) assert(!calls.includes('printSfWaybill'));
+      }
+      await page.getByText(/丰密面单已生成/).first().waitFor();
+      assert.equal(calls.filter(name => name === 'printSfWaybill').length, 1);
+      assert(!calls.includes('applySfExpress'));
+      assert.deepEqual(errors, []);
+      console.log('reprint ok');
+      return;
+    }
     await row.getByText('生成顺丰单', { exact: true }).click();
     const appendFirst = scenario === 'append-first';
     await button(appendFirst ? '仅生成单号' : scenario === 'no-print-permission' ? '确认下单' : '确认下单并打印').click();
@@ -115,7 +166,7 @@ async function check(browser, scenario) {
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.SF_TEST_CHROMIUM });
   try {
-    for (const mode of ['append-first', 'mac', 'failure', 'conflict', 'blocked', 'win-one', 'win-saved', 'win-select', 'win-disabled', 'apply-failed', 'no-print-permission']) {
+    for (const mode of ['mixed', 'reprint', 'append-first', 'mac', 'failure', 'conflict', 'blocked', 'win-one', 'win-saved', 'win-select', 'win-disabled', 'apply-failed', 'no-print-permission']) {
       await check(browser, mode);
     }
   } finally { await browser.close(); }

@@ -22,18 +22,14 @@ export function PermissionGuard() {
     if (canInitialize && path === '/settings') return <Outlet />;
     return canInitialize
       ? <Navigate to="/settings" replace />
-      : (path === '/forbidden' ? <Outlet /> : <Navigate to="/forbidden" replace />);
+      : <Navigate to="/forbidden" replace />;
   }
 
-  if (status !== 'ready') {
-    return path === '/forbidden' ? <Outlet /> : <Navigate to="/forbidden" replace />;
-  }
+  if (status !== 'ready') return <Navigate to="/forbidden" replace />;
 
-  if (path === '/forbidden') {
-    const fallbackPath = canAccessPage('/')
-      ? '/'
-      : appRoutes.find(route => canAccessPage(route.path))?.path;
-    return fallbackPath ? <Navigate to={fallbackPath} replace /> : <Outlet />;
+  if (path === '/' && !canAccessPage('/')) {
+    const firstPage = appRoutes.find(route => canAccessPage(route.path));
+    return <Navigate to={firstPage?.path ?? '/forbidden'} replace state={location.state} />;
   }
 
   if (!canAccessPage(path)) {

@@ -1075,8 +1075,8 @@ export function Invoices() {
                   </div>
                 )}
 
-                {/* 租赁服务费 - 手动输入金额 */}
-                {addForm.entryMode !== 'linkedOrders' && addForm.invoiceCategory === '租赁服务费' && (
+                {/* 手工开票的非手机类目直接填写金额 */}
+                {addForm.entryMode !== 'linkedOrders' && addForm.invoiceCategory && addForm.invoiceCategory !== '二手手机' && (
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">开票金额 <span className="text-red-500">*</span></label>
                     <Input type="number" placeholder="请输入开票金额" value={addForm.invoiceAmount ? String(addForm.invoiceAmount) : ''}
@@ -1518,8 +1518,8 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
             </div>
           )}
 
-          {/* 租赁服务费 - 手动输入金额 */}
-          {form.entryMode !== 'linkedOrders' && form.invoiceCategory === '租赁服务费' && (
+          {/* 手工开票的非手机类目直接填写金额 */}
+          {form.entryMode !== 'linkedOrders' && form.invoiceCategory !== '二手手机' && (
             <div>
               <label className="block text-xs text-gray-500 mb-1">开票金额</label>
               <Input type="number" placeholder="开票金额" value={form.invoiceAmount ? String(form.invoiceAmount) : ''}
@@ -1527,14 +1527,6 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
             </div>
           )}
 
-          {/* 未选择类目 - 显示金额输入 */}
-          {form.entryMode !== 'linkedOrders' && !form.invoiceCategory && (
-            <div>
-              <label className="block text-xs text-gray-500 mb-1">开票金额</label>
-              <Input type="number" placeholder="开票金额" value={form.invoiceAmount ? String(form.invoiceAmount) : ''}
-                onChange={val => onChange(prev => ({ ...prev, invoiceAmount: Number(val) }))} />
-            </div>
-          )}
         </div>
       </div>
 

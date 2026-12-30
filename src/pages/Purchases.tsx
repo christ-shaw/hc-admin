@@ -601,7 +601,7 @@ export function Purchases() {
         <div className="max-h-[65dvh] max-w-full overflow-auto">
           <div className="min-w-[1010px] tabular-nums">
             <div className="purchase-row sticky top-0 z-10 border-b bg-slate-50 font-medium">
-              {['采购单号 / 日期', '属性', '型号 / 品牌 · 规格', '数量', '采购单价', '采购总价', '供货商 / 责任人', '付款状态', '操作'].map(label => (
+              {['采购单号 / 日期', '属性', '型号 / 品牌 · 规格', '应付数量', '采购单价', '应付金额', '供货商 / 责任人', '付款状态', '操作'].map(label => (
                 <div key={label}>{label}</div>
               ))}
             </div>
@@ -616,9 +616,15 @@ export function Purchases() {
                   </span>
                 </div>
                 <div>{record.model}<small>{record.brand} · {record.specification}</small></div>
-                <div>{record.quantity}</div>
+                <div>
+                  {record.payableQuantity ?? record.quantity} 台
+                  {!!record.returnedQuantity && <small>原 {record.quantity} · 退 {record.returnedQuantity}</small>}
+                </div>
                 <div>{formatMoney(record.unitPrice)}</div>
-                <div className="font-semibold">{formatMoney(record.quantity * record.unitPrice)}</div>
+                <div>
+                  <strong className="font-semibold">{formatMoney(record.payableAmount ?? record.quantity * record.unitPrice)}</strong>
+                  {!!record.returnedQuantity && <small>原 {formatMoney(record.totalAmount ?? record.quantity * record.unitPrice)}</small>}
+                </div>
                 <div>{record.supplier}<small>{record.owner}</small></div>
                 <div>
                   <span className={`rounded-full px-2 py-1 text-[11.5px] ${record.paymentStatus === 'paid' ? 'bg-[#E8F8F2] text-[#168267]' : record.paymentStatus === 'no_payment' ? 'bg-[#F0F1F3] text-[#6B7280]' : 'bg-[#FFF3E0] text-[#B56700]'}`}>

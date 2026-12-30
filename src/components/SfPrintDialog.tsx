@@ -80,6 +80,11 @@ function getOrderLabel(record: SfExpressWorkbenchRow) {
   return record.order.onlineOrderNumber || `序号 ${record.order.serialNumber || '-'}`;
 }
 
+export function hasPrintHistory(row: SfExpressWorkbenchRow) {
+  const shipment = row.currentSfOrder;
+  return !!shipment && (shipment.printCount > 0 || !!shipment.lastPrintTime);
+}
+
 export function SfPrintDialog({
   record,
   autoStartSingle = false,
@@ -109,6 +114,20 @@ export function SfPrintDialog({
   const [batchPrintingOrderId, setBatchPrintingOrderId] = useState('');
   const [batchResults, setBatchResults] = useState<BatchPrintResult[]>([]);
   const autoStartedKeyRef = useRef('');
+  // 多次补打时，后一次失败不能抹掉前一次的成功记录。
+  const [printedInBatch, setPrintedInBatch] = useState<Set<string>>(() => new Set());
+  const reprints = records.filter(row => hasPrintHistory(row) || printedInBatch.has(row.order._id));
+  const updateBatchProgress = (results: BatchPrintResult[]) => {
+    const last = results[results.length - 1];
+    if (last.success) setPrintedInBatch(prev => new Set(prev).add(last.sourceOrderId));
+    setBatchProgress(results.length);
+    setBatchResults([...results]);
+  };
+  const confirmPrint = () => {
+    if (!reprints.length) return true;
+    const labels = reprints.map(row => row.currentSfOrder?.waybillNo || getOrderLabel(row));
+    return window.confirm(`本次 ${records.length} 张面单中有 ${labels.length} 张已有打印记录：${labels.join('、')}。请先核对已出面单，确认继续补打吗？`);
+  };
 
   const pluginUsable = platform === 'windows'
     && bootstrap?.pluginPrintEnabled === true
@@ -159,6 +178,7 @@ export function SfPrintDialog({
     setBatchProgress(0);
     setBatchPrintingOrderId('');
     setBatchResults([]);
+    setPrintedInBatch(new Set());
 
     if (platform !== 'windows') return;
     setInitializing(true);
@@ -270,6 +290,7 @@ export function SfPrintDialog({
 
   const handlePluginOperation = async (operation: 'print' | 'preview') => {
     if (!primaryRecord || !pluginUsable || working) return;
+    if (operation === 'print' && !confirmPrint()) return;
     autoStartedKeyRef.current = recordsKey;
     setWorking(operation);
     try {
@@ -297,7 +318,7 @@ export function SfPrintDialog({
   };
 
   const handlePdf = async () => {
-    if (!primaryRecord || working) return;
+    if (!primaryRecord || working || !confirmPrint()) return;
     autoStartedKeyRef.current = recordsKey;
     setWorking('pdf');
     try {
@@ -309,7 +330,7 @@ export function SfPrintDialog({
   };
 
   const handleBatchPdf = async (preparedWindows?: Array<Window | null>) => {
-    if (!isBatch || working) return;
+    if (!isBatch || working || !confirmPrint()) return;
 
     // 必须在用户点击事件中一次性创建窗口，避免逐条异步生成时被浏览器拦截弹窗。
     const printWindows: Window[] = [];
@@ -345,8 +366,7 @@ export function SfPrintDialog({
           ...(succeeded ? { successLabel: '已打开' } : {}),
           ...(!succeeded ? { errMsg: '面单生成失败' } : {}),
         });
-        setBatchProgress(index + 1);
-        setBatchResults([...results]);
+        updateBatchProgress(results);
       }
 
       setBatchPrintingOrderId('');
@@ -365,7 +385,7 @@ export function SfPrintDialog({
   };
 
   const handleBatchPluginPrint = async () => {
-    if (!isBatch || !pluginUsable || !printerName || working) return;
+    if (!isBatch || !pluginUsable || !printerName || working || !confirmPrint()) return;
     setWorking('batch');
     setBatchProgress(0);
     setBatchPrintingOrderId('');
@@ -399,8 +419,7 @@ export function SfPrintDialog({
             errMsg: error instanceof Error ? error.message : String(error),
           });
         } finally {
-          setBatchProgress(index + 1);
-          setBatchResults([...results]);
+          updateBatchProgress(results);
         }
       }
 
@@ -420,7 +439,7 @@ export function SfPrintDialog({
   };
 
   useEffect(() => {
-    if (!autoStartSingle || isBatch || !primaryRecord || working || initializing || !pluginUsable) return;
+    if (reprints.length || !autoStartSingle || isBatch || !primaryRecord || working || initializing || !pluginUsable) return;
     if (autoStartedKeyRef.current === recordsKey) return;
     // 自动打印只在首次检测完成时触发。后续选打印机或刷新由操作人确认。
     autoStartedKeyRef.current = recordsKey;
@@ -428,7 +447,7 @@ export function SfPrintDialog({
   }, [autoStartSingle, isBatch, primaryRecord, recordsKey, working, initializing, pluginUsable, printerName]);
 
   useEffect(() => {
-    if (!isBatch || !autoStartBatch || working || batchResults.length > 0) return;
+    if (reprints.length || !isBatch || !autoStartBatch || working || batchResults.length > 0) return;
     if (autoStartedKeyRef.current === recordsKey) return;
 
     if (platform === 'windows') {
@@ -470,6 +489,13 @@ export function SfPrintDialog({
     >
       {primaryRecord && (
         <div className="space-y-4 text-sm">
+          {reprints.length > 0 && (
+            <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+              {isBatch ? `${reprints.length} 张面单已有打印记录` :
+                `该运单已有打印记录${primaryRecord.currentSfOrder?.printCount ? '（' + primaryRecord.currentSfOrder.printCount + ' 次）' : ''}`}
+              ，请核对后再补打，避免重复贴单。
+            </div>
+          )}
           {isBatch ? (
             <>
               <div className="flex items-center justify-between gap-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-blue-800">
@@ -571,7 +597,7 @@ export function SfPrintDialog({
                   disabled={!!working}
                   onClick={handlePdf}
                 >
-                  免插件打印
+                  {reprints.length ? '免插件补打' : '免插件打印'}
                 </Button>
               </div>
             </>
@@ -650,7 +676,7 @@ export function SfPrintDialog({
                       disabled={!pluginUsable || !printerName || !!working}
                       onClick={() => handlePluginOperation('print')}
                     >
-                      直接打印
+                      {reprints.length ? '确认补打' : '直接打印'}
                     </Button>
                     <Button
                       variant="outline"

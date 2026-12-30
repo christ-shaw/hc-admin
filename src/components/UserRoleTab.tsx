@@ -190,6 +190,8 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
   const [assignDialogVisible, setAssignDialogVisible] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserRoleRecord | null>(null);
   const [selectedRoleId, setSelectedRoleId] = useState('');
+  const [rolesLoading, setRolesLoading] = useState(false);
+  const [rolesError, setRolesError] = useState('');
   const [assigning, setAssigning] = useState(false);
 
   const loadUsers = async () => {
@@ -211,19 +213,26 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
   };
 
   const loadRoles = async () => {
+    if (rolesLoading) return;
+    setRolesLoading(true);
+    setRoles([]);
+    setRolesError('');
     try {
-      const result = await callFunction<ManageRolesResult>('manageRoles', {
-        data: { action: 'list' },
+      const result = await callFunction<ManageRolesResult>('manageUserRoles', {
+        data: { action: 'roleOptions' },
       });
-      if (result.success) setRoles(result.data || []);
-    } catch {
-      // 角色下拉为空时再提示
+      if (!result.success || !Array.isArray(result.data)) throw new Error(result.errMsg || '获取角色列表失败');
+      setRoles(result.data);
+      if (!result.data.length) setRolesError('暂无可分配的角色，请联系角色管理员');
+    } catch (error) {
+      setRolesError(error instanceof Error ? error.message : '获取角色列表失败');
+    } finally {
+      setRolesLoading(false);
     }
   };
 
   useEffect(() => {
     loadUsers();
-    loadRoles();
   }, []);
 
   // ===== 用户镜像增删改 =====
@@ -315,7 +324,6 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
       if (result.success) {
         MessagePlugin.success(`迁移完成：新增 ${result.createdUsers || 0} 个用户，分配 ${result.assignedRoles || 0} 个角色`);
         loadUsers();
-        loadRoles();
         onChanged?.();
       } else {
         MessagePlugin.error(result.errMsg || '迁移旧白名单失败');
@@ -329,14 +337,16 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
 
   // ===== 角色分配 =====
   const openAssign = (user: UserRoleRecord) => {
+    void loadRoles();
     setSelectedUser(user);
     setSelectedRoleId(user.roleId || '');
     setAssignDialogVisible(true);
   };
 
+  const validRole = roles.some(role => role._id === selectedRoleId);
   const handleAssign = async () => {
-    if (!selectedUser) return;
-    if (!selectedRoleId) {
+    if (!selectedUser || assigning || rolesLoading) return;
+    if (!validRole) {
       MessagePlugin.warning('请选择角色');
       return;
     }
@@ -512,9 +522,9 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
       <Dialog
         header="分配用户角色"
         visible={assignDialogVisible}
-        onClose={() => setAssignDialogVisible(false)}
+        onClose={() => { if (!assigning) setAssignDialogVisible(false); }}
         onConfirm={handleAssign}
-        confirmBtn={{ content: '保存', loading: assigning }}
+        confirmBtn={{ tag: 'button', content: '保存', loading: assigning, disabled: rolesLoading || !validRole }}
         width="460px"
       >
         <div className="space-y-4">
@@ -525,11 +535,16 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
           <div>
             <label className="block text-sm text-gray-600 mb-1">角色</label>
             <Select
-              value={selectedRoleId || undefined}
+              disabled={rolesLoading || assigning || !!rolesError}
+              loading={rolesLoading}
+              value={validRole ? selectedRoleId : undefined}
               onChange={val => setSelectedRoleId(val as string)}
               options={roleOptions}
-              placeholder="请选择角色"
+              placeholder={rolesLoading ? '正在加载角色…' : '请选择角色'}
             />
+            {rolesError && <p role="alert" className="mt-2 text-sm text-red-700">
+              {rolesError} <button type="button" className="underline" onClick={loadRoles}>重试</button>
+            </p>}
           </div>
         </div>
       </Dialog>

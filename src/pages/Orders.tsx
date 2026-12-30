@@ -10,6 +10,7 @@ import { DataTableCard, FilterCard } from '../components/ui/TableCards';
 import { WizardLayout, FieldError, type FieldIssue } from '../components/orders/WizardLayout';
 import { CopyableText } from '../components/ui/CopyableText';
 import { groupedColumns, useOrderView, OrderSplit } from '../components/orders/OrderWorkspace';
+import { getImportOutcome, type ImportOutcome } from '../utils/orderImportResult';
 import { useOrders } from '../hooks/useOrders';
 import { usePhoneModels } from '../hooks/usePhoneModels';
 import { formatDate, getTotalQuantity } from '../utils/format';
@@ -867,6 +868,7 @@ export function Orders() {
   const [copyingIntroductionAttachmentId, setCopyingIntroductionAttachmentId] = useState('');
   const introductionAttachmentRequestRef = useRef(0);
   const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportOutcome | null>(null);
   const [importPreviewVisible, setImportPreviewVisible] = useState(false);
   const [importPreviewData, setImportPreviewData] = useState<OrderRecord[]>([]);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
@@ -1100,6 +1102,7 @@ export function Orders() {
         MessagePlugin.warning('未在文件中找到订单数据');
         return;
       }
+      setImportResult(null);
       setImportPreviewData(records);
       setImportPreviewVisible(true);
     } catch (err) {
@@ -1109,20 +1112,29 @@ export function Orders() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const closeImport = () => {
+    setImportPreviewVisible(false);
+    setImportPreviewData([]);
+    setImportResult(null);
+  };
+
   const handleImportConfirm = async () => {
-    if (!mayCreate || importing) return;
+    if (!mayCreate || importing || importResult?.status === 'unconfirmed' || !importPreviewData.length) return;
     setImporting(true);
     try {
       const result = await orders.importOrders(importPreviewData);
-      if (result.success) {
-        MessagePlugin.success(`成功导入 ${importPreviewData.length} 条订单`);
-        setImportPreviewVisible(false);
-        setImportPreviewData([]);
-      } else {
-        MessagePlugin.error('导入失败: ' + (result.errMsg || '未知错误'));
+      const outcome = getImportOutcome(importPreviewData, result);
+      if (outcome.status === 'complete') {
+        MessagePlugin.success(`成功导入 ${outcome.saved} 条订单`);
+        closeImport();
+        return;
       }
-    } catch (err) {
-      MessagePlugin.error('导入异常: ' + String(err));
+      setImportResult(outcome);
+      if (outcome.status === 'partial') {
+        setImportPreviewData(outcome.failures.map(item => item.order));
+      }
+    } catch {
+      setImportResult({ status: 'unconfirmed', message: '导入结果异常' });
     } finally {
       setImporting(false);
     }
@@ -1995,7 +2007,7 @@ export function Orders() {
   const handleConfirmAfterSaleInboundRecord = useCallback(async (record: InboundRecord) => {
     if (!afterSaleInboundTarget || afterSaleInboundUpdatingId) return;
     if (!record.trackingNumber) {
-      MessagePlugin.warning('该入库记录没有快递单号，无法写入客服备注');
+      MessagePlugin.warning('该入库记录没有快递单号，无法确认回库');
       return;
     }
     if (!window.confirm(`确认使用快递单号「${record.trackingNumber}」将此订单标记为已入库吗？`)) return;
@@ -2005,7 +2017,6 @@ export function Orders() {
       const success = await orders.updateOrder(afterSaleInboundTarget._id, {
         returnStatus: 'returned',
         returnTrackingNumbers: record.trackingNumber,
-        customerRemark: record.trackingNumber,
       });
 
       if (success) {
@@ -3019,43 +3030,66 @@ export function Orders() {
 
       {/* 导入预览弹窗 */}
       <Dialog
-        header={`确认导入 (${importPreviewData.length} 条订单)`}
+        header={importResult ? '订单导入结果' : `确认导入 (${importPreviewData.length} 条订单)`}
         visible={importPreviewVisible}
-        onClose={() => { setImportPreviewVisible(false); setImportPreviewData([]); }}
+        onClose={() => { if (!importing) closeImport(); }}
+        closeOnOverlayClick={false}
+        closeOnEscKeydown={!importing}
         width="800px"
         footer={
           <div className="flex justify-end gap-2">
-            <Button onClick={() => { setImportPreviewVisible(false); setImportPreviewData([]); }}>取消</Button>
-            <Button theme="primary" loading={importing} onClick={handleImportConfirm}>确认导入</Button>
+            <Button variant="outline" disabled={importing} onClick={closeImport}>{importResult ? '关闭' : '取消'}</Button>
+            {importResult?.status !== 'unconfirmed' && (
+              <Button theme="primary" loading={importing} onClick={handleImportConfirm}>
+                {importResult ? `仅重试失败的 ${importPreviewData.length} 条` : '确认导入'}
+              </Button>
+            )}
           </div>
         }
       >
-        <div className="max-h-96 overflow-auto">
-          <Table
-            data={importPreviewData.slice(0, 50)}
-            columns={[
-              { colKey: 'serialNumber', title: '序号', width: 60 },
-              { colKey: 'date', title: '日期', width: 100 },
-              { colKey: 'orderType', title: '订单类型', width: 90 },
-              { colKey: 'salesChannel', title: '销售渠道', width: 90 },
-              { colKey: 'customerName', title: '客户', width: 100 },
-              {
-                colKey: 'productName', title: '货品名称', width: 120,
-                cell: ({ row }: { row: OrderRecord }) => getOrderProducts(row).map(p => p.productName).filter(Boolean).join('、') || '-',
-              },
-              { colKey: 'quantity', title: '数量', width: 60, cell: ({ row }: { row: OrderRecord }) => getOrderTotalQuantity(row) || '-' },
-              { colKey: 'amount', title: '金额', width: 116, align: 'right' as const, cell: ({ row }: { row: OrderRecord }) => displayOrderAmount(row) },
-              { colKey: 'status', title: '状态', width: 80 },
-            ]}
-            rowKey="_id"
-            tableLayout="fixed"
-            size="small"
-            stripe
-          />
-          {importPreviewData.length > 50 && (
-            <p className="text-center text-muted text-xs py-2">仅显示前 50 条，共 {importPreviewData.length} 条</p>
+        {importResult?.status === 'partial' ? (
+          <div role="alert">
+            <p className="mb-3 font-medium">本次成功 {importResult.saved} 条，失败 {importResult.failures.length} 条。以下订单未保存。</p>
+            <ol className="max-h-80 divide-y overflow-y-auto">
+              {importResult.failures.map(({ order, reason }) => (
+                <li key={order._id} className="break-all py-2">
+                  <p>序号 {order.serialNumber || '—'} · {order.customerName || '未填客户'} · {order.onlineOrderNumber || order.date}</p>
+                  <p className="text-sm text-red-700">{reason}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : <>
+          {importResult?.status === 'unconfirmed' && (
+            <p role="alert" className="mb-3 text-red-700">{importResult.message}。请先核对订单列表，避免重复导入。</p>
           )}
-        </div>
+          <div className="max-h-96 overflow-auto">
+            <Table
+              data={importPreviewData.slice(0, 50)}
+              columns={[
+                { colKey: 'serialNumber', title: '序号', width: 60 },
+                { colKey: 'date', title: '日期', width: 100 },
+                { colKey: 'orderType', title: '订单类型', width: 90 },
+                { colKey: 'salesChannel', title: '销售渠道', width: 90 },
+                { colKey: 'customerName', title: '客户', width: 100 },
+                {
+                  colKey: 'productName', title: '货品名称', width: 120,
+                  cell: ({ row }: { row: OrderRecord }) => getOrderProducts(row).map(p => p.productName).filter(Boolean).join('、') || '-',
+                },
+                { colKey: 'quantity', title: '数量', width: 60, cell: ({ row }: { row: OrderRecord }) => getOrderTotalQuantity(row) || '-' },
+                { colKey: 'amount', title: '金额', width: 116, align: 'right' as const, cell: ({ row }: { row: OrderRecord }) => displayOrderAmount(row) },
+                { colKey: 'status', title: '状态', width: 80 },
+              ]}
+              rowKey="_id"
+              tableLayout="fixed"
+              size="small"
+              stripe
+            />
+            {importPreviewData.length > 50 && (
+              <p className="text-center text-muted text-xs py-2">仅显示前 50 条，共 {importPreviewData.length} 条</p>
+            )}
+          </div>
+        </>}
       </Dialog>
 
       {/* 新增订单弹窗 — 6 步向导 */}

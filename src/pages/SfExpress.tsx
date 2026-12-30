@@ -18,7 +18,7 @@ import { useDictionaries, DICT_CODES } from '../contexts/DictionaryContext';
 import { getOrderProducts } from '../utils/orderProducts';
 import { getBrandLabel, getProductLabel } from '../data/dict';
 import { usePermission } from '../hooks/usePermission';
-import { SfPrintDialog } from '../components/SfPrintDialog';
+import { SfPrintDialog, hasPrintHistory } from '../components/SfPrintDialog';
 import { useTabWorkspace } from '../contexts/TabWorkspaceContext';
 import { detectSfPrintPlatform } from '../utils/sfPrintPlugin';
 import { SfAppendOrdersDialog } from '../components/SfAppendOrdersDialog';
@@ -191,12 +191,12 @@ function canBatchPrint(row: SfExpressWorkbenchRow) {
 }
 
 function createAppliedPrintRow(row: TableRow, result: SfActionResult): TableRow | null {
-  if (!result.success || !result.sfExpressOrderId || !result.waybillNo) return null;
+  if (!result.success || result.outboundSync?.action === 'conflict' || !result.sfExpressOrderId || !result.waybillNo) return null;
   return {
     ...row,
     sfStatus: 'applied',
     currentSfOrder: {
-      ...(row.currentSfOrder || {}),
+      ...(row.currentSfOrder?._id === result.sfExpressOrderId ? row.currentSfOrder : {}),
       _id: result.sfExpressOrderId,
       sourceOrderId: row.order._id,
       sfOrderId: result.sfOrderId || '',
@@ -486,11 +486,17 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       const printRow = createAppliedPrintRow(primary, result);
       setMergeTargets([]);
       setSelectedRows({});
-      MessagePlugin.success(`已合并为一张顺丰面单：${result.waybillNo}`);
-      if (printRow) {
-        setBatchPrintTargets([printRow]);
-        setBatchPrintAutoStart(true);
+      if (!printRow) {
+        preparedPdfWindowsRef.current[primary.order._id]?.close();
+        preparedPdfWindowsRef.current = {};
+        MessagePlugin.warning(result.outboundSync?.action === 'conflict'
+          ? `合并运单 ${result.waybillNo} 与出库单号冲突，已暂停打印，请人工核对`
+          : '合并出单返回信息不完整，请核对后再打印');
+        return;
       }
+      MessagePlugin.success(`已合并为一张顺丰面单：${result.waybillNo}`);
+      setBatchPrintTargets([printRow]);
+      setBatchPrintAutoStart(true);
     } catch (error) {
       Object.values(preparedPdfWindowsRef.current).forEach(opened => opened.close());
       preparedPdfWindowsRef.current = {};
@@ -546,6 +552,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       } else if (!printRow) {
         pdfWindow?.close();
         MessagePlugin.warning('顺丰下单成功，返回的打印信息不完整，请查询原单后补打');
+      } else if (hasPrintHistory(printRow)) {
+        pdfWindow?.close();
+        setPrintTarget(printRow);
       } else if (SF_PRINT_PLATFORM === 'windows') {
         setAutoPrintSingle(true);
         setPrintTarget(printRow);
@@ -614,7 +623,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   const handleBatchApply = async () => {
-    if (!batchApplyTargets.length || batchApplying) return;
+    if (!batchApplyTargets.length || batchApplying || batchApplyResults.length) return;
     const pendingPrintTargets = [...batchExistingPrintTargets, ...batchApplyTargets];
     if (!preparePdfWindows(pendingPrintTargets)) return;
     setBatchApplying(true);
@@ -668,20 +677,21 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       });
       setSelectedRows({});
 
-      if (failed.length > 0) {
-        MessagePlugin.warning(`批量申请完成：成功 ${succeeded.length} 条，失败 ${failed.length} 条`);
-      } else if (conflicts.length > 0) {
-        MessagePlugin.warning(`已生成 ${succeeded.length} 个运单，其中 ${conflicts.length} 条出库单号存在冲突`);
+      const skipped = results.length - newlyPrintableRows.length;
+      if (skipped > 0) {
+        MessagePlugin.warning(`跳过打印 ${skipped} 条，其中单号冲突 ${conflicts.length} 条、申请失败 ${failed.length} 条，请核对批量结果`);
       } else {
         MessagePlugin.success(`已成功生成 ${succeeded.length} 个顺丰运单号`);
       }
       await reloadCurrentPage();
       if (printTargets.length > 0) {
-        setBatchApplyVisible(false);
-        setBatchApplyTargets([]);
-        setBatchExistingPrintTargets([]);
-        setBatchApplyProgress(0);
-        setBatchApplyResults([]);
+        // 混合批次先打印安全项，关闭打印窗口后仍能逐条查看未打印的原因。
+        if (!skipped) {
+          setBatchApplyVisible(false);
+          setBatchApplyTargets([]);
+          setBatchExistingPrintTargets([]);
+          setBatchApplyResults([]);
+        }
         setBatchPrintAutoStart(true);
         setBatchPrintTargets(printTargets);
       }
@@ -971,7 +981,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
                 title={!canPrintWaybill ? '当前角色没有顺丰面单打印权限' : ''}
                 onClick={() => setPrintTarget(row)}
               >
-                打印
+                {hasPrintHistory(row) ? '补打' : '打印'}
               </Button>
             )}
             {canOpenMasterOrder && row.currentSfOrder && (
@@ -1150,7 +1160,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
 
       <Dialog
         header={batchApplyResults.length > 0 ? '批量生成结果' : '确认批量生成并打印'}
-        visible={batchApplyVisible}
+        visible={batchApplyVisible && !batchPrintTargets.length}
         width="760px"
         onClose={closeBatchApply}
         onConfirm={batchApplyResults.length > 0 ? closeBatchApply : handleBatchApply}
@@ -1167,8 +1177,8 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         <div className="space-y-4 text-sm">
           <div className={`rounded-lg border px-3 py-2 ${sfEnv === 'production' ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
             本次新申请使用 {sfProfile === 'huichuan' ? '汇川' : '鸿城'} / <strong>{sfEnv === 'production' ? '生产环境（将生成真实运单）' : '沙箱测试环境'}</strong>
-            为 {batchApplyTargets.length} 条订单申请单号，随后连续打印共 {batchApplyTargets.length + batchExistingPrintTargets.length} 张面单。
-            系统将按勾选顺序逐条处理，生成失败的订单会跳过打印。
+            为 {batchApplyTargets.length} 条订单申请单号，预计打印 {batchApplyTargets.length + batchExistingPrintTargets.length} 张面单。
+            系统将按勾选顺序逐条处理，生成失败、单号冲突或信息不全的订单会跳过打印。
           </div>
           {batchApplying && (
             <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-3 text-blue-700">
@@ -1222,7 +1232,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
                     )}
                     {result?.outboundSync?.action === 'conflict' && (
                       <div className="mt-1 text-xs text-amber-600">
-                        待出库记录已有单号 {result.outboundSync.existingTrackingNumber || '-'}，请人工核对
+                        已暂停打印，待出库记录已有单号 {result.outboundSync.existingTrackingNumber || '-'}，请人工核对
                       </div>
                     )}
                   </div>
@@ -1234,9 +1244,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
                     </Tag>
                   ) : result ? (
                     <div className="shrink-0 text-right">
-                      <Tag theme={result.success ? 'success' : 'danger'} variant="light">
-                        {result.success ? '成功' : '失败'}
-                      </Tag>
+                      {!result.success ? <Tag theme="danger" variant="light">申请失败</Tag>
+                        : !createAppliedPrintRow(row, result) ? <Tag theme="warning" variant="light">跳过打印</Tag>
+                        : <Tag theme="success" variant="light">已生成</Tag>}
                       {result.success && <div className="mt-1 text-xs text-gray-600">{result.waybillNo || '-'}</div>}
                     </div>
                   ) : (

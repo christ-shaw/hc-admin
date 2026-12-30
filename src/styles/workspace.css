@@ -695,7 +695,7 @@
 .hc-page .order-filter-date-input { padding-inline: 6px; }
 .purchase-row {
   display: grid;
-  grid-template-columns: 1.2fr 68px 1.5fr 54px 1fr 1fr 1.2fr 88px 258px;
+  grid-template-columns: 1.2fr 68px 1.35fr 94px 1fr minmax(106px, 1.1fr) 1.1fr 88px 258px;
   font-size: 13px;
   align-items: stretch;
 }

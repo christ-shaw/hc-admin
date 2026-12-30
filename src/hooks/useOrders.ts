@@ -22,9 +22,11 @@ function validatePage(result: QueryResult, cursor?: string | null) {
   return result.data;
 }
 
-interface SaveResult {
+export interface SaveResult {
   success: boolean;
   savedCount?: number;
+  failedCount?: number;
+  errors?: Array<{ index: number; error: string }>;
   savedIds?: string[];
   customerArchives?: OrderCustomerArchiveResult[];
   errMsg?: string;

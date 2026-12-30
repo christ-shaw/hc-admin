@@ -553,6 +553,14 @@ exports.main = async (event, context) => {
       return { success: true, data: await listUserRoles() };
     }
 
+    // 角色分配只需要选项，不返回角色权限配置。
+    if (action === 'roleOptions') {
+      const roles = await fetchAll(ROLE_COLLECTION);
+      const data = roles.map(({ _id, name }) => ({ _id, name }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hans-CN'));
+      return { success: true, data };
+    }
+
     if (action === 'directory' || action === 'syncUsers') {
       return await manageDirectory(payload, auth.currentUser, { db, fetchAll });
     }
