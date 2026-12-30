@@ -76,8 +76,39 @@ test('订单长编号和金额在常用屏宽可见，手机筛选可展开',asy
       const id = table.locator('.hc-copy span').filter({hasText:online});
       assert.ok(await id.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && el.offsetHeight<26));
     }
-    if(width===1440) assert.ok(await p.locator('#hc-navigation').evaluate(el=>el.scrollHeight<=el.clientHeight+1));
   }
+});
+
+test('侧栏保留菜单行距，长菜单可独立滚动，展开后当前项可见',async t=>{
+  const p=await screen(t,'orders',()=>undefined);
+  const nav=p.locator('#hc-navigation');
+  for(const [width,height] of [[1440,900],[1366,768]]){
+    await p.setViewportSize({width,height});
+    assert.ok(await nav.evaluate(el=>
+      el.scrollWidth<=el.clientWidth && [...el.querySelectorAll('button')].every(item=>
+        item.offsetHeight>=36 && item.scrollWidth<=item.clientWidth)));
+  }
+  const logo=p.locator('.hc-logo');
+  const before=await logo.boundingBox();
+  const last=nav.getByRole('button').last();
+  await last.scrollIntoViewIfNeeded();
+  assert.ok(await nav.evaluate(el=>el.scrollTop>0));
+  assert.deepEqual(await logo.boundingBox(),before);
+  await last.click();
+  await nav.locator('button:last-child[aria-current="page"]').waitFor();
+  await button(p,'收起侧边栏').click();
+  await button(p,'展开侧边栏').click();
+  await p.waitForFunction(()=>{
+    const nav=document.querySelector('#hc-navigation');
+    const active=nav.querySelector('[aria-current="page"]').getBoundingClientRect();
+    const bounds=nav.getBoundingClientRect();
+    return active.top>=bounds.top && active.bottom<=bounds.bottom+1;
+  });
+  await p.setViewportSize({width:390,height:844});
+  await button(p,'展开侧边栏').click();
+  assert.ok((await last.boundingBox()).height>=42);
+  await p.keyboard.press('Escape');
+  await nav.waitFor({state:'hidden'});
 });
 
 test('公司名称查询后重置不沿用旧条件',async t=>{

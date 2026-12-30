@@ -172,7 +172,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
     activeTabButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activePath]);
+  }, [activePath, slim, permissionStatus]);
 
   const handleLogout = async () => {
     const dirty = tabs.filter(tab => isTabDirty(tab.path)).map(tab => tab.title);
@@ -216,7 +216,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       {/* 侧边栏 */}
       <Aside
         className="hc-rail"
-        width={slim ? '60px' : '184px'}
+        width={slim ? '60px' : '200px'}
       >
         <div className="flex flex-col h-full">
           {/* Logo */}
