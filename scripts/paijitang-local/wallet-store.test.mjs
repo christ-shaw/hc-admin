@@ -34,6 +34,27 @@ const amounts=Object.fromEntries(['总资金','总可用资金','总不可用资
 const balance={capturedAt:'2026-01-10T01:00:00.000Z',amounts};
 const days=['2026-01-09','2026-01-10'].map(day=>({day,totals:{其他调整:0},income:0,expense:0,sellerIncome:0,sellerExpense:0,recharge:0,rechargeFee:0,shipping:0}));
 const packed=gzipSync(JSON.stringify({days,orders:[],unmatched:[],totalClose:1000})).toString('base64');
+test('钱包查看与同步分别授权，采购查询需要明细权限',async()=>{
+  const query={company:'甲',start:'2026-01-09',end:'2026-01-10',model:'手机'};
+  for(const level of ['none','balance','movement']) {
+    for(const sync of [false,true]) {
+      const {call,role}=harness();
+      role.pagePermissions=level==='none'?[]:['/paijitang/'+level];
+      role.actionPermissions=sync?['paijitang:sync']:[];
+      const view=level==='movement'?'movement':'balance';
+      const allowed=level!=='none';
+      assert.equal((await call({view,action:'companies'})).success,allowed);
+      assert.equal((await call({...query,view:'movement',action:'purchases'})).success,level==='movement');
+      assert.equal((await call({...query,view:'balance',action:'purchases'})).success,false);
+      const result=await call({company:'甲',view,action:'sync',balance,packed});
+      assert.equal(result.success,allowed && sync);
+      if(level!=='movement') {
+        assert.equal((await call({company:'甲',view:'movement',action:'sync',balance,packed})).success,false);
+      }
+    }
+  }
+});
+
 test('公司和账期隔离，同一快照重试、旧快照晚到、授权读取',async()=>{
   const {call,role}=harness();
   const save=(company,view,extra={})=>call({company,view,action:'sync',balance,packed,...extra});

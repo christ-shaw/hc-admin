@@ -2,7 +2,7 @@
 // LOCAL_APP_PORT=5434 node --test scripts/phase3-ui.edge.cjs
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { screen: localScreen, button, text, ok } = require('./local-screen.cjs');
+const { screen: localScreen, button, text, ok, role } = require('./local-screen.cjs');
 const fs = require('node:fs');
 // 第三阶段只验收这四档桌面视口，交互用例默认使用 1080p。
 const desktopViewports = [
@@ -139,11 +139,11 @@ test('切换角色组内全选不影响其他模块和全部功能权限',async 
   await button(orders,'订单管理全选').click();
   const count=await orders.getByRole('checkbox').count();
   assert.ok(count>1);
-  assert.equal(await dialog.locator('input:checked').count(),count);
+  assert.equal(await dialog.locator('input[type=checkbox]:checked').count(),count);
   await button(dialog,'入库全选').click();
   await button(orders,'订单管理取消全选').click();
-  assert.equal(await orders.locator('input:checked').count(),0);
-  assert.equal(await dialog.locator('input:checked').count(),4);
+  assert.equal(await orders.locator('input[type=checkbox]:checked').count(),0);
+  assert.equal(await dialog.locator('input[type=checkbox]:checked').count(),4);
   const controlsInView=async()=>{
     for (const control of [dialog.locator('.t-dialog__header'),button(dialog,'保存')]) {
       assert.ok(await control.evaluate(el=>{
@@ -158,8 +158,112 @@ test('切换角色组内全选不影响其他模块和全部功能权限',async 
   await p.setViewportSize(desktopViewports.at(-1));
   await button(dialog,'入库取消全选').click();
   await controlsInView();
-  assert.equal(await dialog.locator('input:checked').count(),0);
+  assert.equal(await dialog.locator('input[type=checkbox]:checked').count(),0);
   await button(dialog,'取消').click();
+});
+
+test('拍机堂钱包单选兼容旧角色，降级、移除与同步设置互不覆盖',async t=>{
+  const balance='/paijitang/balance', movement='/paijitang/movement';
+  const sync='paijitang:sync';
+  const otherPages=['/orders','/legacy'];
+  const otherActions=['orders:read','legacy:read'];
+  const saved=[];
+  let current={_id:'wallet',name:'钱包权限测试',pagePermissions:[balance,...otherPages,movement],
+    actionPermissions:[...otherActions,sync]};
+  const p=await screen(t,'settings',(name,data)=>{
+    if(name!=='manageRoles')return;
+    if(data.action==='list')return list([current]);
+    saved.push(data);
+    current={...current,...data};
+    return ok(current);
+  });
+  const dialog=p.locator('.role-editor-panel:visible');
+  const wallet=dialog.getByRole('group',{name:'拍机堂钱包',exact:true});
+  const radio=name=>wallet.getByRole('radio',{name,exact:true});
+  const none=radio('无权限'), read=radio('仅查看余额'), full=radio('查看余额、交易明细及采购记录');
+  const syncBox=dialog.getByRole('checkbox',{name:'同步拍机堂钱包',exact:true});
+  const open=async(action='编辑')=>{
+    await text(p,'角色管理').first().click();
+    await button(p,action).click();
+    await wallet.waitFor();
+    assert.equal(await wallet.getByRole('radio').count(),3);
+    assert.equal(await wallet.getByRole('button').count(),0);
+    assert.equal(await wallet.locator('input:checked').count(),1);
+  };
+  const save=async(pages,actions,action='update')=>{
+    const before=saved.length;
+    await button(dialog,'保存').click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal(saved.length,before+1);
+    assert.equal(saved.at(-1).action,action);
+    assert.deepEqual(saved.at(-1).pagePermissions,pages);
+    assert.deepEqual(saved.at(-1).actionPermissions,actions);
+  };
+
+  await open();
+  assert.ok(await full.isChecked());
+  assert.ok(await syncBox.isChecked());
+  for(const viewport of desktopViewports){
+    await p.setViewportSize(viewport);
+    await wallet.evaluate(el=>el.scrollIntoView({block:'center'}));
+    assert.ok(await wallet.evaluate(el=>{
+      const panel=el.closest('.t-dialog__body').getBoundingClientRect();
+      const box=el.getBoundingClientRect();
+      return box.top>=panel.top && box.bottom<=panel.bottom && el.scrollWidth<=el.clientWidth;
+    }));
+    await capture(p,'wallet-role-'+viewport.width);
+  }
+  await save([...otherPages,movement],[...otherActions,sync]);
+  await open();
+  await full.press('ArrowUp');
+  assert.ok(await read.isChecked());
+  assert.ok(await syncBox.isChecked());
+  await save([...otherPages,balance],[...otherActions,sync]);
+  await open();
+  assert.ok(await read.isChecked());
+  await none.check();
+  assert.ok(await syncBox.isChecked());
+  await wallet.getByText(/同步暂不生效/).waitFor();
+  await save(otherPages,[...otherActions,sync]);
+  await open();
+  assert.ok(await none.isChecked());
+  await full.check();
+  await syncBox.uncheck();
+  assert.ok(await full.isChecked());
+  await save([...otherPages,movement],otherActions);
+
+  await open('新建角色');
+  assert.ok(await none.isChecked());
+  assert.equal(await syncBox.isChecked(),false);
+  const all=dialog.getByRole('checkbox',{name:'全部权限',exact:true});
+  await all.check();
+  assert.ok(await full.isChecked() && await full.isDisabled());
+  await all.uncheck();
+  assert.ok(await none.isChecked() && await none.isEnabled());
+  await dialog.locator('input[type=text]').first().fill('新建钱包角色');
+  await read.check();
+  await save([balance],[],'create');
+});
+
+test('拍机堂按查看档位显示钱包和采购记录，只有同步权限不能访问钱包',async t=>{
+  for(const [level,canSync] of [['',true],['balance',false],['balance',true],['movement',false],['movement',true]]){
+    const requests=[];
+    const p=await screen(t,'paijitang/movement',(name,data)=>{
+      if(name==='getUserRole')return role(level?['/','/paijitang/'+level]:['/'],canSync?['paijitang:sync']:[]);
+      if(name==='managePaijitangWallet')requests.push(data.view);
+      return fixture(name,data);
+    });
+    if(!level){
+      await p.waitForURL('**/#/forbidden');
+      assert.deepEqual(requests,[]);
+      continue;
+    }
+    const nav=p.locator('#hc-navigation');
+    await button(nav,'钱包余额').waitFor();
+    assert.equal(await button(nav,'采购记录查询').count(),level==='movement'?1:0);
+    assert.equal(await button(p,'同步本浏览器账户').count(),canSync?1:0);
+    assert.deepEqual([...new Set(requests)],[level]);
+  }
 });
 
 test('日志历史晚到结果不覆盖新查询，失败可原地重试',async t=>{

@@ -1,5 +1,5 @@
 import { LoadError } from './ui/LoadError';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Button, Dialog, Input, MessagePlugin, Table, Textarea } from 'tdesign-react';
 import { Edit2, Plus, Trash2 } from 'lucide-react';
 import { callFunction } from '../lib/cloudbase';
@@ -34,8 +34,6 @@ const PAGE_PERMISSION_OPTIONS = [
   { label: '订单管理', value: '/orders' },
   { label: '直接寄件', value: '/direct-shipping' },
   { label: '客户管理', value: '/customers' },
-  { label: '拍机堂钱包 · 查看余额', value: '/paijitang/balance' },
-  { label: '拍机堂钱包 · 查看余额和交易明细', value: '/paijitang/movement' },
   { label: '采购管理', value: '/purchases' },
   { label: '开票管理', value: '/invoices' },
   ...(incomeEnabled ? [{ label: '收入看板', value: '/finance/mobile-income' }] : []),
@@ -44,6 +42,54 @@ const PAGE_PERMISSION_OPTIONS = [
   { label: '公司信息', value: '/companies' },
   { label: '系统设置', value: '/settings' },
 ];
+
+const WALLET_BALANCE = '/paijitang/balance';
+const WALLET_MOVEMENT = '/paijitang/movement';
+const WALLET_LEVELS = [
+  { value: '', label: '无权限' },
+  { value: WALLET_BALANCE, label: '仅查看余额' },
+  { value: WALLET_MOVEMENT, label: '查看余额、交易明细及采购记录' },
+];
+
+// 历史角色可以同时勾选两项，沿用钱包页面优先展示明细的规则。
+function normalizeWalletPages(pages?: string[]) {
+  if (!Array.isArray(pages)) return [];
+  return pages.includes(WALLET_MOVEMENT) ? pages.filter(page => page !== WALLET_BALANCE) : pages;
+}
+
+function WalletPagePermission({ pages, actions, onChange }: {
+  pages: string[];
+  actions: string[];
+  onChange: (pages: string[]) => void;
+}) {
+  const group = useId();
+  const all = actions.includes('*');
+  const selected = all || pages.includes(WALLET_MOVEMENT) ? WALLET_MOVEMENT
+    : pages.includes(WALLET_BALANCE) ? WALLET_BALANCE : '';
+  const select = (level: string) => {
+    const others = pages.filter(page => page !== WALLET_BALANCE && page !== WALLET_MOVEMENT);
+    onChange(level ? [...others, level] : others);
+  };
+
+  return (
+    <fieldset className="permission-group mt-2" disabled={all}>
+      <legend className="sr-only">拍机堂钱包</legend>
+      <strong aria-hidden className="block mb-1 text-sm font-medium">拍机堂钱包</strong>
+      <div className="grid gap-1">
+        {WALLET_LEVELS.map(({ value, label }) => (
+          <label key={value} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-blue-50">
+            <input type="radio" name={group} value={value} checked={selected === value}
+              onChange={() => select(value)} />
+            <span>{label}</span>
+          </label>
+        ))}
+      </div>
+      {all ? <p className="mt-1 text-xs text-muted">“全部权限”已包含钱包查看和同步。</p>
+        : !selected && actions.includes('paijitang:sync') &&
+          <p className="mt-1 text-xs text-muted">未授予查看权限，钱包同步暂不生效。</p>}
+    </fieldset>
+  );
+}
 
 const ACTION_PERMISSION_OPTIONS = [
   { label: '全部权限', value: '*' },
@@ -221,7 +267,7 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
       name: role.name || '',
       code: role.code || '',
       description: role.description || '',
-      pagePermissions: role.pagePermissions || [],
+      pagePermissions: normalizeWalletPages(role.pagePermissions),
       actionPermissions: role.actionPermissions || [],
     });
     setDialogVisible(true);
@@ -292,7 +338,7 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
       colKey: 'pagePermissions',
       title: '页面权限',
       width: 100,
-      cell: ({ row }: { row: RoleRecord }) => row.pagePermissions?.length || 0,
+      cell: ({ row }: { row: RoleRecord }) => normalizeWalletPages(row.pagePermissions).length,
     },
     {
       colKey: 'actionPermissions',
@@ -371,6 +417,11 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
               <PermissionCheckboxList
                 options={PAGE_PERMISSION_OPTIONS}
                 values={form.pagePermissions}
+                onChange={values => setForm(prev => ({ ...prev, pagePermissions: values }))}
+              />
+              <WalletPagePermission
+                pages={form.pagePermissions}
+                actions={form.actionPermissions}
                 onChange={values => setForm(prev => ({ ...prev, pagePermissions: values }))}
               />
             </div>
