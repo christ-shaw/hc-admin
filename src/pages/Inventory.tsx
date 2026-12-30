@@ -1,3 +1,4 @@
+import { useTabDirty } from '../contexts/TabWorkspaceContext';
 import { useMemo, useRef, useState } from 'react';
 import { Table, Button, Dialog, Input, MessagePlugin } from 'tdesign-react';
 import { Upload, RotateCcw, Download, Trash2, FileSpreadsheet, Search } from 'lucide-react';
@@ -16,6 +17,7 @@ export function Inventory() {
   const [activeTab, setActiveTab] = useState<WarehouseTabKey>('semiFinished');
   const [keyword, setKeyword] = useState('');
   const [fileName, setFileName] = useState('');
+  useTabDirty(!!fileName, '库存预览关闭后需重新导入');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const request = useRef(0);

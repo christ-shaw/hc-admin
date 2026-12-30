@@ -23,6 +23,7 @@ function validatePage(result: QueryResult, cursor?: string | null) {
 }
 
 export interface SaveResult {
+  replayed?: boolean;
   success: boolean;
   savedCount?: number;
   failedCount?: number;
@@ -143,9 +144,9 @@ export function useOrders() {
   }, [state.filters]);
 
   /** 批量导入订单 */
-  const importOrders = useCallback(async (orders: OrderRecord[]): Promise<SaveResult> => {
+  const importOrders = useCallback(async (orders: OrderRecord[], draftId?: string): Promise<SaveResult> => {
     try {
-      const result = await callFunction<SaveResult>('saveOrders', { data: { orders } });
+      const result = await callFunction<SaveResult>('saveOrders', { data: { orders, ...(draftId ? { draftId } : {}) } });
       if (result.success) {
         await fetchRecords(null, state.filters);
       }
@@ -157,10 +158,15 @@ export function useOrders() {
   }, [fetchRecords, state.filters]);
 
   /** 更新订单 */
-  const updateOrder = useCallback(async (_id: string, updateData: Partial<OrderRecord>, onError?: (message: string) => void): Promise<boolean> => {
+  const updateOrder = useCallback(async (_id: string, updateData: Partial<OrderRecord>, onError?: (message: string) => void, original?: OrderRecord): Promise<boolean> => {
     try {
       const result = await callFunction<{ success: boolean; data?: Partial<OrderRecord>; errMsg?: string }>('updateOrder', {
-        data: { _id, updateData },
+        data: { _id, updateData, ...(original && { expectedShipment: {
+          status: original.status, needsOutbound: original.needsOutbound, trackingNumber: original.trackingNumber,
+          outboundRecordId: original.outboundRecordId, linkedOutboundId: original.linkedOutboundId,
+          sfExpressOrderRecordId: original.sfExpressOrderRecordId, shippingFee: original.shippingFee,
+          consignee: original.consignee, consigneePhone: original.consigneePhone, consigneeAddress: original.consigneeAddress,
+        } }) },
       });
       if (result.success) {
         const savedData = { ...updateData, ...result.data };

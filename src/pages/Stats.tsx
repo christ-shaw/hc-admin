@@ -60,14 +60,16 @@ export function RentalTrends() {
 export function ModelStats() {
   const { loading, fetchModelStats, modelStats } = useStats();
   const [failed, setFailed] = useState(false);
-  const [resultDate, setResultDate] = useState('');
+  const [summary, setSummary] = useState<Awaited<ReturnType<typeof fetchModelStats>>>(null);
+  const resultDate = summary?.date;
   const [statsDate, setStatsDate] = useState('');
 
   const handleModelStats = async () => {
-    if (!statsDate) return;
+    if (!statsDate || loading) return;
+    setFailed(false);
     const result = await fetchModelStats(statsDate);
     setFailed(!result);
-    if (result) setResultDate(result.date);
+    if (result) setSummary(result);
   };
 
   const modelColumns = [
@@ -105,20 +107,20 @@ export function ModelStats() {
         <div className="flex justify-center py-8"><Loading /></div>
       ) : modelStats && modelStats.length > 0 ? (
         <Table data={modelStats} columns={modelColumns} rowKey="model" stripe hover />
-      ) : (
+      ) : failed ? null : (
         <p className="text-center text-slate-500 py-8">{resultDate ? '当日无记录' : '请选择日期查询'}</p>
       )}
 
       {/* 订单数统计 */}
-      {modelStats && modelStats.length > 0 && (
+      {!loading && summary && (
         <div className="mt-6 grid grid-cols-2 gap-4">
           <div className="bg-success/5 rounded-xl p-4 text-center">
             <p className="text-sm text-gray-500">入库订单数</p>
-            <p className="text-2xl font-bold text-success mt-1">{modelStats.reduce((sum, item) => sum + item.inboundOrders, 0)}</p>
+            <p className="text-2xl font-bold text-success mt-1">{summary.totalInboundOrders}</p>
           </div>
           <div className="bg-danger/5 rounded-xl p-4 text-center">
             <p className="text-sm text-gray-500">出库订单数</p>
-            <p className="text-2xl font-bold text-danger mt-1">{modelStats.reduce((sum, item) => sum + item.outboundOrders, 0)}</p>
+            <p className="text-2xl font-bold text-danger mt-1">{summary.totalOutboundOrders}</p>
           </div>
         </div>
       )}

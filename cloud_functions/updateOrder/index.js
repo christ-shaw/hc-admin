@@ -36,7 +36,7 @@ async function getDocument(transaction, collectionName, id) {
 }
 
 exports.main = async (event, context) => {
-  const { _id, updateData } = event.data || {};
+  const { _id, updateData, expectedShipment } = event.data || {};
 
   if (!_id) {
     return {
@@ -62,7 +62,7 @@ exports.main = async (event, context) => {
       delete cleanData[field];
     }
     for (const field of Object.keys(cleanData)) {
-      if (/^(cancell|importBatch|importSource|sourceOrderItemNo|outboundRecordId|linkedOutbound|sfExpressOrderRecordId|sharedWaybill|priorTrackingNumber)/.test(field)) delete cleanData[field];
+      if (/^(creationDigest|cancell|importBatch|importSource|sourceOrderItemNo|outboundRecordId|linkedOutbound|sfExpressOrderRecordId|sharedWaybill|priorTrackingNumber)/.test(field)) delete cleanData[field];
       if (field.startsWith('afterSale')) delete cleanData[field];
       if (field.startsWith('customerLinkExpected.')) delete cleanData[field];
     }
@@ -97,6 +97,19 @@ exports.main = async (event, context) => {
       }
 
       if (existingOrder?.cancellationState && existingOrder.cancellationState !== 'active') throw new Error('订单正在撤销或已撤销');
+      if (expectedShipment) {
+        const fields = ['status', 'needsOutbound', 'trackingNumber', 'outboundRecordId', 'linkedOutboundId',
+          'sfExpressOrderRecordId', 'shippingFee', 'consignee', 'consigneePhone', 'consigneeAddress'];
+        if (fields.some(key => (existingOrder[key] ?? '') !== (expectedShipment[key] ?? ''))) {
+          throw new Error('物流信息已被更新，请刷新订单核对后再编辑');
+        }
+        const linked = existingOrder.outboundRecordId || existingOrder.linkedOutboundId || existingOrder.sfExpressOrderRecordId
+          || existingOrder.trackingNumber || ['shipped', 'returnReceived', 'returnShipped'].includes(existingOrder.status);
+        if (linked && ['status', 'trackingNumber', 'needsOutbound'].some(key =>
+          Object.hasOwn(cleanData, key) && (cleanData[key] ?? '') !== (existingOrder[key] ?? ''))) {
+          throw new Error('订单已关联出库或物流记录，不能直接改动发货状态或运单号');
+        }
+      }
       if (existingOrder.afterSaleReshipCancellationTaskId) {
         const fixed = ['status', 'needsOutbound', 'trackingNumber', 'returnStatus', 'returnTrackingNumbers', 'orderType'];
         if (Object.keys(cleanData).some(key => fixed.includes(key.split('.')[0]) && cleanData[key] !== existingOrder[key])) {

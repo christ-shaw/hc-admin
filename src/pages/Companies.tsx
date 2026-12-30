@@ -4,7 +4,7 @@ import { Table, Button, Input, Dialog, MessagePlugin, Textarea } from 'tdesign-r
 import { ClipboardPaste, Plus, Sparkles } from 'lucide-react';
 import { CompanyTemplate } from '../types';
 import { PageHeader } from '../components/ui/PageHeader';
-import { DataTableCard } from '../components/ui/TableCards';
+import { DataTableCard, FilterCard } from '../components/ui/TableCards';
 import { usePermission } from '../contexts/PermissionContext';
 import { useTabDirty } from '../contexts/TabWorkspaceContext';
 import { useCompanies } from '../hooks/useCompanies';
@@ -23,6 +23,8 @@ const EMPTY_COMPANY: Omit<CompanyTemplate, '_id' | 'createTime'> = {
 
 export function Companies() {
   const companies = useCompanies();
+  const [keyword, setKeyword] = useState('');
+  const search = () => { if (!companies.loading) void companies.fetchRecords(null, keyword.trim()); };
   const mayWrite = usePermission().can('companies:write');
 
   const [addVisible, setAddVisible] = useState(false);
@@ -257,6 +259,16 @@ export function Companies() {
           </Button>
         </>}
       </PageHeader>
+      <FilterCard onSearch={search}>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 max-w-sm flex-1">
+            <Input clearable placeholder="搜索公司名称" value={keyword} onChange={setKeyword} />
+          </div>
+          <Button loading={companies.loading} onClick={search}>查询</Button>
+          <Button variant="outline" onClick={() => { setKeyword(''); void companies.fetchRecords(null, ''); }}>重置</Button>
+          {keyword.trim() !== companies.appliedName && !companies.loading && <small>条件已修改，查询后生效</small>}
+        </div>
+      </FilterCard>
       {companies.failed && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
         {companies.failed.message} {companies.loaded && `仍显示上次结果，第 ${companies.currentPage} 页，共 ${companies.totalRecords} 条`}
         <Button className="ml-3" variant="outline" loading={companies.loading} onClick={() => void companies.retry()}>重试</Button>

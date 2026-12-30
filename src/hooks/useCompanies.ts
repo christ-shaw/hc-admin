@@ -36,9 +36,10 @@ export function useCompanies() {
   });
 
   const request = useRef(0);
+  const appliedName = useRef('');
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState<{ message: string; cursor?: string | null; companyName?: string } | null>(null);
-  const fetchRecords = useCallback(async (cursor?: string | null, companyName?: string) => {
+  const fetchRecords = useCallback(async (cursor?: string | null, companyName = appliedName.current) => {
     const id = ++request.current;
     setState(prev => ({ ...prev, loading: true }));
     try {
@@ -52,6 +53,7 @@ export function useCompanies() {
         || (result.hasMore && (!result.cursor || result.cursor === cursor || !result.data.length))) {
         throw new Error('公司模板查询失败');
       }
+      appliedName.current = companyName;
       setLoaded(true);
       setFailed(null);
       const records = result.data;
@@ -94,6 +96,7 @@ export function useCompanies() {
     try {
       const result = await callFunction<{ success: boolean }>('updateCompany', { data: { _id, updateData } });
       if (result.success) {
+        if (appliedName.current) { await fetchRecords(null); return true; }
         setState(prev => ({
           ...prev,
           records: prev.records.map(r => r._id === _id ? { ...r, ...updateData } : r),
@@ -105,7 +108,7 @@ export function useCompanies() {
       console.error('更新公司模版失败:', err);
       return false;
     }
-  }, []);
+  }, [fetchRecords]);
 
   const deleteCompany = useCallback(async (_id: string): Promise<boolean> => {
     try {
@@ -136,6 +139,7 @@ export function useCompanies() {
 
   return {
     ...state, loaded, failed,
+    appliedName: appliedName.current,
     retry: () => failed && fetchRecords(failed.cursor, failed.companyName),
     fetchRecords,
     addCompany,

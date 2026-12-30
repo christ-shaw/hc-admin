@@ -42,6 +42,14 @@ export function readInventory(workbook: XLSX.WorkBook) {
       const value = (i: number) => String(row[indices[i]] ?? '').trim();
       if (!value(0) && !value(1)) return;
       const rowNumber = range.s.r + offset + 1;
+      const codeCell = sheet[XLSX.utils.encode_cell({ r: rowNumber - 1, c: range.s.c + indices[0] })];
+      const rawCode = row[indices[0]];
+      if (typeof rawCode === 'number' && (!Number.isSafeInteger(rawCode) || Math.abs(rawCode) >= 1e15)) {
+        throw new Error(`${name} 第 ${rowNumber} 行的货品编号可能丢失精度，请将该列设为文本后重新填入原始编号`);
+      }
+      // Retain Excel's zero padding without adopting scientific notation or rounding the stock columns.
+      const formatted = typeof rawCode === 'number' ? XLSX.utils.format_cell(codeCell) : '';
+      const productCode = /^0\d+$/.test(formatted) && Number(formatted) === rawCode ? formatted : value(0);
       const blanks: string[] = [];
       const stock = (i: 3 | 4) => {
         const cell = XLSX.utils.encode_cell({ r: rowNumber - 1, c: range.s.c + indices[i] });
@@ -58,7 +66,7 @@ export function readInventory(workbook: XLSX.WorkBook) {
         }
         return Number(raw);
       };
-      data[key].push({ _id: key + '-' + rowNumber, productCode: value(0), productName: value(1),
+      data[key].push({ _id: key + '-' + rowNumber, productCode, productName: value(1),
         specification: value(2), originalStock: stock(3), currentStock: stock(4), blanks });
     });
   }

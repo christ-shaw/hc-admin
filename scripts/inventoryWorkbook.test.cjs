@@ -27,3 +27,9 @@ test('数字或公式错误提供工作表、行号与列位置', () => {
     assert.throws(() => api.readInventory(book([columns, ['A','货品','',10,value]])), /成品库存 第 2 行 · 现有库存（E2）/);
   }
 });
+test('货品编号保留补零和文本长号，拒绝已可能失真的数字长号', () => {
+  const long = '987654321012345678';
+  const result = api.readInventory(book([columns,[{t:'n',v:23,z:'00000'},'甲','',1,1],[long,'乙','',0,0]]));
+  assert.deepEqual(result.data.finished.map(row=>row.productCode), ['00023',long]);
+  assert.throws(()=>api.readInventory(book([columns,[Number(long),'货品','',1,1]])), /第 2 行.*货品编号.*文本/);
+});

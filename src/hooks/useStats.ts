@@ -137,27 +137,32 @@ export function useStats() {
     if (!date) return null;
     setLoading(true);
 
-    const nextDate = new Date(date);
-    nextDate.setDate(nextDate.getDate() + 1);
-    const endDateStr = `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}-${String(nextDate.getDate()).padStart(2, '0')}`;
-
     try {
       const currentUser = await getCurrentPermissionUserPayload().catch(() => null);
-      const [inboundResult, outboundResult] = await Promise.all([
-        callFunction<{ success?: boolean; data?: Record<string, unknown>[]; errMsg?: string }>('queryRecords', {
-          data: { type: 'inbound', startDate: date, endDate: endDateStr, limit: 1000, currentUser },
-        }),
-        callFunction<{ success?: boolean; data?: Record<string, unknown>[]; errMsg?: string }>('queryRecords', {
-          data: { type: 'outbound', excludeCancelled: true, startDate: date, endDate: endDateStr, limit: 1000, currentUser },
-        }),
-      ]);
-      if (inboundResult.success === false) throw new Error(inboundResult.errMsg || '查询入库型号统计失败');
-      if (outboundResult.success === false) throw new Error(outboundResult.errMsg || '查询出库型号统计失败');
+      const readDay = async (type: 'inbound' | 'outbound') => {
+        const rows: Record<string, unknown>[] = [];
+        const seen = new Set<string>();
+        let cursor = 0;
+        for (;;) {
+          const result = await callFunction<QueryRecordsResult>('queryRecords', {
+            data: { type, excludeCancelled: type === 'outbound', startDate: date, endDate: date, limit: 100, cursor, currentUser },
+          });
+          if (!result.success || !Array.isArray(result.data)) throw new Error(result.errMsg || '型号统计查询失败');
+          for (const record of result.data as Record<string, unknown>[]) {
+            const id = String(record._id || '');
+            if (id && seen.has(id)) continue;
+            if (id) seen.add(id);
+            rows.push(record);
+          }
+          if (!result.hasMore) return rows;
+          const next = Number(result.cursor);
+          if (!Number.isSafeInteger(next) || next <= cursor || !result.data.length) throw new Error('型号统计分页异常');
+          cursor = next;
+        }
+      };
+      const [inboundRecords, outboundRecords] = await Promise.all([readDay('inbound'), readDay('outbound')]);
 
-      const inboundRecords = inboundResult.data || [];
-      const outboundRecords = outboundResult.data || [];
-
-      const modelStatsMap: Record<string, { inbound: number; outbound: number; inboundOrders: number; outboundOrders: number }> = {};
+      const modelStatsMap: Record<string, { inbound: number; outbound: number; inboundOrders: number; outboundOrders: number }> = Object.create(null);
 
       inboundRecords.forEach(record => {
         const countedModels = new Set<string>();

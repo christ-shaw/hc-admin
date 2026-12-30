@@ -1,3 +1,4 @@
+import { LoadError } from '../components/ui/LoadError';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Dialog, Input, MessagePlugin, Switch, Textarea } from 'tdesign-react';
 import { Plus, UploadCloud } from 'lucide-react';
@@ -99,6 +100,7 @@ function RowActionButton({ variant, onClick, disabled, children }: {
 export function PhoneModels() {
   const {
     brands,
+    loadError,
     loading,
     loadBrands,
     initializeFromSeed,
@@ -324,27 +326,28 @@ export function PhoneModels() {
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-xl font-semibold text-[#1F2733]">型号管理</h1>
-          <div className="mt-1 flex flex-wrap gap-3 text-[13px] text-[#64748B]">
+          {!loadError && !loading && <div className="mt-1 flex flex-wrap gap-3 text-[13px] text-[#64748B]">
             <span>{orderedBrands.length} 个品牌</span>
             <span>{getProductCount(orderedBrands)} 个货品</span>
             <span>{getSpecCount(orderedBrands)} 个规格</span>
-          </div>
+          </div>}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" loading={loading} onClick={refresh}>刷新</Button>
-          <Button
+          {!loadError && !loading && orderedBrands.length > 0 && <Button
             variant="outline"
             icon={<UploadCloud size={16} />}
             disabled={!canManage}
             onClick={handleInitialize}
           >
             初始化种子
-          </Button>
-          <Button theme="primary" icon={<Plus size={16} />} disabled={!canManage} onClick={openAddBrand}>品牌</Button>
+          </Button>}
+          <Button theme="primary" icon={<Plus size={16} />} disabled={!canManage || loading || !!loadError} onClick={openAddBrand}>品牌</Button>
         </div>
       </div>
 
-      {orderedBrands.length === 0 && (
+      {loadError && <LoadError message={loadError} retry={refresh} />}
+      {!loadError && !loading && orderedBrands.length === 0 && (
         <div className="rounded-lg border border-dashed border-[#DDE1E7] bg-white p-8 text-center shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
           <div className="text-sm font-medium text-[#374151]">暂无型号数据</div>
           <div className="mt-2 text-[13px] text-[#64748B]">种子包含 {seedBrands.length} 个品牌、{seedProductCount} 个货品、{seedSpecCount} 个规格</div>

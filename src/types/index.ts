@@ -360,6 +360,7 @@ export interface SaleReshipOrder extends OrderRecord {
 
 /** 订单记录 —— 对齐 Excel「订单明细」工作表 25 列 */
 export interface OrderRecord {
+  linkedOutboundId?: string;  // 历史出库关联
   sourceOrderItemNo?: string;
   cancellationState?: 'active' | 'cancelling' | 'cancelled';
   cancellationTaskId?: string;

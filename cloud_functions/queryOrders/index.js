@@ -6,7 +6,7 @@
  */
 
 const cloud = require('wx-server-sdk');
-const { queryDynamicMessages } = require('./dynamicMessages');
+const { queryDynamicMessages, pendingReturns } = require('./dynamicMessages');
 
 cloud.init({
   env: cloud.DYNAMIC_CURRENT_ENV
@@ -147,8 +147,7 @@ exports.main = async (event, context) => {
     // 异常状态筛选：未退回入库 / 未收款
     let finalCondition = conditions;
     if (abnormalStatus === 'unreturned') {
-      conditions.returnStatus = _.in(['notReturned', 'inTransit']);
-      conditions.importSource = _.neq('manual-after-sale');
+      finalCondition = _.and([conditions, pendingReturns(_)]);
     } else if (abnormalStatus === 'unreceived') {
       // 收款为订单级字段，旧数据可能在货品级；paymentSplits 为 JSON 字符串的极旧数据无法在库端匹配（前端红行仍会标出）
       finalCondition = _.and([
@@ -164,7 +163,7 @@ exports.main = async (event, context) => {
 
     if (outboundRecordId) {
       const linked = await outboundOrdersCondition(String(outboundRecordId).trim());
-      finalCondition = Object.keys(conditions).length || abnormalStatus === 'unreceived'
+      finalCondition = Object.keys(conditions).length || abnormalStatus === 'unreceived' || abnormalStatus === 'unreturned'
         ? _.and([finalCondition, linked]) : linked;
     }
 

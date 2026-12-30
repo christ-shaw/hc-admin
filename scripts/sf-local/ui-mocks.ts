@@ -1,7 +1,8 @@
 import { useNavigate } from 'react-router-dom';
 export { DICT_CODES } from '../../src/data/dict';
 export const usePermission = () => ({
-  can: (permission: string) => permission !== 'sf:print' || !new URLSearchParams(location.search).has('noPrint'),
+  can: (permission: string) => !new URLSearchParams(location.search).has('readonly')
+    && (permission !== 'sf:print' || !new URLSearchParams(location.search).has('noPrint')),
 });
 const dictionaries = { getItems: () => [{ label: '本地管理员', value: '本地管理员' }] };
 export const useDictionaries = () => dictionaries;

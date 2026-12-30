@@ -98,6 +98,31 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   }
 
   const sidebarToggleLabel = (mobile ? !open : collapsed) ? '展开侧边栏' : '收起侧边栏';
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const observe = (el: HTMLElement | null, horizontal: boolean) => {
+      if (!el) return;
+      const update = () => {
+        const pos = horizontal ? el.scrollLeft : el.scrollTop;
+        const end = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+        el.classList.toggle('fade-start', pos > 1);
+        el.classList.toggle('fade-end', end - pos > 1);
+      };
+      const observer = new ResizeObserver(update);
+      observer.observe(el);
+      Array.from(el.children).forEach(child => observer.observe(child));
+      el.addEventListener('scroll', update, { passive: true });
+      update();
+      return () => {
+        observer.disconnect();
+        el.removeEventListener('scroll', update);
+      };
+    };
+    const stopNav = observe(navRef.current, false);
+    const stopTabs = observe(tabsRef.current, true);
+    return () => { stopNav?.(); stopTabs?.(); };
+  }, [tabs, collapsed, mobile]);
+
   const activeTabButton = useRef<HTMLButtonElement>(null);
   const [currentUser, setCurrentUser] = useState<{ id?: string; user_metadata?: { username?: string; nickName?: string } } | null>(null);
   const [pendingCount, setPendingCount] = useState<number | null>(null);
@@ -139,8 +164,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     };
     refreshInvoices.current = refresh;
     void refresh();
+    window.addEventListener('hc:invoices-changed', refresh);
     const timer = window.setInterval(refresh, 60000);
-    return () => { active = false; refreshInvoices.current = undefined; window.clearInterval(timer); };
+    return () => { active = false; refreshInvoices.current = undefined; window.clearInterval(timer); window.removeEventListener('hc:invoices-changed', refresh); };
   }, [canViewInvoices]);
 
   useEffect(() => {
@@ -247,7 +273,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           </button>
 
           <span className="h-5 border-l border-line" />
-          <div className="workspace-tabs-scroll flex h-full min-w-0 flex-1 items-stretch gap-1 overflow-x-auto">
+          <div ref={tabsRef} className="workspace-tabs-scroll flex h-full min-w-0 flex-1 items-stretch gap-1 overflow-x-auto">
             {tabs.map(tab => {
               const isActive = activePath === tab.path;
               return (
@@ -293,7 +319,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             </button>
           ) : (
             <button className="invoice-chip shrink-0 rounded-lg bg-blue-50" aria-busy={invoiceStatus === 'loading'}
-              onClick={() => openTab('/invoices', { state: { invoiceView: 'all' } })} title="打开全部开票申请">
+              onClick={() => openTab('/invoices', { state: { invoiceView: 'pending' } })} title="打开待开票申请">
               <Receipt size={15} />待开票 {pendingCount ?? '加载中'}{pendingCount !== null && invoiceStatus === 'loading' && '…'}
             </button>
           ))}

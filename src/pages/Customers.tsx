@@ -25,7 +25,7 @@ export function Customers() {
   const [includeDisabled, setIncludeDisabled] = useState(false);
   const [page, setPage] = useState(1);
   const [customerVisible, setCustomerVisible] = useState(false);
-  const [editingCustomer, setEditingCustomer] = useState<CustomerListItem | null>(null);
+  const [editingCustomer, setEditingCustomer] = useState<Pick<CustomerListItem, '_id' | 'displayName' | 'remark'> | null>(null);
   const [customerForm, setCustomerForm] = useState(EMPTY_CUSTOMER);
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [detailVisible, setDetailVisible] = useState(false);
@@ -111,7 +111,7 @@ export function Customers() {
     setCustomerVisible(true);
   };
 
-  const openEdit = (row: CustomerListItem) => {
+  const openEdit = (row: NonNullable<typeof editingCustomer>) => {
     setEditingCustomer(row);
     setCustomerForm({ displayName: row.displayName, remark: row.remark || '' });
     setCustomerVisible(true);
@@ -179,7 +179,7 @@ export function Customers() {
         <div className="flex gap-1">
           <Button size="small" variant="text" theme="primary" onClick={() => openDetail(row._id)}>详情</Button>
           {canWrite && <Button size="small" variant="text" onClick={() => openEdit(row)}>编辑</Button>}
-          {canWrite && <Button size="small" variant="text" theme={row.status === 'active' ? 'danger' : 'primary'} onClick={() => runMutation(row.status === 'active' ? 'disable' : 'enable', { customerId: row._id }, row.status === 'active' ? '客户已停用' : '客户已启用')}>{row.status === 'active' ? '停用' : '启用'}</Button>}
+          {canWrite && <Button size="small" variant="text" theme={row.status === 'active' ? 'danger' : 'primary'} onClick={() => (row.status !== 'active' || window.confirm(`确认停用客户「${row.displayName}」吗？`)) && runMutation(row.status === 'active' ? 'disable' : 'enable', { customerId: row._id }, row.status === 'active' ? '客户已停用' : '客户已启用')}>{row.status === 'active' ? '停用' : '启用'}</Button>}
         </div>
       ),
     },
@@ -223,7 +223,10 @@ export function Customers() {
         </div>
       </Dialog>
 
-      <Drawer header={detail ? `客户详情 · ${detail.displayName}` : '客户详情'} visible={detailVisible} size="min(900px, 96vw)" closeOnEscKeydown={!aliasVisible && !recipientVisible} onClose={closeDetail} footer={<Button onClick={closeDetail}>关闭</Button>}>
+      <Drawer header={detail ? `客户详情 · ${detail.displayName}` : '客户详情'} visible={detailVisible} size="min(900px, 96vw)" closeOnEscKeydown={!customerVisible && !aliasVisible && !recipientVisible} onClose={closeDetail} footer={<div className="flex justify-end gap-2">
+        <Button variant="outline" onClick={closeDetail}>关闭</Button>
+        {canWrite && detail && !detailLoading && !detailError && <Button theme="primary" onClick={() => openEdit(detail)}>编辑客户</Button>}
+      </div>}>
         {detailError ? <div role="alert" className="text-red-800">{detailError}
           <Button variant="outline" onClick={() => void openDetail(session.current.id)}>重试读取</Button></div> : detailLoading || !detail ? <div className="py-16 text-center text-muted">正在加载...</div> : (
           <div className="space-y-4 tabular-nums">
@@ -233,7 +236,7 @@ export function Customers() {
               <div className="mb-2 flex items-center justify-between"><h3 className="font-medium text-gray-700">客户别名</h3>{canWrite && <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={() => openAlias()}>添加别名</Button>}</div>
               <Table rowKey="_id" tableLayout="fixed" size="small" data={detail.aliases} columns={[
                 { colKey: 'name', title: '别名' }, { colKey: 'salesChannel', title: '渠道', width: 140, cell: ({ row }: { row: CustomerAliasRecord }) => row.salesChannel || '不限' }, { colKey: 'remark', title: '说明', ellipsis: true }, { colKey: 'enabled', title: '状态', width: 92, cell: ({ row }: { row: CustomerAliasRecord }) => <StatusPill theme={row.enabled !== false ? 'success' : 'default'} label={row.enabled !== false ? '启用' : '停用'} /> },
-                ...(canWrite ? [{ colKey: 'op', title: '操作', width: 130, cell: ({ row }: { row: CustomerAliasRecord }) => <div className="flex gap-1"><Button variant="text" size="small" onClick={() => openAlias(row)}>编辑</Button>{row.enabled !== false && <Button variant="text" theme="danger" size="small" onClick={() => runMutation('disableAlias', { aliasId: row._id }, '别名已停用')}>停用</Button>}</div> }] : []),
+                ...(canWrite ? [{ colKey: 'op', title: '操作', width: 130, cell: ({ row }: { row: CustomerAliasRecord }) => <div className="flex gap-1"><Button variant="text" size="small" onClick={() => openAlias(row)}>编辑</Button>{row.enabled !== false && <Button variant="text" theme="danger" size="small" onClick={() => window.confirm(`确认停用别名「${row.name}」吗？`) && runMutation('disableAlias', { aliasId: row._id }, '别名已停用')}>停用</Button>}</div> }] : []),
               ]} />
             </section>
 
@@ -241,7 +244,7 @@ export function Customers() {
               <div className="mb-2 flex items-center justify-between"><h3 className="font-medium text-gray-700">收货档案</h3>{canWrite && <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={() => openRecipient()}>添加收货档案</Button>}</div>
               <Table rowKey="_id" tableLayout="fixed" size="small" data={detail.recipients} columns={[
                 { colKey: 'label', title: '标签', width: 120 }, { colKey: 'consignee', title: '收货人', width: 100 }, { colKey: 'phone', title: '电话', width: 140 }, { colKey: 'address', title: '地址', width: 210, ellipsis: true }, { colKey: 'enabled', title: '状态', width: 92, cell: ({ row }: { row: CustomerRecipientProfileRecord }) => <StatusPill theme={row.enabled !== false ? 'success' : 'default'} label={row.enabled !== false ? '启用' : '停用'} /> },
-                ...(canWrite ? [{ colKey: 'op', title: '操作', width: 130, cell: ({ row }: { row: CustomerRecipientProfileRecord }) => <div className="flex gap-1"><Button variant="text" size="small" onClick={() => openRecipient(row)}>编辑</Button>{row.enabled !== false && <Button variant="text" theme="danger" size="small" onClick={() => runMutation('disableRecipient', { recipientId: row._id }, '收货档案已停用')}>停用</Button>}</div> }] : []),
+                ...(canWrite ? [{ colKey: 'op', title: '操作', width: 130, cell: ({ row }: { row: CustomerRecipientProfileRecord }) => <div className="flex gap-1"><Button variant="text" size="small" onClick={() => openRecipient(row)}>编辑</Button>{row.enabled !== false && <Button variant="text" theme="danger" size="small" onClick={() => window.confirm(`确认停用「${row.consignee}」的收货档案吗？`) && runMutation('disableRecipient', { recipientId: row._id }, '收货档案已停用')}>停用</Button>}</div> }] : []),
               ]} />
             </section>
 

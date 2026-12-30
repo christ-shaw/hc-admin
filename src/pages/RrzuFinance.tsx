@@ -117,7 +117,7 @@ export function RrzuFinance() {
   }, [attempt]);
   const current = scopes.find((s) => s.id === scope);
   return (
-    <div className="finance-report space-y-3 text-sm text-ink tabular-nums">
+    <div className="finance-report rrzu-finance space-y-3 text-sm text-ink tabular-nums">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">人人租收支</h1>
         {current && (
@@ -190,6 +190,7 @@ function Report({ scope }: { scope: Scope }) {
     };
   }, [scope.id, query]);
   async function retry(d: Day) {
+    if (busy || !window.confirm(`确认重新核算 ${d.day} 的人人租账单吗？`)) return;
     setBusy(true);
     try {
       await request('retry', { scope: scope.id, day: d.day, updatedAt: d.updatedAt });
@@ -204,7 +205,7 @@ function Report({ scope }: { scope: Scope }) {
   return (
     <>
       <form
-        className="glass-card flex flex-wrap items-center gap-3 p-4"
+        className="rrzu-range glass-card flex flex-wrap items-center gap-3 p-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!invalid && !busy) run({ ...range, grain });
@@ -283,6 +284,7 @@ function Report({ scope }: { scope: Scope }) {
                 {total.missing} 天
               </div>
             </div>
+            <p className="px-4 pb-2 text-xs text-muted sm:hidden">左右滑动查看各项收支</p>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-canvas text-muted">
@@ -325,7 +327,7 @@ function Report({ scope }: { scope: Scope }) {
           <section className="glass-card overflow-hidden">
             <div className="flex justify-between gap-3 p-4">
               <h2 className="font-semibold">账日核对</h2>
-              <label>
+              <label className="inline-flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={exceptions}
@@ -335,7 +337,7 @@ function Report({ scope }: { scope: Scope }) {
               </label>
             </div>
             <div className="max-h-80 overflow-auto">
-              <table className="w-full">
+              <table className="rrzu-days w-full">
                 <thead className="sticky top-0 bg-canvas">
                   <tr>
                     {[
@@ -361,8 +363,8 @@ function Report({ scope }: { scope: Scope }) {
                           {status[d.status]} {d.reason && reason(d.reason)}
                           {d.version && d.status !== 'published' ? ' · 保留原版' : ''}
                         </td>
-                        <td className={cell}>{amount(d.net)}</td>
-                        <td className={cell}>{d.rule || '—'}</td>
+                        <td className={cell}><span className="text-muted sm:hidden">已发布净额　</span>{amount(d.net)}</td>
+                        <td className={cell}><span className="text-muted sm:hidden">规则版本　</span>{d.rule || '—'}</td>
                         <td className={cell + ' space-x-3'}>
                           {scope.detail &&
                             [d.version, d.reviewVersion].map(

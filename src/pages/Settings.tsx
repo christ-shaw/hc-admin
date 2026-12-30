@@ -1,3 +1,4 @@
+import { LoadError } from '../components/ui/LoadError';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useState, useEffect } from 'react';
 import { Button, Input, MessagePlugin, Select, Switch, Tabs } from 'tdesign-react';
@@ -46,6 +47,8 @@ interface SfConfigResult {
 
 export function SettingsPage() {
   const { status: permissionStatus, canInitialize, can, refreshPermissions } = usePermission();
+  const [counterError, setCounterError] = useState('');
+  const [sfError, setSfError] = useState('');
   const [counterValue, setCounterValue] = useState<number>(0);
   const [savedValue, setSavedValue] = useState<number>(0);
   const [loading, setLoading] = useState(false);
@@ -111,6 +114,7 @@ export function SettingsPage() {
 
   /** 加载计数器当前值 */
   const fetchCounter = async () => {
+    setCounterError('');
     setLoading(true);
     try {
       const result = await callFunction<{ success: boolean; value: number }>('manageCounter', {
@@ -119,9 +123,11 @@ export function SettingsPage() {
       if (result.success) {
         setCounterValue(result.value);
         setSavedValue(result.value);
+      } else {
+        setCounterError('获取计数器失败');
       }
     } catch (err) {
-      MessagePlugin.error('获取计数器失败: ' + String(err));
+      setCounterError('获取计数器失败: ' + String(err));
     } finally {
       setLoading(false);
     }
@@ -129,6 +135,7 @@ export function SettingsPage() {
 
   /** 加载顺丰环境配置 */
   const fetchSfConfig = async () => {
+    setSfError('');
     setSfConfigLoading(true);
     try {
       const result = await callFunction<SfConfigResult>('manageSfConfig', {
@@ -149,10 +156,10 @@ export function SettingsPage() {
           production: result.pluginPrintEnabledByEnv?.production === true,
         });
       } else {
-        MessagePlugin.error('获取顺丰环境失败: ' + (result.errMsg || '未知错误'));
+        setSfError('获取顺丰环境失败: ' + (result.errMsg || '未知错误'));
       }
     } catch (err) {
-      MessagePlugin.error('获取顺丰环境失败: ' + String(err));
+      setSfError('获取顺丰环境失败: ' + String(err));
     } finally {
       setSfConfigLoading(false);
     }
@@ -383,16 +390,17 @@ export function SettingsPage() {
                 </div>
 
                 <div className="bg-gray-50 rounded-lg p-4 space-y-4">
+                  {sfError && <LoadError message={sfError} retry={fetchSfConfig} />}
                   <div className="flex flex-col gap-4 md:flex-row md:items-end">
                     <div className="flex-1 max-w-xs">
                       <label className="block text-sm text-gray-600 mb-1">下单配置</label>
-                      <Select value={sfProfile} disabled={!canUpdateSettings || !sfProfilesSupported || sfConfigLoading || savingSfEnv}
+                      <Select value={sfProfile} disabled={sfConfigLoading || !!sfError || !canUpdateSettings || !sfProfilesSupported || savingSfEnv}
                         options={[{ label: '鸿城', value: 'hongcheng' }, { label: '汇川', value: 'huichuan' }]}
                         onChange={val => setSfProfile(val as SfProfile)} />
                       <label className="block text-sm text-gray-600 mb-1 mt-3">接口环境</label>
                       <Select
                         value={sfEnv}
-                        disabled={!canUpdateSettings || !sfProfilesSupported || savingSfEnv}
+                        disabled={sfConfigLoading || !!sfError || !canUpdateSettings || !sfProfilesSupported || savingSfEnv}
                         loading={sfConfigLoading}
                         onChange={val => setSfEnv(normalizeSfEnv(val))}
                         options={SF_ENV_OPTIONS}
@@ -403,7 +411,7 @@ export function SettingsPage() {
                         theme="primary"
                         icon={<Save size={16} />}
                         loading={savingSfEnv}
-                        disabled={!canUpdateSettings || !sfProfilesSupported || !sfEnvChanged}
+                        disabled={sfConfigLoading || !!sfError || !canUpdateSettings || !sfProfilesSupported || !sfEnvChanged}
                         onClick={handleSaveSfEnv}
                       >
                         保存
@@ -446,7 +454,7 @@ export function SettingsPage() {
                         <Switch
                           value={(sfPluginProfiles[sfProfile] || (sfProfile === savedSfProfile ? sfPluginEnabledByEnv : undefined))?.[env] === true}
                           loading={savingSfPluginEnv === env}
-                          disabled={!canUpdateSettings || !sfProfilesSupported || sfConfigLoading || savingSfPluginEnv !== null}
+                          disabled={sfConfigLoading || !!sfError || !canUpdateSettings || !sfProfilesSupported || savingSfPluginEnv !== null}
                           onChange={value => handleSfPluginPrintChange(env, value)}
                         />
                       </div>
@@ -479,12 +487,14 @@ export function SettingsPage() {
                 </div>
 
                 <div className="bg-gray-50 rounded-lg p-4 space-y-4">
+                  {counterError && <LoadError message={counterError} retry={fetchCounter} />}
                   <div className="flex items-center gap-4">
                     <div className="flex-1 max-w-xs">
                       <label className="block text-sm text-gray-600 mb-1">当前计数器值</label>
                       <Input
                         type="number"
-                        value={String(counterValue)}
+                        value={counterError || loading ? '' : String(counterValue)}
+                        disabled={!canUpdateSettings || !!counterError || loading || saving}
                         onChange={val => setCounterValue(Number(val))}
                         placeholder="请输入计数值"
                       />
@@ -494,7 +504,7 @@ export function SettingsPage() {
                         theme="primary"
                         icon={<Save size={16} />}
                         loading={saving}
-                        disabled={!hasChanged}
+                        disabled={!canUpdateSettings || loading || !!counterError || !hasChanged}
                         onClick={handleSave}
                       >
                         保存
@@ -502,7 +512,7 @@ export function SettingsPage() {
                       <Button
                         variant="outline"
                         icon={<RotateCcw size={16} />}
-                        disabled={!hasChanged}
+                        disabled={!canUpdateSettings || loading || !!counterError || !hasChanged}
                         onClick={() => setCounterValue(savedValue)}
                       >
                         还原

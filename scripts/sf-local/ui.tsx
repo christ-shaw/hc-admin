@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import 'tdesign-react/es/style/index.css';
 import '../../src/styles/index.css';
+import '../../src/styles/workspace.css';
 import { SfExpress } from '../../src/pages/SfExpress';
 import { callFunction } from './ui-mocks';
 

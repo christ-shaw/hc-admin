@@ -77,3 +77,8 @@ export function getChannelTypeText(channelType: string | undefined): string {
   if (!channelType) return '-';
   return CHANNEL_TYPE_MAP[channelType] || CHANNEL_TYPE_MAP[channelType.toLowerCase()] || channelType;
 }
+
+const yuan = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function formatCNY(value: number) {
+  return Number.isFinite(value) ? '¥' + yuan.format(value) : '—';
+}

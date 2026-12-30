@@ -6,6 +6,14 @@
  */
 
 const cloud = require('wx-server-sdk');
+const { createHash } = require('crypto');
+
+function digest(value) {
+  return createHash('sha256').update(JSON.stringify(value, (_, item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+  })).digest('hex');
+}
 const { getCurrentUser } = require('./permissionAuth');
 const { requireOrderPermission } = require('./customer/orderPermission');
 const { createOrderIngestion, isRental2Renewal } = require('./customer/orderIngestion');
@@ -29,7 +37,7 @@ const customerOrders = createOrderIngestion(db);
 const archiveOrder = createOrderArchive(db);
 
 exports.main = async (event, context) => {
-  const { orders } = event.data || {};
+  const { orders, draftId } = event.data || {};
 
   if (!orders || !Array.isArray(orders) || orders.length === 0) {
     return {
@@ -41,6 +49,12 @@ exports.main = async (event, context) => {
 
   try {
     const actor = await requireOrderPermission(db, getCurrentUser, 'orders:create');
+    // Manual creation only. File imports retain their per-row partial-success semantics.
+    if (draftId !== undefined && (orders.length !== 1 || typeof draftId !== 'string'
+        || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(draftId))) {
+      return { success: false, savedCount: 0, errMsg: '订单草稿标识无效' };
+    }
+    const draftOrderId = draftId ? digest(['manual', actor.id, draftId]).slice(0, 32) : '';
     const now = db.serverDate();
     let savedCount = 0;
     const savedIds = [];
@@ -56,6 +70,18 @@ exports.main = async (event, context) => {
         let archiveRequested = false;
         try {
           const input = Object.fromEntries(Object.entries(order).filter(([key]) => !key.startsWith('afterSale') || ['afterSaleSourceOrderId', 'afterSaleSourceSerialNumber'].includes(key)));
+          delete input.creationDigest;
+          const creationDigest = draftOrderId && digest(input);
+          if (draftOrderId) {
+            const saved = await getDocument(transaction, 'orders', draftOrderId);
+            if (saved) {
+              if (saved.creationDigest !== creationDigest) {
+                throw new Error('该草稿已保存，当前修改未写入。请在订单列表核对后编辑原单。');
+              }
+              await transaction.rollback();
+              return { success: true, replayed: true, savedCount: 1, savedIds: [draftOrderId], failedCount: 0 };
+            }
+          }
           if (isRental2Renewal(input)) throw new Error('租赁2不支持续租');
           for (const key of Object.keys(input)) {
             if (/^(cancell|importBatch|priorTrackingNumber)/.test(key)) delete input[key];
@@ -78,6 +104,10 @@ exports.main = async (event, context) => {
           delete orderData.customerArchiveRequested;
           if (archiveRequested) orderData.customerArchiveRequested = true;
           if (archiveRequested && order.customerArchiveCheckId) orderData.customerArchiveCheckId = order.customerArchiveCheckId;
+          if (draftOrderId) {
+            orderData._id = draftOrderId;
+            orderData.creationDigest = creationDigest;
+          }
           orderData.createTime = now;
           validateOrderDiscounts(orderData);
           await claimFinancialSources(db, transaction, orderData);

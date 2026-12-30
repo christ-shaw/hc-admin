@@ -1,5 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
-import { Button, Input, MessagePlugin, Table, DateRangePicker } from 'tdesign-react';
+import { LoadError } from './ui/LoadError';
+import { useEffect, useRef, useState, useCallback } from 'react';
+import { Button, Input, Table, DateRangePicker } from 'tdesign-react';
 import type { PageInfo } from 'tdesign-react/es/pagination/type';
 import { RefreshCw, Search, CheckCircle, XCircle } from 'lucide-react';
 import { callFunction } from '../lib/cloudbase';
@@ -45,6 +46,7 @@ function formatUA(ua: string): string {
 export function LoginLogTab() {
   const [logs, setLogs] = useState<LoginLogRecord[]>([]);
   const [total, setTotal] = useState(0);
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(20);
@@ -52,7 +54,13 @@ export function LoginLogTab() {
   const [filterSuccess, setFilterSuccess] = useState<'all' | 'success' | 'fail'>('all');
   const [dateRange, setDateRange] = useState<string[]>([]);
 
+  const requestId = useRef(0);
+  const [applied, setApplied] = useState({ filterUsername, filterSuccess, dateRange });
   const loadLogs = useCallback(async (currentPage = 1) => {
+    const id = ++requestId.current;
+    const { filterUsername, filterSuccess, dateRange } = applied;
+    setLoadError('');
+    setPage(currentPage);
     setLoading(true);
     try {
       const params: Record<string, unknown> = {
@@ -69,30 +77,31 @@ export function LoginLogTab() {
       }
 
       const result = await callFunction<ListResult>('manageLoginLogs', { data: params });
+      if (id !== requestId.current) return;
       if (result.success) {
         setLogs(result.data || []);
         setTotal(result.total || 0);
-        setPage(currentPage);
       } else {
-        MessagePlugin.error(result.errMsg || '获取登录日志失败');
+        setLoadError(result.errMsg || '获取登录日志失败');
       }
     } catch (err) {
-      MessagePlugin.error('获取登录日志失败: ' + String(err));
+      if (id === requestId.current) setLoadError('获取登录日志失败: ' + String(err));
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  }, [filterUsername, filterSuccess, dateRange, pageSize]);
+  }, [applied, pageSize]);
 
   useEffect(() => {
     loadLogs(1);
   }, [loadLogs]);
 
-  const handleSearch = () => loadLogs(1);
+  const handleSearch = () => setApplied({ filterUsername, filterSuccess, dateRange });
 
   const handleReset = () => {
     setFilterUsername('');
     setFilterSuccess('all');
     setDateRange([]);
+    setApplied({ filterUsername: '', filterSuccess: 'all', dateRange: [] });
   };
 
   const columns = [
@@ -172,6 +181,7 @@ export function LoginLogTab() {
           <label className="text-sm text-gray-600">用户名</label>
           <Input
             value={filterUsername}
+            onEnter={handleSearch}
             onChange={val => setFilterUsername(val as string)}
             placeholder="搜索用户名"
             style={{ width: '160px' }}
@@ -209,20 +219,22 @@ export function LoginLogTab() {
         </div>
       </div>
 
-      <Table
-        data={logs}
-        columns={columns}
-        loading={loading}
-        rowKey="_id"
-        stripe
-        hover
-        pagination={{
-          current: page,
-          pageSize,
-          total,
-          onChange: (pageInfo: PageInfo) => loadLogs(pageInfo.current),
-        }}
-      />
+      {loadError ? <LoadError message={loadError} retry={() => loadLogs(page)} /> : (
+        <Table
+          data={logs}
+          columns={columns}
+          loading={loading}
+          rowKey="_id"
+          stripe
+          hover
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            onChange: (pageInfo: PageInfo) => loadLogs(pageInfo.current),
+          }}
+        />
+      )}
     </div>
   );
 }

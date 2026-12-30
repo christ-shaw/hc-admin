@@ -3,7 +3,7 @@ import { buildProductModelSeed } from '../../src/data/productDict';
 const user = { id: 'user', uid: 'user', username: '本地测试管理员', is_anonymous: false };
 export async function callFunction<T = any>(name: string, payload: Record<string, any> = {}): Promise<T> {
   const input = payload.data || payload;
-  if (name === 'manageProductModels' && ['getProductTree', 'getAllModels'].includes(input.action)) {
+  if (!new URLSearchParams(location.search).has('apiModels') && name === 'manageProductModels' && ['getProductTree', 'getAllModels'].includes(input.action)) {
     const seed = buildProductModelSeed();
     let apple = seed.find(item => item.brand === '苹果');
     if (!apple) { apple = { brand: '苹果', enabled: true, sort: 0, systemBrand: true, products: [] }; seed.unshift(apple); }

@@ -13,7 +13,7 @@ import { groupedColumns, useOrderView, OrderSplit } from '../components/orders/O
 import { getImportOutcome, type ImportOutcome } from '../utils/orderImportResult';
 import { useOrders } from '../hooks/useOrders';
 import { usePhoneModels } from '../hooks/usePhoneModels';
-import { formatDate, getTotalQuantity } from '../utils/format';
+import { formatCNY, formatDate, getTotalQuantity } from '../utils/format';
 import { parseOrderExcel, exportOrderExcel } from '../utils/orderExcel';
 import { amountInCents, sumCents, getOrderPricing, displayOrderAmount, getOrderProducts, getOrderTotalAmount, getOrderTotalQuantity, getOrderPaymentSplits, hasUnreceivedPayment } from '../utils/orderProducts';
 import { getBrandLabel, getProductLabel } from '../data/dict';
@@ -170,6 +170,20 @@ function hasCompleteOutboundDetails(form: Pick<OrderFormData, 'shippingFee' | 'c
   );
 }
 
+function outboundBlockReason(row: OrderRecord) {
+  if (row.cancellationState && row.cancellationState !== 'active') return '订单已撤销或正在撤销';
+  if (row.outboundRecordId || row.linkedOutboundId) return '已关联出库单';
+  if (!row.needsOutbound || !isPendingShipmentStatus(row.status)) return '仅需出库的待发货订单可合并';
+  return '';
+}
+
+function needsReturnFollowUp(row: OrderRecord) {
+  return (!row.cancellationState || row.cancellationState === 'active') &&
+    !row.afterSaleCaseId && row.importSource !== 'manual-after-sale' && !isRental2ReshipOrder(row)
+    && (['postRentalShip','postRentalReturn'].includes(row.orderType)
+      ? row.returnStatus !== 'returned' : ['notReturned','inTransit'].includes(row.returnStatus || ''));
+}
+
 function getRecipientFieldsForSave(form: Pick<OrderFormData,
   'needsOutbound' | 'shippingFee' | 'consignee' | 'consigneePhone' | 'consigneeAddress'> & Partial<Pick<OrderFormData, 'recipientProfileId'>>) {
   const needsRecipient = form.needsOutbound && normalizeShippingFeeValue(form.shippingFee) !== 'pickup';
@@ -259,7 +273,7 @@ function applyNeedsOutbound(prev: OrderFormData, needsOutbound: boolean): OrderF
     ...prev,
     needsOutbound,
     status,
-    shippingFee: status === 'shipped' ? prev.shippingFee : '',
+    shippingFee: needsOutbound || status === 'shipped' ? prev.shippingFee : '',
     trackingNumber: status === 'shipped' ? prev.trackingNumber : '',
   };
 }
@@ -630,7 +644,7 @@ function buildEditFormFromRecord(record: OrderRecord): OrderFormData {
     customerAliasId: record.customerAliasId || '',
     recipientProfileId: record.recipientProfileId || '',
     trackingNumber: record.trackingNumber,
-    consignee: record.consignee,
+    consignee: record.consignee || '',
     consigneePhone: record.consigneePhone || '',
     consigneeAddress: record.consigneeAddress || '',
     shippingFee: record.shippingFee || '',
@@ -858,7 +872,7 @@ export function Orders() {
 
   const [filters, setFilters] = useState<OrderFilters>({});
   const detailVersion = useRef(0);
-  const { view, hidden, narrow, toolbar } = useOrderView();
+  const { view, hidden, narrow, condensed, toolbar } = useOrderView();
   const [detailVisible, setDetailVisible] = useState(false);
   const [currentRecord, setCurrentRecord] = useState<OrderRecord | null>(null);
   const [introductionVisible, setIntroductionVisible] = useState(false);
@@ -889,6 +903,8 @@ export function Orders() {
   const [saving, setSaving] = useState(false);
   const [editVisible, setEditVisible] = useState(false);
   const [editForm, setEditForm] = useState<OrderFormData>(EMPTY_ORDER);
+  const editOriginal = useRef<OrderRecord | null>(null);
+  const [editOutboundLocked, setEditOutboundLocked] = useState(false);
   const [editId, setEditId] = useState('');
   const [manualTrackingVisible, setManualTrackingVisible] = useState(false);
   const [manualTrackingTarget, setManualTrackingTarget] = useState<OrderRecord | null>(null);
@@ -968,6 +984,17 @@ export function Orders() {
 
   // 新增订单向导状态
   const [addStep, setAddStep] = useState(1);
+  const creation = useRef<{ id: string; serialNumber?: number } | null>(null);
+  const uploaded = useRef(new WeakMap<File, OrderAttachment>());
+  const uploadAttachment = async (file: File) => {
+    const saved = uploaded.current.get(file);
+    if (saved) return saved;
+    const ext = file.name.split('.').pop() || 'bin';
+    const fileID = await uploadToCloudStorage(`orders_attachments/${crypto.randomUUID()}.${ext}`, file);
+    const attachment = { fileID, fileName: file.name };
+    uploaded.current.set(file, attachment);
+    return attachment;
+  };
   const [addAttachFiles, setAddAttachFiles] = useState<File[]>([]);
   const addAttachInputRef = useRef<HTMLInputElement>(null);
   const [addCloseConfirmVisible, setAddCloseConfirmVisible] = useState(false);
@@ -1047,6 +1074,7 @@ export function Orders() {
     if (orders.loading) return;
     setSelectedRowKeys([]);
     const searchFilters: OrderFilters = { ...filters };
+    if (filtersChanged) delete searchFilters.orderId;
     // trim 字符串字段，避免前后空格导致查不到
     if (searchFilters.serialNumber) searchFilters.serialNumber = searchFilters.serialNumber.trim();
     if (searchFilters.customerName) searchFilters.customerName = searchFilters.customerName.trim();
@@ -1220,14 +1248,14 @@ export function Orders() {
     setCopyingIntroductionAttachmentId('');
   }, []);
 
-  const handleCopyIntroduction = useCallback(async () => {
+  const copyIntroductionText = useCallback(async (value: string) => {
     try {
-      await copyText(introductionText);
+      await copyText(value);
       MessagePlugin.success('简介已复制到剪贴板');
     } catch {
       MessagePlugin.error('复制失败，请检查浏览器剪贴板权限');
     }
-  }, [introductionText]);
+  }, []);
 
   /** 导出 Excel — 打开引导弹窗 */
   const handleExport = () => {
@@ -1333,6 +1361,7 @@ export function Orders() {
     setAddAutoOutbound(DEFAULT_AUTO_OUTBOUND);
     setAddAttachFiles([]);
     setAddStep(1);
+    creation.current = null;
     setAddVisible(true);
   };
 
@@ -1361,6 +1390,7 @@ export function Orders() {
     setAddAutoOutbound(DEFAULT_AUTO_OUTBOUND);
     setAddAttachFiles([]);
     setAddStep(1);
+    creation.current = null;
     setAddVisible(true);
   }, [can]);
 
@@ -1382,6 +1412,7 @@ export function Orders() {
     setAddAutoOutbound(DEFAULT_AUTO_OUTBOUND);
     setAddAttachFiles([]);
     setAddStep(1);
+    creation.current = null;
     setAddVisible(true);
   }, [can]);
 
@@ -1403,15 +1434,17 @@ export function Orders() {
     setAddAutoOutbound(DEFAULT_AUTO_OUTBOUND);
     setAddAttachFiles([]);
     setAddStep(1);
+    creation.current = null;
     setAddVisible(true);
   }, [can]);
 
   /** 新建订单必须显式确认是否出库；每次改变该决定都重新确认自动生成。 */
-  const handleAddOutboundDecisionChange = useCallback((value: boolean | null) => {
+  const handleAddOutboundDecisionChange = (value: boolean | null) => {
+    if (addNeedsOutboundDecision === value && !isVirtualProductOrder(addForm.products)) return;
     setAddNeedsOutboundDecision(value);
     setAddAutoOutbound(DEFAULT_AUTO_OUTBOUND);
     setAddForm(prev => applyNeedsOutbound(prev, value === true));
-  }, []);
+  };
 
   const [issue, setIssue] = useState<FieldIssue | null>(null);
 
@@ -1435,19 +1468,19 @@ export function Orders() {
       const message = getProductStepError(form, name => { field = name; });
       if (message) return { field, message };
     }
-    if (step === 4 && mode === 'add') {
+    if (step === 4) {
       const virtualProductOrder = isVirtualProductOrder(form.products);
-      if (!virtualProductOrder && addNeedsOutboundDecision === null) {
+      if (mode === 'add' && !virtualProductOrder && addNeedsOutboundDecision === null) {
         return { field: 'outbound', message: '请选择是否需要出库' };
       }
-      if (!virtualProductOrder && addNeedsOutboundDecision === true) {
+      if (!virtualProductOrder && (mode === 'edit' ? form.needsOutbound : addNeedsOutboundDecision === true)) {
         if (normalizeShippingFeeValue(form.shippingFee) !== 'pickup' && !form.consignee.trim()) { return { field: 'consignee', message: '请填写收货人名称' }; }
         if (normalizeShippingFeeValue(form.shippingFee) !== 'pickup' && !CONSIGNEE_PHONE_PATTERN.test(form.consigneePhone.trim())) {
           return { field: 'consigneePhone', message: '收货人电话只能填写 6–20 位数字' };
         }
         if (normalizeShippingFeeValue(form.shippingFee) !== 'pickup' && !form.consigneeAddress.trim()) { return { field: 'consigneeAddress', message: '请填写收货人地址' }; }
-        if (!form.shippingFee) { return { field: 'shippingFee', message: '请选择快递方式' }; }
-        if (mayGenerate && addAutoOutbound.enabled === null) { return { field: 'autoOutbound', message: '请选择是否自动生成出库单' }; }
+        if (!normalizeShippingFeeValue(form.shippingFee)) { return { field: 'shippingFee', message: '请选择快递方式' }; }
+        if (mode === 'add' && mayGenerate && addAutoOutbound.enabled === null) { return { field: 'autoOutbound', message: '请选择是否自动生成出库单' }; }
       }
     }
     if (step === 5) {
@@ -1549,29 +1582,27 @@ export function Orders() {
     try {
       // 上传附件到云存储
       const attachments: OrderAttachment[] = [...addForm.attachments];
-      for (const file of addAttachFiles) {
-        const timestamp = Date.now();
-        const ext = file.name.split('.').pop() || 'bin';
-        const cloudPath = `orders_attachments/${timestamp}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const fileID = await uploadToCloudStorage(cloudPath, file);
-        attachments.push({ fileID, fileName: file.name });
-      }
+      for (const file of addAttachFiles) attachments.push(await uploadAttachment(file));
 
-      // 获取计数器当前值并自增（原子操作）
-      const counterResult = await callFunction<{ success: boolean; value: number; errMsg?: string }>('getAndIncrementCounter', {
-        data: { counterName: 'orderSerialNumber' },
-      });
-      if (!counterResult.success) {
-        MessagePlugin.error('获取序号失败: ' + (counterResult.errMsg || '未知错误'));
-        setSaving(false);
-        return;
+      // Keep the same draft identity and serial number after an ambiguous save response.
+      if (!creation.current) creation.current = { id: crypto.randomUUID() };
+      const draft = creation.current;
+      if (draft.serialNumber === undefined) {
+        const counter = await callFunction<{ success: boolean; value: number; errMsg?: string }>('getAndIncrementCounter', {
+          data: { counterName: 'orderSerialNumber' },
+        });
+        if (!counter.success || !Number.isSafeInteger(counter.value)) {
+          MessagePlugin.error('获取序号失败: ' + (counter.errMsg || '未知错误'));
+          return;
+        }
+        draft.serialNumber = counter.value;
       }
-      const serialNumber = counterResult.value;
+      const serialNumber = draft.serialNumber;
 
       const shipmentFields = getEffectiveShipmentFields(addForm);
       const recipientFields = getRecipientFieldsForSave({ ...addForm, shippingFee: shipmentFields.shippingFee });
       const newRecord: OrderRecord = {
-        _id: `manual_${Date.now()}`,
+        _id: `manual_${draft.id}`,
         serialNumber,
         date: addForm.date,
         orderSource: addForm.orderSource,
@@ -1613,7 +1644,13 @@ export function Orders() {
           rental2TransferMode: addRental2TransferSource.mode,
         } : {}),
       };
-      const result = await orders.importOrders([newRecord]);
+      const result = await orders.importOrders([newRecord], draft.id);
+      if (result.replayed && result.success) {
+        MessagePlugin.warning(`订单 #${serialNumber} 已保存，未重复创建。请在列表核对出库及客户档案状态。`);
+        setAddVisible(false);
+        setAddAttachFiles([]);
+        return;
+      }
       if (result.success) {
         const archive = result.customerArchives?.[0];
         if (archive?.status === 'created') MessagePlugin.success('客户档案已建立并关联本单');
@@ -1644,7 +1681,7 @@ export function Orders() {
         setAddAutoOutbound(DEFAULT_AUTO_OUTBOUND);
         setAddAttachFiles([]);
       } else {
-        MessagePlugin.error('新增失败: ' + (result.errMsg || '未知错误'));
+        MessagePlugin.error('新增失败: ' + (result.errors?.[0]?.error || result.errMsg || '未知错误'));
       }
     } catch (err) {
       MessagePlugin.error('新增异常: ' + String(err));
@@ -1657,6 +1694,8 @@ export function Orders() {
   /** 编辑订单 */
   const handleEditOpen = useCallback((record: OrderRecord) => {
     const form = buildEditFormFromRecord(record);
+    editOriginal.current = record;
+    setEditOutboundLocked(!!(record.outboundRecordId || record.linkedOutboundId || record.sfExpressOrderRecordId || record.trackingNumber || TERMINAL_ORDER_STATUSES.has(record.status)));
     setEditId(record._id);
     setEditStep(1);
     setEditAttachFiles([]);
@@ -1820,7 +1859,7 @@ export function Orders() {
       return;
     }
     if (selected.length < 2) { MessagePlugin.warning('请至少选择 2 条订单合并'); return; }
-    const bad = selected.find(r => (r.cancellationState && r.cancellationState !== 'active') || !r.needsOutbound || !isPendingShipmentStatus(r.status) || r.outboundRecordId);
+    const bad = selected.find(outboundBlockReason);
     if (bad) { MessagePlugin.warning(`订单 ${bad.serialNumber || bad._id} 已不满足待出库条件，请重新选择`); return; }
     const recipientKey = [selected[0].consignee, selected[0].consigneePhone, selected[0].consigneeAddress]
       .map(value => String(value || '').trim()).join('|');
@@ -2043,16 +2082,14 @@ export function Orders() {
     try {
       // 上传新增附件到云存储
       const newAttachments: OrderAttachment[] = [];
-      for (const file of editAttachFiles) {
-        const timestamp = Date.now();
-        const ext = file.name.split('.').pop() || 'bin';
-        const cloudPath = `orders_attachments/${timestamp}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const fileID = await uploadToCloudStorage(cloudPath, file);
-        newAttachments.push({ fileID, fileName: file.name });
-      }
+      for (const file of editAttachFiles) newAttachments.push(await uploadAttachment(file));
       const allAttachments = [...editForm.attachments, ...newAttachments];
 
-      const shipmentFields = getEffectiveShipmentFields(editForm);
+      const original = editOriginal.current;
+      if (!original || original._id !== editId) throw new Error('请重新打开要编辑的订单');
+      const shipmentFields = editOutboundLocked
+        ? { status: original.status, shippingFee: editForm.shippingFee, trackingNumber: original.trackingNumber }
+        : getEffectiveShipmentFields(editForm);
       const updateData: Omit<OrderRecord, '_id' | 'createTime'> = {
         serialNumber: editForm.serialNumber,
         date: editForm.date,
@@ -2085,9 +2122,9 @@ export function Orders() {
         unitPrice: 0,
         amount: 0,
         trackingNumber: shipmentFields.trackingNumber,
-        consignee: editForm.consignee,
-        consigneePhone: editForm.consigneePhone,
-        consigneeAddress: editForm.consigneeAddress,
+        consignee: editForm.consignee.trim(),
+        consigneePhone: editForm.consigneePhone.trim(),
+        consigneeAddress: editForm.consigneeAddress.trim(),
         shippingFee: shipmentFields.shippingFee,
         status: shipmentFields.status,
         customerRemark: editForm.customerRemark,
@@ -2095,11 +2132,11 @@ export function Orders() {
         attachments: allAttachments,
         returnStatus: editForm.returnStatus || '',
         returnTrackingNumbers: editForm.returnTrackingNumbers || '',
-        needsOutbound: editForm.needsOutbound,
+        needsOutbound: editOutboundLocked ? original.needsOutbound : editForm.needsOutbound,
       };
 
       let updateError = '';
-      const success = await orders.updateOrder(editId, updateData, message => { updateError = message; });
+      const success = await orders.updateOrder(editId, updateData, message => { updateError = message; }, original);
       if (success) {
         MessagePlugin.success('修改订单成功');
         setEditVisible(false);
@@ -2117,7 +2154,8 @@ export function Orders() {
   };
 
   const fullColumns = useMemo(() => [
-    ...(mayGenerate ? [{ colKey: 'row-select', type: 'multiple' as const, width: 46 }] : []),
+    ...(mayGenerate ? [{ colKey: 'row-select', type: 'multiple' as const, width: 42,
+      checkProps: ({ row }: { row: OrderRecord }) => ({ disabled: !!outboundBlockReason(row), title: outboundBlockReason(row) }) }] : []),
     { colKey: 'serialNumber', title: '序号', width: 72 },
     { colKey: 'onlineOrderNumber', title: '网店订单号', width: 165, cell: ({ row }: { row: OrderRecord }) =>
       <CopyableText label="网店订单号" value={row.onlineOrderNumber} /> },
@@ -2173,7 +2211,7 @@ export function Orders() {
         if (row.afterSaleReshipCancellationTaskId) return <StatusPill theme="default" label="补发已取消" />;
         const theme = STATUS_TAG_THEME[row.status] || 'default';
         const isUnreceived = hasUnreceivedPayment(row);
-        const isUnreturned = !row.afterSaleCaseId && !isRental2ReshipOrder(row) && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
+        const isUnreturned = needsReturnFollowUp(row);
         return (
           <div>
             <StatusPill theme={theme} label={getDictLabel(ORDER_STATUS_MAP, row.status) || '--'} />
@@ -2220,7 +2258,7 @@ export function Orders() {
                 ...(can('orders:create') ? [{ content: '复制订单', value: 'copy' }] : []),
               ];
               const deliveryActions: DropdownOption[] = [
-                ...(mayGenerate && row.needsOutbound && isPendingShipmentStatus(row.status) && !row.outboundRecordId ? [{ content: '生成出库单', value: 'generateOutbound' }] : []),
+                ...(mayGenerate && !outboundBlockReason(row) ? [{ content: '生成出库单', value: 'generateOutbound' }] : []),
                 ...(mayEdit ? [{ content: '修改快递单号', value: 'manualTracking' }] : []),
                 ...(row.outboundRecordId ? [{ content: '出库单', value: 'viewOutbound' }] : []),
               ];
@@ -2266,7 +2304,7 @@ export function Orders() {
     },
   ], [handleDetail, handleViewOutbound, handleIntroduction, handleRenewalOpen, handleRental2TransferOpen, handleCopyOpen, handleEditOpen, handleManualTrackingOpen, handleShipOpen, handleGenerateOutboundOpen, handleAfterSaleInboundOpen, can, mayCreate, mayEdit, mayGenerate, ORDER_SOURCE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, ORDER_ATTRIBUTE_MAP, ORDER_STATUS_MAP]);
 
-  const columns = useMemo(() => view === 'full' ? fullColumns : groupedColumns(fullColumns, hidden, narrow), [fullColumns, hidden, view, narrow]);
+  const columns = useMemo(() => view === 'full' ? fullColumns : groupedColumns(fullColumns, hidden, narrow, condensed), [fullColumns, hidden, view, narrow, condensed]);
   const [pageSort, setPageSort] = useState('');
   const pageRecords = orders.getPageRecords(orders.currentPage);
   const displayRecords = pageSort
@@ -2360,12 +2398,12 @@ export function Orders() {
       )}
 
       {/* 筛选栏 */}
-      <FilterCard onSearch={handleSearch}>
+      <FilterCard onSearch={handleSearch} mobileCount={Object.values(orders.filters).filter(Boolean).length} forceOpen={!!(filters.orderId || filters.outboundRecordId)}>
         {(filters.orderId || filters.outboundRecordId) && (
           <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700">
             <span>
               {filters.orderId
-                ? '当前显示指定订单。'
+                ? '当前显示指定订单。修改条件并查询可退出定位。'
                 : '仅显示该出库记录的关联订单。'}
             </span>
             <Button size="small" variant="text" theme="primary" onClick={handleReset}>退出关联查看</Button>
@@ -2485,13 +2523,13 @@ export function Orders() {
           onSelectChange={(keys: Array<string | number>) => {
             if (orders.failed || orders.loading) return;
             const pageIds = new Set(displayRecords.map(row => row._id));
-            setSelectedRowKeys(previous => [...new Set([...previous.filter(id => !pageIds.has(String(id))), ...keys])]);
+            setSelectedRowKeys(previous => [...new Set([...previous.filter(id => !pageIds.has(String(id))), ...keys.filter(key => displayRecords.some(row => row._id === key && !outboundBlockReason(row)))])]);
           }}
           hover
           stripe
           rowClassName={({ row }: { row: OrderRecord }) => {
             const isUnreceived = hasUnreceivedPayment(row);
-            const isUnreturned = !row.afterSaleCaseId && !isRental2ReshipOrder(row) && (row.returnStatus === 'notReturned' || row.returnStatus === 'inTransit');
+            const isUnreturned = needsReturnFollowUp(row);
             return (isUnreceived || isUnreturned) ? 'order-row-unreceived' : '';
           }}
         />
@@ -2506,7 +2544,7 @@ export function Orders() {
         footer={(
           <div className="flex justify-end gap-2">
             <Button onClick={handleCloseIntroduction}>关闭</Button>
-            <Button theme="primary" onClick={handleCopyIntroduction}>复制简介</Button>
+            <Button theme="primary" onClick={() => copyIntroductionText(introductionText)}>复制简介</Button>
           </div>
         )}
       >
@@ -2556,10 +2594,18 @@ export function Orders() {
         footer={<div className="flex flex-wrap justify-end gap-2">
           {currentRecord && (mayEdit || mayCreate) && canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { closeDetail(); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
           {currentRecord && can('orders:cancel') && <Button variant="outline" onClick={() => { closeDetail(); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
-          <Button onClick={closeDetail}>关闭</Button>
+          {currentRecord && <>
+            <Button variant="outline" onClick={() => copyIntroductionText(buildOrderIntroduction(currentRecord, SALES_CHANNEL_MAP))}>复制简介</Button>
+            {(!currentRecord.cancellationState || currentRecord.cancellationState === 'active') && <>
+              {mayEdit && <Button variant="outline" onClick={() => { closeDetail(); handleEditOpen(currentRecord); }}>编辑</Button>}
+              {mayGenerate && !outboundBlockReason(currentRecord) && <Button theme="primary" onClick={() => { closeDetail(); handleGenerateOutboundOpen(currentRecord); }}>生成出库单</Button>}
+              {mayEdit && isPendingShipmentStatus(currentRecord.status) && <Button variant={mayGenerate && !outboundBlockReason(currentRecord) ? 'outline' : 'base'} theme="primary" onClick={() => { closeDetail(); handleShipOpen(currentRecord); }}>发货</Button>}
+            </>}
+          </>}
+          <Button variant="outline" onClick={closeDetail}>关闭</Button>
         </div>}>
         {currentRecord && (
-          <OrderSplit records={displayRecords} current={currentRecord} statuses={ORDER_STATUS_MAP} onSelect={handleDetail}>
+          <OrderSplit records={displayRecords} current={currentRecord} statuses={ORDER_STATUS_MAP} needsReturn={needsReturnFollowUp} onSelect={handleDetail}>
           <div className="space-y-3 text-sm tabular-nums">
             <div className="flex items-center justify-between rounded-xl bg-blue-50 p-4">
               <div><strong>#{currentRecord.serialNumber}　{currentRecord.customerName || '—'}</strong>
@@ -2617,7 +2663,7 @@ export function Orders() {
                     const showPayment = shouldShowProductPaymentFields(currentRecord.orderSource, currentRecord.orderType, currentRecord.orderAttribute, product.brand);
                     return <tr key={index} className="border-t border-line">
                       {[getBrandLabel(product.brand), getProductLabel(product.productName), product.specification, product.quantity,
-                        showPayment && product.unitPrice != null ? `¥${product.unitPrice}` : '—', showPayment && product.amount != null ? `¥${product.amount}` : '—'
+                        showPayment && product.unitPrice != null ? formatCNY(product.unitPrice) : '—', showPayment && product.amount != null ? formatCNY(product.amount) : '—'
                       ].map((value, column) => <td key={column} className="px-3 py-2">{value ?? '—'}</td>)}
                     </tr>;
                   })}</tbody>
@@ -3197,6 +3243,7 @@ export function Orders() {
       >
         <AddOrderWizard
           mode="edit"
+          outboundLocked={editOutboundLocked}
           issue={visibleIssue}
           onBack={setEditStep}
           step={editStep}
@@ -3491,7 +3538,7 @@ function OrderMoneyInput({ value, onChange, placeholder, unitPrice }: {
 
 /** 新增订单 6 步向导 */
 function AddOrderWizard({
-  issue, onBack, step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft, hideReturnStatus = false,
+  issue, onBack, step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundLocked = false, outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft, hideReturnStatus = false,
 }: {
   issue: FieldIssue | null;
   onBack: (step: number) => void;
@@ -3509,6 +3556,7 @@ function AddOrderWizard({
   productModelLoading?: boolean;
   productModelLoadError?: string;
   mode?: 'add' | 'edit';
+  outboundLocked?: boolean;
   outboundDecision?: boolean | null;
   onOutboundDecisionChange?: (value: boolean | null) => void;
   autoOutbound?: AutoOutboundOption;
@@ -3578,27 +3626,24 @@ function AddOrderWizard({
   const applyProductsChange = useCallback((prev: OrderFormData, products: ProductItem[]): OrderFormData => {
     return syncPaymentFields(applyVirtualProductStatus(prev, products));
   }, []);
-  const updateProduct = useCallback((index: number, patch: Partial<ProductItem>) => {
-    if (mode === 'add' && patch.brand !== undefined && patch.brand !== form.products[index]?.brand) {
-      onOutboundDecisionChange?.(null);
+  const changeProducts = useCallback((products: ProductItem[]) => {
+    const virtual = isVirtualProductOrder(products);
+    const switched = virtual !== isVirtualProductOrder(form.products);
+    if (switched && outboundLocked) {
+      MessagePlugin.warning('订单已有出库或物流关联，不能切换实体与虚拟货品');
+      return;
     }
-    onChange(prev => {
-      const products = [...prev.products];
-      products[index] = { ...products[index], ...patch };
-      return applyProductsChange(prev, products);
-    });
-  }, [mode, form.products, onChange, onOutboundDecisionChange, applyProductsChange]);
-  const addProduct = useCallback(() => {
-    if (mode === 'add') onOutboundDecisionChange?.(null);
-    onChange(prev => applyProductsChange(prev, [...prev.products, { ...EMPTY_PRODUCT }]));
-  }, [mode, onChange, onOutboundDecisionChange, applyProductsChange]);
-  const removeProduct = useCallback((index: number) => {
-    if (mode === 'add' && form.products.length > 1) onOutboundDecisionChange?.(null);
-    onChange(prev => {
-      if (prev.products.length <= 1) return prev;
-      return applyProductsChange(prev, prev.products.filter((_, i) => i !== index));
-    });
-  }, [mode, form.products.length, onChange, onOutboundDecisionChange, applyProductsChange]);
+    onChange(prev => applyProductsChange(prev, products));
+    if (switched && mode === 'add') onOutboundDecisionChange?.(virtual ? false : null);
+  }, [form.products, mode, outboundLocked, onChange, onOutboundDecisionChange, applyProductsChange]);
+  const updateProduct = useCallback((index: number, patch: Partial<ProductItem>) => {
+    const products = form.products.map((item, i) => i === index ? { ...item, ...patch } : item);
+    changeProducts(products);
+  }, [form.products, changeProducts]);
+  const addProduct = () => changeProducts([...form.products, { ...EMPTY_PRODUCT }]);
+  const removeProduct = (index: number) => {
+    if (form.products.length > 1) changeProducts(form.products.filter((_, i) => i !== index));
+  };
   const changeDiscounts = (discounts: OrderDiscount[]) => {
     onChange(prev => {
       const next = { ...prev, discounts };
@@ -3720,7 +3765,7 @@ function AddOrderWizard({
   }, [form.products.map(p => p.brand).join(',')]);
   const needsOutboundForStep = mode === 'add' ? outboundDecision === true : form.needsOutbound;
   const outboundDetailsComplete = hasCompleteOutboundDetails(form);
-  const isCustomerPickup = mode === 'add' && normalizeShippingFeeValue(form.shippingFee) === 'pickup';
+  const isCustomerPickup = normalizeShippingFeeValue(form.shippingFee) === 'pickup';
 
   const handleShippingFeeChange = useCallback((value: string) => {
     const pickup = normalizeShippingFeeValue(value) === 'pickup';
@@ -3735,12 +3780,12 @@ function AddOrderWizard({
   }, [onChange]);
 
   useEffect(() => {
-    if (!virtualProductOrder || form.status === 'noShip') return;
+    if (outboundLocked || !virtualProductOrder || form.status === 'noShip') return;
     onChange(prev => {
       if (!isVirtualProductOrder(prev.products) || prev.status === 'noShip') return prev;
       return { ...prev, status: 'noShip', shippingFee: '', trackingNumber: '' };
     });
-  }, [form.status, onChange, virtualProductOrder]);
+  }, [form.status, onChange, virtualProductOrder, outboundLocked]);
 
   const handleSmartParse = useCallback(async () => {
     if (!pasteText.trim()) { MessagePlugin.warning('请先粘贴收件人信息'); return; }
@@ -3848,7 +3893,6 @@ function AddOrderWizard({
               {errorFor('orderType')}
               <Select placeholder="请选择" value={form.orderType || ''} onChange={val => {
                 const newType = val as string;
-                if (mode === 'add' && newType !== form.orderType) onOutboundDecisionChange?.(null);
                 onChange(prev => {
                   const updated = { ...prev, orderType: newType };
                   // 如果当前有虚拟产品/无品牌的货品，且货品名称不在新订单类型白名单内，清空选择（仅租赁1生效）
@@ -3861,8 +3905,8 @@ function AddOrderWizard({
                       return p;
                     });
                   }
-                  // 新建订单必须在收件人步骤显式选择；编辑订单保留原有智能联动。
-                  return applyNeedsOutbound(syncPaymentFields(updated), mode === 'add' ? false : defaultNeedsOutbound(newType, updated.products));
+                  // 单独修改类型时保留收件人步骤已确认的出库选择。
+                  return syncPaymentFields(updated);
                 });
               }} options={filteredOrderTypeOptions} />
             </div>
@@ -4138,14 +4182,14 @@ function AddOrderWizard({
                       : (form.needsOutbound ? '需生成出库单发货（订单状态：未发货）' : '无需出库（订单状态：不用发货）')}
                   </div>
                 </div>
-                <Switch value={!!form.needsOutbound} disabled={virtualProductOrder} onChange={val => onChange(prev => applyNeedsOutbound(prev, !!val))} />
+                <Switch value={!!form.needsOutbound} disabled={virtualProductOrder || outboundLocked} onChange={val => onChange(prev => applyNeedsOutbound(prev, !!val))} />
               </div>
             )}
           </div>
 
+          {outboundLocked && <p className="mb-3 text-xs text-amber-800">订单已关联出库单、运单或已有发货记录，不能切换出库状态。修改订单不会改写历史出库和运单信息。</p>}
           {needsOutboundForStep ? (
             <>
-              {mode === 'add' && (
                 <div className="mb-3">
                   <label className="block text-xs text-gray-500 mb-1">快递方式 <span className="text-red-500">*</span></label>
                   {errorFor('shippingFee')}
@@ -4153,7 +4197,6 @@ function AddOrderWizard({
                     onChange={val => handleShippingFeeChange(val as string)}
                     options={SHIPPING_FEE_OPTIONS} />
                 </div>
-              )}
 
               {isCustomerPickup ? (
                 <div className="mb-3 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700">
@@ -4175,19 +4218,19 @@ function AddOrderWizard({
                   <div className="grid grid-cols-2 gap-3" onFocusCapture={() => archivePlan?.beginEditing()}
                     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) archivePlan?.endEditing(); }}>
                     <div>
-                      <label className="block text-xs text-gray-500 mb-1">收货人名称 {mode === 'add' && <span className="text-red-500">*</span>}</label>
+                      <label className="block text-xs text-gray-500 mb-1">收货人名称 <span className="text-red-500">*</span></label>
                       {errorFor('consignee')}
                       <Input placeholder="收货人名称"
                         value={form.consignee} onChange={val => onChange(prev => ({ ...prev, consignee: val as string, recipientProfileId: '' }))} />
                     </div>
                     <div>
-                      <label className="block text-xs text-gray-500 mb-1">收货人电话 {mode === 'add' && <span className="text-red-500">*</span>}</label>
+                      <label className="block text-xs text-gray-500 mb-1">收货人电话 <span className="text-red-500">*</span></label>
                       {errorFor('consigneePhone')}
                       <Input placeholder="收货人电话"
                         value={form.consigneePhone} onChange={val => onChange(prev => ({ ...prev, consigneePhone: val as string, recipientProfileId: '' }))} />
                     </div>
                     <div className="col-span-2">
-                      <label className="block text-xs text-gray-500 mb-1">收货人地址 {mode === 'add' && <span className="text-red-500">*</span>}</label>
+                      <label className="block text-xs text-gray-500 mb-1">收货人地址 <span className="text-red-500">*</span></label>
                       {errorFor('consigneeAddress')}
                       <Input placeholder="收货人地址"
                         value={form.consigneeAddress} onChange={val => onChange(prev => ({ ...prev, consigneeAddress: val as string, recipientProfileId: '' }))} />
@@ -4383,24 +4426,23 @@ function AddOrderWizard({
               </PreviewSection>
             )}
             <PreviewSection title="收件人信息">
-              {mode === 'add' && <PreviewItem label="是否需要出库" value={needsOutboundForStep ? '是' : '否'} />}
-              {(mode === 'edit' || (needsOutboundForStep && !isCustomerPickup)) && (
+              <PreviewItem label="是否需要出库" value={needsOutboundForStep ? '是' : '否'} />
+              {needsOutboundForStep && !isCustomerPickup && (
                 <>
                   <PreviewItem label="收货人名称" value={form.consignee} />
                   <PreviewItem label="收货人电话" value={form.consigneePhone} />
                   <PreviewItem label="收货人地址" value={form.consigneeAddress} />
                 </>
               )}
-              {mode === 'add' && needsOutboundForStep && isCustomerPickup && (
+              {needsOutboundForStep && isCustomerPickup && (
                 <PreviewItem label="收件信息" value="客户自提，无需填写" />
               )}
-              {mode === 'add' && needsOutboundForStep && (
+              {needsOutboundForStep && (
                 <>
                   <PreviewItem label="快递方式" value={getDictLabel(SHIPPING_FEE_MAP, form.shippingFee)} />
-                  <PreviewItem label="自动生成出库单" value={autoOutbound?.enabled === true ? '是' : '否'} />
+                  {mode === 'add' && <PreviewItem label="自动生成出库单" value={autoOutbound?.enabled === true ? '是' : '否'} />}
                 </>
               )}
-              {mode === 'edit' && form.status === 'shipped' && <PreviewItem label="邮寄结算方式" value={getDictLabel(SHIPPING_FEE_MAP, form.shippingFee)} />}
               {mode === 'edit' && form.status === 'shipped' && <PreviewItem label="物流单号" value={form.trackingNumber} />}
               <PreviewItem label="订单状态" value={getDictLabel(ORDER_STATUS_MAP, form.status)} />
             </PreviewSection>

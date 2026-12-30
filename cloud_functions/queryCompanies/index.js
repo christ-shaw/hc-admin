@@ -16,7 +16,10 @@ exports.main = async (event, context) => {
   try {
     let query = db.collection('companies');
     const conditions = {};
-    if (companyName) conditions['companyName'] = db.RegExp({ regexp: companyName, options: 'i' });
+    if (companyName) {
+      const literal = String(companyName).replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+      conditions.companyName = db.RegExp({ regexp: literal, options: 'i' });
+    }
 
     if (Object.keys(conditions).length > 0) {
       query = query.where(conditions);

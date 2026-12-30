@@ -171,3 +171,72 @@ test('部分和全部转租赁2可留空或只填部分信息，空行不写入�
     assert.match(context.getProductStepError(form), /货品品牌/);
   }
 });
+
+test('手工草稿重试只落一单，内容改变必须核对，独立新草稿不受影响', async () => {
+  const { fixture, endpoint } = require('./after-sale-local/runtime.cjs');
+  const app = fixture(), save = endpoint('saveOrders',app);
+  const order = { serialNumber:12, customerName:'本地测试', orderType:'newBusiness', orderAttribute:'rental1' };
+  const draftId = 'dec10000-abcd-4123-8000-890000000000';
+  const submit = (input = order, id = draftId) => save({data:{orders:[input],draftId:id}});
+  const first = await submit();
+  assert.equal(first.success,true,JSON.stringify(first));
+  const retry = await submit(Object.fromEntries(Object.entries(order).reverse()));
+  assert.ok(retry.success && retry.replayed);
+  assert.equal(first.savedIds[0],retry.savedIds[0]);
+  const conflict = await submit({...order,customerName:'修改后的客户'});
+  assert.equal(conflict.success,false);
+  assert.match(conflict.errors[0].error,/已保存/);
+  assert.equal(Object.keys(app.tables.orders).length,2);
+  const another = await submit(order,draftId.slice(0,-1)+'1');
+  assert.ok(another.success && another.savedIds[0]!==first.savedIds[0]);
+  assert.equal((await save({data:{orders:[order,order],draftId}})).success,false);
+});
+
+test('同一草稿并发提交最多创建一条订单', async () => {
+  const { fixture, endpoint } = require('./after-sale-local/runtime.cjs');
+  const app = fixture(), save = endpoint('saveOrders',app);
+  const data = { draftId:'dec10000-abcd-4123-8000-890000000002',orders:[{serialNumber:23,customerName:'并发测试'}] };
+  const results = await Promise.all([save({data}),save({data})]);
+  assert.ok(results.some(result=>result.success));
+  assert.equal(Object.values(app.tables.orders).filter(r=>r.serialNumber===23).length,1);
+  assert.equal((await save({data})).replayed,true);
+});
+
+test('订单编辑遇到新物流关联或寄送信息变化时拒绝覆盖，历史单号受保护', async () => {
+  const { fixture, endpoint } = require('./after-sale-local/runtime.cjs');
+  const app = fixture(), update = endpoint('updateOrder',app);
+  const submit = (expectedShipment,updateData) => update({data:{_id:'source',expectedShipment,updateData}});
+  const original = {...app.tables.orders.source};
+  Object.assign(app.tables.orders.source, { trackingNumber:'OLD',outboundRecordId:'linked',consignee:'甲' });
+  assert.equal((await submit(original,{consignee:'乙'})).success,false);
+  const current = {...app.tables.orders.source};
+  assert.equal((await submit(current,{needsOutbound:false,trackingNumber:''})).success,false);
+  assert.equal(app.tables.orders.source.trackingNumber,'OLD');
+  assert.equal((await submit(current,{consignee:'乙'})).success,true);
+  assert.equal((await submit(current,{consignee:'丙'})).success,false);
+  assert.equal(app.tables.orders.source.consignee,'乙');
+});
+
+test('订单异常筛选与首页使用同一未退回口径，兼容空值并排除旧售后和撤销单',async()=>{
+  const { fixture, endpoint } = require('./after-sale-local/runtime.cjs');
+  const app=fixture(), query=endpoint('queryOrders',app);
+  const base={orderType:'postRentalShip',date:'2026-12-01'};
+  for (const [key,fields] of Object.entries({
+    absent:{},blank:{returnStatus:''},waiting:{returnStatus:'notReturned'},returning:{orderType:'postRentalReturn',returnStatus:'inTransit'},
+    done:{returnStatus:'returned'},manual:{importSource:'manual-after-sale'},cancelled:{cancellationState:'cancelled'},
+  })) app.tables.orders[key]={...base,...fields,_id:key};
+  const page=await query({data:{abnormalStatus:'unreturned'}});
+  assert.equal(page.success,true,JSON.stringify(page));
+  assert.deepEqual(Array.from(page.data,r=>r._id).sort(),['absent','blank','returning','waiting']);
+  const home=await query({data:{action:'dynamicMessages'}});
+  assert.equal(home.data.unreturned.total,page.total);
+});
+
+test('公司名称中的括号和点按字面检索',async()=>{
+  const { fixture, endpoint } = require('./after-sale-local/runtime.cjs');
+  const app=fixture(), query=endpoint('queryCompanies',app);
+  app.tables.companies={a:{_id:'a',companyName:'A.B(总公司)'},b:{_id:'b',companyName:'ACB分公司'}};
+  const page=await query({data:{companyName:'a.b('}});
+  assert.equal(page.success,true);
+  assert.deepEqual(Array.from(page.data,row=>row._id),['a']);
+});

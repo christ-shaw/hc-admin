@@ -57,13 +57,14 @@ function createService({ db, provider, getUser, now = () => Date.now() }) {
   async function log(tx, record, user, action, result) {
     await tx.collection(EVENTS).add({ data: { shipmentId: record._id, operatorId: user.id, action, result, createdAt: iso() } });
   }
+  const shipmentId = (user, requestId) => 'direct_' + hash([user.id, requestId]).slice(0, 32);
   async function create(input, user) {
     let mayHaveReserved = false;
     try {
       const requestId = text(input.requestId, '请求标识', 80);
       if (!/^[a-zA-Z0-9_-]{16,80}$/.test(requestId)) fail('请求标识无效');
       const normalized = normalize(input), digest = hash(normalized);
-      const id = 'direct_' + hash([user.id, requestId]).slice(0, 32);
+      const id = shipmentId(user, requestId);
       const existing = await read(db, id);
       if (existing) {
         mayHaveReserved = true;
@@ -160,7 +161,8 @@ function createService({ db, provider, getUser, now = () => Date.now() }) {
       else if (action === 'create') data = await create(input, user);
       else if (action === 'list') data = await list(input);
       else if (action === 'get') {
-        data = await read(db, text(input.id, '寄件记录', 64));
+        const id = input.requestId ? shipmentId(user, text(input.requestId, '请求标识', 80)) : text(input.id, '寄件记录', 64);
+        data = await read(db, id);
         if (!data) fail('直接寄件记录不存在');
       } else data = await operate(input, action, user);
       if (action === 'print' && !data.success) return { success: false, errMsg: data.errMsg };

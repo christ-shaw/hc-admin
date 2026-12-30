@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Columns3 } from 'lucide-react';
 import { Popup } from 'tdesign-react';
 import { getDictLabel, type OrderRecord } from '../../types';
-import { displayOrderAmount } from '../../utils/orderProducts';
+import { displayOrderAmount, hasUnreceivedPayment } from '../../utils/orderProducts';
 import { CopyableText } from '../ui/CopyableText';
 import './orders.css';
 
@@ -23,20 +23,21 @@ function readPreferences(): Preferences {
 }
 
 export function useOrderView() {
-  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 640px)').matches);
+  const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 640px)');
-    const resize = () => setNarrow(media.matches);
-    media.addEventListener('change', resize);
-    return () => media.removeEventListener('change', resize);
+    const resize = () => setWidth(window.innerWidth);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
   }, []);
+  const narrow = width < 920;
+  const condensed = !narrow && width < 1360;
   const [preferences, setPreferences] = useState(readPreferences);
   function change(next: Preferences) {
     setPreferences(next);
     try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* Session only. */ }
   }
   const { view, hidden } = preferences;
-  return { view, hidden, narrow, toolbar: (
+  return { view, hidden, narrow, condensed, toolbar: (
     <div className="order-view" role="group" aria-label="表格视图">
       {(Object.keys(views) as View[]).map(name =>
         <button type="button" key={name} aria-pressed={view === name} onClick={() => change({ view: name, hidden })}>{views[name]}</button>)}
@@ -57,7 +58,7 @@ export function useOrderView() {
 
 type Cell = { row: OrderRecord };
 type Column = { colKey: string; width: number; cell?: (params: Cell) => ReactNode };
-export function groupedColumns<T extends Column>(columns: T[], hidden: string[], narrow: boolean) {
+export function groupedColumns<T extends Column>(columns: T[], hidden: string[], narrow: boolean, condensed: boolean) {
   const fields = new Map(columns.map(column => [column.colKey, column]));
   const render = (name: string, row: OrderRecord) => fields.get(name)?.cell?.({ row });
   if (narrow) {
@@ -68,7 +69,7 @@ export function groupedColumns<T extends Column>(columns: T[], hidden: string[],
         <div className="grid gap-1">
           <div className="flex flex-wrap justify-between"><strong>#{row.serialNumber} · {render('date', row)}</strong>{render('status', row)}</div>
           <CopyableText label="网店订单号" value={row.onlineOrderNumber} />
-          <div>{render('customerName', row)} · {render('salesChannel', row)} · {render('salesperson', row)}</div>
+          <div>{render('customerName', row)}<small>{render('salesChannel', row)} · {render('salesperson', row)}</small></div>
           {!hidden.includes('orderType') && <small>{render('orderType', row)} · {render('orderAttribute', row)} · {render('orderSource', row)}</small>}
           <div>{render('productInfo', row)}</div>
           <strong>{!hidden.includes('quantity') && <>{render('quantity', row)} 台 · </>}{render('amount', row)}</strong>
@@ -83,35 +84,42 @@ export function groupedColumns<T extends Column>(columns: T[], hidden: string[],
     if (hidden.includes(colKey)) return [];
     switch (colKey) {
       case 'serialNumber':
-        return [{ ...column, title: '订单 / 日期', width: 148, cell: ({ row }: Cell) => <>
+        return [{ ...column, title: '订单 / 日期', width: 176, cell: ({ row }: Cell) => <>
           <div className="order-id"><strong>#{row.serialNumber}</strong> <small>{render('date', row)}</small></div>
           <CopyableText label="网店订单号" value={row.onlineOrderNumber} />
+          {condensed && !hidden.includes('trackingNumber') && row.trackingNumber && <div>{render('trackingNumber', row)}</div>}
         </> }];
       case 'customerName':
-        return [{ ...column, width: 156, title: '客户 / 渠道 · 人员', cell: ({ row }: Cell) => <>
+        return [{ ...column, width: 132, title: '客户 / 渠道 · 人员', cell: ({ row }: Cell) => <>
           <strong>{render('customerName', row)}</strong>
           <small>{render('salesChannel', row)} · {render('salesperson', row)}</small>
         </> }];
       case 'orderType':
-        return [{ ...column, width: 112, title: '类型 / 属性', cell: ({ row }: Cell) => <>
+        if (condensed) return [];
+        return [{ ...column, width: 102, title: '类型 / 属性', cell: ({ row }: Cell) => <>
           <div>{render('orderType', row)}</div>
           <small>{render('orderAttribute', row)} · {render('orderSource', row)}</small>
         </> }];
       case 'date': case 'salesChannel': case 'salesperson': case 'orderAttribute': case 'orderSource': case 'onlineOrderNumber':
         return [];
-      case 'trackingNumber': return [{ ...column, width: 137 }];
-      case 'productInfo': return [{ ...column, width: 146 }];
-      case 'quantity': return [{ ...column, width: 48, align: 'right' }];
-      case 'op': return [{ ...column, width: 147 }];
-      case 'status': return [{ ...column, width: 98 }];
+      case 'trackingNumber': return condensed ? [] : [{ ...column, width: 156 }];
+      case 'productInfo': return condensed ? [{ ...column, title: '货品 / 订单', width: 144, cell: ({ row }: Cell) =>
+        <>{render('productInfo', row)}
+          {!hidden.includes('quantity') && <strong>共 {render('quantity', row)} 台</strong>}
+          {!hidden.includes('orderType') && <small>{render('orderType', row)} · {render('orderAttribute', row)} · {render('orderSource', row)}</small>}
+        </> }] : [{ ...column, width: 136 }];
+      case 'quantity': return condensed ? [] : [{ ...column, width: 48, align: 'right' }];
+      case 'op': return [{ ...column, width: 132 }];
+      case 'status': return [{ ...column, width: 90 }];
       case 'amount': return [{ ...column, width: 110 }];
       default: return [column];
     }
   });
 }
 
-export function OrderSplit({ records, current, statuses, onSelect, children }: {
+export function OrderSplit({ records, current, statuses, needsReturn, onSelect, children }: {
   records: OrderRecord[]; current: OrderRecord; statuses: Record<string, string>;
+  needsReturn: (record: OrderRecord) => boolean;
   onSelect: (record: OrderRecord) => void; children: ReactNode;
 }) {
   const [keyword, setKeyword] = useState('');
@@ -132,6 +140,10 @@ export function OrderSplit({ records, current, statuses, onSelect, children }: {
         <button type="button" key={record._id} aria-current={record._id === current._id ? 'true' : undefined}
           onClick={() => onSelect(record)}>
           <strong>#{record.serialNumber}　{record.customerName || '—'}</strong>
+          {(!record.cancellationState || record.cancellationState === 'active') && !record.afterSaleReshipCancellationTaskId &&
+            <span className="flex gap-2 text-xs font-medium text-red-700">
+              {hasUnreceivedPayment(record) && '未收款'} {needsReturn(record) && '未退回'}
+            </span>}
           <span>{record.onlineOrderNumber || '—'}</span>
           <span className="flex flex-wrap justify-between gap-1">
             {record.cancellationState === 'cancelled' ? '已撤销' : record.cancellationState === 'cancelling' ? '撤销中' : getDictLabel(statuses, record.status)}

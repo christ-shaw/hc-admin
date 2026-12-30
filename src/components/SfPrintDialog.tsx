@@ -116,7 +116,8 @@ export function SfPrintDialog({
   const autoStartedKeyRef = useRef('');
   // 多次补打时，后一次失败不能抹掉前一次的成功记录。
   const [printedInBatch, setPrintedInBatch] = useState<Set<string>>(() => new Set());
-  const reprints = records.filter(row => hasPrintHistory(row) || printedInBatch.has(row.order._id));
+  const [unconfirmed, setUnconfirmed] = useState<Set<string>>(() => new Set());
+  const reprints = records.filter(row => hasPrintHistory(row) || printedInBatch.has(row.order._id) || unconfirmed.has(row.order._id));
   const updateBatchProgress = (results: BatchPrintResult[]) => {
     const last = results[results.length - 1];
     if (last.success) setPrintedInBatch(prev => new Set(prev).add(last.sourceOrderId));
@@ -126,7 +127,7 @@ export function SfPrintDialog({
   const confirmPrint = () => {
     if (!reprints.length) return true;
     const labels = reprints.map(row => row.currentSfOrder?.waybillNo || getOrderLabel(row));
-    return window.confirm(`本次 ${records.length} 张面单中有 ${labels.length} 张已有打印记录：${labels.join('、')}。请先核对已出面单，确认继续补打吗？`);
+    return window.confirm(`本次 ${records.length} 张面单中有 ${labels.length} 张已有打印记录或结果未确认：${labels.join('、')}。请先核对已出面单，确认继续补打吗？`);
   };
 
   const pluginUsable = platform === 'windows'
@@ -179,6 +180,7 @@ export function SfPrintDialog({
     setBatchPrintingOrderId('');
     setBatchResults([]);
     setPrintedInBatch(new Set());
+    setUnconfirmed(new Set());
 
     if (platform !== 'windows') return;
     setInitializing(true);
@@ -283,7 +285,14 @@ export function SfPrintDialog({
       version: prepared.version,
       documents: prepared.documents,
     };
-    const callback = await executeSfPluginPrint(instance, printData, operation);
+    const callback = await executeSfPluginPrint(instance, printData, operation).catch(error => {
+      // A missing callback does not mean the printer rejected the job.
+      if (operation === 'print') setUnconfirmed(prev => new Set(prev).add(target.order._id));
+      throw error;
+    });
+    if (operation === 'print' && callback.code === 1) {
+      setPrintedInBatch(prev => new Set(prev).add(target.order._id));
+    }
     const recorded = await recordResult(prepared.requestID, operation, callback);
     return { prepared, callback, recorded };
   };
@@ -491,7 +500,7 @@ export function SfPrintDialog({
         <div className="space-y-4 text-sm">
           {reprints.length > 0 && (
             <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
-              {isBatch ? `${reprints.length} 张面单已有打印记录` :
+              {unconfirmed.size ? `有 ${unconfirmed.size} 张面单打印结果未确认` : isBatch ? `${reprints.length} 张面单已有打印记录` :
                 `该运单已有打印记录${primaryRecord.currentSfOrder?.printCount ? '（' + primaryRecord.currentSfOrder.printCount + ' 次）' : ''}`}
               ，请核对后再补打，避免重复贴单。
             </div>

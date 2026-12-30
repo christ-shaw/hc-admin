@@ -126,6 +126,16 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
     }
     setConfirm(true);
   }
+  function checkPending(payload: Draft) {
+    return run(async () => {
+      const existing = await api<Shipment>('get', { requestId: payload.requestId });
+      if (!existing?._id) throw new Error('暂未查到原请求，请保留并恢复上次请求');
+      clearPending();
+      setOpen(false);
+      setDetail(existing);
+      await load(1);
+    });
+  }
   async function submit(payload = draft) {
     if (!can('directSf:create')) return;
     await run(async () => {
@@ -172,9 +182,10 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
     {pending && <div className="rounded-lg border border-[#F5D0A9] bg-[#FFF8F0] p-4 text-sm text-[#904507]">
       上一次提交的响应尚未确认（{pending.receiver.contact}）。请先恢复该请求，避免重复寄件。
       <Button className="ml-3" variant="outline" disabled={!can('directSf:create')} loading={busy} onClick={() => submit(pending)}>恢复上次请求</Button>
-      <p className="mt-2 text-xs">恢复会沿用上次请求，不重复生成单号。状态为“待确认”的记录请使用“查询结果”。</p>
+      <Button className="ml-3" variant="outline" disabled={busy} onClick={() => checkPending(pending)}>仅核对已有记录</Button>
+      <p className="mt-2 text-xs">查到原寄件记录后会自动解除新建限制。恢复会沿用上次请求，不重复生成单号。状态为“待确认”的记录请使用“查询结果”。</p>
     </div>}
-    <FilterCard><form className="flex flex-wrap items-center gap-3" onSubmit={e => { e.preventDefault(); filters.current = { status, keyword, searchField }; void load(1); }}>
+    <FilterCard mobileCount={Number(!!keyword) + Number(!!status)}><form className="flex flex-wrap items-center gap-3" onSubmit={e => { e.preventDefault(); filters.current = { status, keyword, searchField }; void load(1); }}>
       <Select aria-label="查询字段" value={searchField} onChange={value => setSearchField(String(value))} style={{ width: 130 }} options={[{ label: '收件人姓名', value: 'name' }, { label: '收件电话', value: 'phone' }, { label: '快递单号', value: 'waybill' }]} />
       <Input aria-label="查询内容" placeholder="输入查询内容" value={keyword} onChange={setKeyword} clearable style={{ width: 220 }} />
       <Select aria-label="寄件状态" value={status} onChange={value => setStatus(String(value))} style={{ width: 140 }} options={[{ label: '全部状态', value: '' }, ...Object.entries(labels).map(([value, label]) => ({ value, label }))]} />
@@ -186,7 +197,7 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
       <span className="text-sm text-muted">第 {page} 页</span>
       <Button size="small" variant="outline" disabled={!hasMore || loading} onClick={() => load(page + 1)}>下一页</Button>
     </>}>
-      <Table rowKey="_id" tableLayout="fixed" size="small" hover stripe data={rows} loading={loading} empty="暂无直接寄件记录" columns={[
+      <Table rowKey="_id" tableLayout="fixed" size="small" hover stripe data={rows} loading={loading} empty={error ? '寄件记录读取失败，请重试' : '暂无直接寄件记录'} columns={[
         { colKey: 'receiver', title: '收件人', width: 135, cell: ({ row }) => <div><div>{row.receiver.contact}</div><div className="text-xs text-gray-500">{row.receiver.tel}</div></div> },
         { colKey: 'address', title: '收件地址', width: 200, cell: ({ row }) => row.receiver.address },
         { colKey: 'waybillNo', title: '快递单号', width: 158, cell: ({ row }) => <CopyableText value={row.waybillNo} label="快递单号" /> },

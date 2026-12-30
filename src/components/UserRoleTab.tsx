@@ -1,3 +1,4 @@
+import { LoadError } from './ui/LoadError';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Dialog, Input, MessagePlugin, Select, Table } from 'tdesign-react';
 import { Edit2, Plus, RefreshCw, Trash2, UserCog } from 'lucide-react';
@@ -172,6 +173,7 @@ function DirectoryDialog({ onClose, onSynced }: { onClose: () => void; onSynced:
 export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
   const [users, setUsers] = useState<UserRoleRecord[]>([]);
   const [roles, setRoles] = useState<RoleRecord[]>([]);
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const [mini, setMini] = useState(false);
@@ -195,6 +197,7 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
   const [assigning, setAssigning] = useState(false);
 
   const loadUsers = async () => {
+    setLoadError('');
     setLoading(true);
     try {
       const result = await callFunction<ManageUserRolesResult>('manageUserRoles', {
@@ -203,10 +206,10 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
       if (result.success) {
         setUsers(result.data || []);
       } else {
-        MessagePlugin.error(result.errMsg || '获取用户列表失败');
+        setLoadError(result.errMsg || '获取用户列表失败');
       }
     } catch (err) {
-      MessagePlugin.error('获取用户列表失败: ' + String(err));
+      setLoadError('获取用户列表失败: ' + String(err));
     } finally {
       setLoading(false);
     }
@@ -455,7 +458,9 @@ export function UserRoleTab({ onChanged }: { onChanged?: () => void }) {
       <p className="text-sm text-gray-500">{mini
         ? '小程序用户通过微信 OpenID 单独管理。'
         : '从 CloudBase 选择登录账号，按 UID 同步资料。后台访问权限由 HC 角色决定。'}</p>
-      <Table key={String(mini)} data={users.filter(u => isMini(u) === mini)} columns={columns} loading={loading} rowKey="userId" stripe hover />
+      {loadError ? <LoadError message={loadError} retry={loadUsers} /> : (
+        <Table key={String(mini)} data={users.filter(u => isMini(u) === mini)} columns={columns} loading={loading} rowKey="userId" stripe hover />
+      )}
       {directoryOpen && <DirectoryDialog onClose={() => setDirectoryOpen(false)}
         onSynced={() => { setDirectoryOpen(false); loadUsers(); }} />}
 

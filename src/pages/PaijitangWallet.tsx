@@ -196,13 +196,13 @@ export function PaijitangWallet() {
         {can('paijitang:sync') && <button disabled={syncing} onClick={()=>sync()}>{syncing?'正在读取拍机堂':'同步本浏览器账户'}</button>}</div>
       </div>
     </header>
-    {(syncError || companyError || error) && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{[syncError,companyError,error].filter(Boolean).join(' · ')}</div>}
+    {(syncError || companyError || error) && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{[syncError,companyError,error].filter(Boolean).join(' · ')} {(companyError || error) && <button className="underline" onClick={()=>setVersion(v=>v+1)}>重试</button>}</div>}
     <WalletCalendar month={month} today={shanghaiDay()} selected={day} entries={entries} select={setDay}
       changeMonth={value=>setDay(value===shanghaiDay().slice(0,7)?shanghaiDay():value+'-01')}/>
     <section aria-label="所选日期明细" aria-live="polite" className="space-y-3">
       <h3 className="text-lg font-semibold">账户余额 · {day} <span className="ml-2 text-sm font-normal text-slate-500">{company}</span></h3>
       {canUpload && company && day<shanghaiDay() && <button className="text-sm text-blue-700 underline" disabled={syncing} onClick={()=>sync(day)}>补采所选日及次日账单</button>}
-      {loadingCalendar ? <p>正在读取月度余额…</p> : !entry ? <div className={panel}>
+      {companyError || error ? null : loadingCalendar ? <p>正在读取月度余额…</p> : !entry ? <div className={panel}>
         <p>该日暂无同步记录。</p>
         {latestBalanceDay && <button className="mt-2 text-sm text-blue-700 underline" onClick={()=>setDay(latestBalanceDay)}>
           查看本月最近余额（{latestBalanceDay}）

@@ -166,6 +166,10 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
   await p.getByText('待核明细').click();
   await p.getByText('账单租金结算').waitFor();
   assert.equal(calls.at(-1).version, 'check');
+  p.once('dialog', dialog => dialog.dismiss());
+  await p.getByText('重试核算').click();
+  assert.equal(calls.some(c => c.action === 'retry'), false);
+  p.once('dialog', dialog => dialog.accept());
   await p.getByText('重试核算').click();
   await p.getByText('待核明细').waitFor();
   assert.ok(calls.some((c) => c.action === 'retry' && c.updatedAt === 2));
@@ -187,6 +191,13 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
   if (process.env.HC_TEST_CSS) {
     for (const width of [1320, 390, 320]) {
       await p.setViewportSize({ width, height: 880 });
+      if (width === 390) {
+        const start = await p.getByLabel('开始日期').boundingBox();
+        const end = await p.getByLabel('结束日期').boundingBox();
+        assert.equal(start.y, end.y);
+        assert.ok(await p.locator('.rrzu-days').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        if (process.env.CAPTURE_UI) await p.screenshot({path:'tmp/人人租-390.png'});
+      }
       assert.ok(
         await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         'layout ' + width,

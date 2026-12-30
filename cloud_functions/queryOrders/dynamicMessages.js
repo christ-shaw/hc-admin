@@ -27,13 +27,17 @@ function newest(orders) {
   }).slice(0, DISPLAY_LIMIT);
 }
 
-async function queryDynamicMessages(db) {
-  const _ = db.command;
-  const unreturnedCondition = {
+function pendingReturns(_) {
+  return {
     orderType: _.in(['postRentalShip', 'postRentalReturn']),
     returnStatus: _.neq('returned'),
     importSource: _.neq('manual-after-sale'),
   };
+}
+
+async function queryDynamicMessages(db) {
+  const _ = db.command;
+  const unreturnedCondition = pendingReturns(_);
   const unpaidCondition = _.or([
     { paymentAccount: '未收款' }, { 'paymentSplits.account': '未收款' },
     { 'products.paymentAccount': '未收款' }, { 'products.paymentSplits.account': '未收款' },
@@ -73,4 +77,4 @@ async function queryDynamicMessages(db) {
   } } };
 }
 
-module.exports = { queryDynamicMessages };
+module.exports = { queryDynamicMessages, pendingReturns };

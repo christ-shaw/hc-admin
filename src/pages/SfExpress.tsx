@@ -169,6 +169,8 @@ function getOrderLabel(record: OrderRecord) {
 
 function canBatchApply(row: SfExpressWorkbenchRow) {
   return ['not_created', 'failed', 'cancelled'].includes(row.sfStatus)
+    && row.order.needsOutbound !== false && !row.order.trackingNumber
+    && (!row.currentSfOrder || row.currentSfOrder.sourceOrderId === row.order._id)
     && getMissingFields(row.order).length === 0;
 }
 
@@ -179,7 +181,7 @@ function canMergeOrder(row: SfExpressWorkbenchRow) {
     && !row.currentSfOrder?.waybillNo
     && !row.currentSfOrder?.printCount
     && !row.currentSfOrder?.lastPrintTime
-    && (row.currentSfOrder?.linkedOrderIds.length || 0) <= 1
+    && (row.currentSfOrder?.linkedOrderIds?.length || 0) <= 1
     && row.order.needsOutbound !== false
     && ['prepaid', 'cod'].includes(normalizeShippingFee(row.order.shippingFee));
 }
@@ -225,6 +227,15 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   const selectedCursors = useRef(new Map<string, string | null>());
   const verification = useRef(0);
   const [checkingSelection, setCheckingSelection] = useState(false);
+  const [queryError, setQueryError] = useState('');
+  const [mobile, setMobile] = useState(() => window.innerWidth <= 760);
+  useEffect(() => {
+    const resize = () => setMobile(window.innerWidth <= 760);
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, []);
+  const selectable = (row: SfExpressWorkbenchRow) => canPrintWaybill &&
+    (canBatchPrint(row) || (canManageOrders && (canMergeOrder(row) || canBatchApply(row))));
   const [selectedRows, setSelectedRows] = useState<Record<string, TableRow>>({});
   const [mergeTargets, setMergeTargets] = useState<TableRow[]>([]);
   const [mergeRecipientId, setMergeRecipientId] = useState('');
@@ -239,6 +250,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     [selectedRows],
   );
   const selectedBatchCount = selectedApplyRows.length + selectedPrintRows.length;
+  const selection = Object.values(selectedRows);
+  const mergeAllowed = canManageOrders && selection.every(canMergeOrder);
+  const batchAllowed = selectedBatchCount === selection.length && (canManageOrders || !selectedApplyRows.length);
   const [sfProfile, setSfProfile] = useState<'hongcheng' | 'huichuan'>('hongcheng');
   const [sfEnv, setSfEnv] = useState<'sandbox' | 'production' | ''>('');
   const [dataModelVersion, setDataModelVersion] = useState(1);
@@ -279,13 +293,14 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     setCheckingSelection(false);
     const request = ++latestRequest.current;
     submittedFilters.current = targetFilters;
+    setQueryError('');
     setLoading(true);
     try {
       const result = await callFunction<QueryResult>('querySfExpressOrders', {
         data: { limit: PAGE_SIZE, cursor, ...targetFilters },
       });
       if (request !== latestRequest.current) return;
-      if (result.success === false) throw new Error(result.errMsg || '查询失败');
+      if (!result.success || !Array.isArray(result.data)) throw new Error(result.errMsg || '查询失败');
       const updated = (result.data || []).filter(row => row.sfStatus !== 'not_required')
         .map(row => ({ ...row, _id: row.order._id }));
       setRows(updated);
@@ -293,7 +308,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         const next = { ...previous };
         for (const row of updated) {
           if (!previous[row._id]) continue;
-          if (canMergeOrder(row)) next[row._id] = row;
+          if (selectable(row)) next[row._id] = row;
           else delete next[row._id];
         }
         return next;
@@ -310,7 +325,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       setRows([]);
       setNextCursor(null);
       setHasMore(false);
-      MessagePlugin.error('顺丰订单查询失败：' + (error instanceof Error ? error.message : String(error)));
+      setSelectedRows({});
+      selectedCursors.current.clear();
+      setQueryError('顺丰订单查询失败：' + (error instanceof Error ? error.message : String(error)));
     } finally {
       if (request === latestRequest.current) setLoading(false);
     }
@@ -417,7 +434,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     setSelectedRows(previous => {
       const next = { ...previous };
       for (const row of rows) {
-        if (selectedKeys.has(row._id) && canMergeOrder(row)) next[row._id] = row;
+        if (selectedKeys.has(row._id) && selectable(row)) next[row._id] = row;
         else delete next[row._id];
       }
       return next;
@@ -425,8 +442,10 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   // 只复核勾选涉及的分页。任一订单或环境变化时先返回列表，禁止按旧快照出单。
-  const verifySelection = async (open: () => void) => {
+  const verifySelection = async (action: 'merge' | 'batch', open: () => void) => {
     if (checkingSelection || loading || applying || batchApplying || merging) return;
+    if (!canPrintWaybill || selection.length < 2 || selection.length > 20 ||
+        (action === 'merge' ? !mergeAllowed : !batchAllowed)) return;
     const id = ++verification.current;
     const targets = Object.values(selectedRows);
     const cursors = new Set(targets.map(row => selectedCursors.current.get(row._id) ?? null));
@@ -447,7 +466,13 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       }
       const changed = targets.filter(row => {
         const next = fresh.get(row._id);
-        if (!next || !canMergeOrder(next) || next.sfStatus !== row.sfStatus) return true;
+        if (!next || next.sfStatus !== row.sfStatus || !selectable(next)) return true;
+        if (action === 'merge' ? !canMergeOrder(next) : !(canBatchApply(next) || canBatchPrint(next))) return true;
+        if (next.currentSfOrder?._id !== row.currentSfOrder?._id ||
+          next.currentSfOrder?.waybillNo !== row.currentSfOrder?.waybillNo ||
+          next.currentSfOrder?.printCount !== row.currentSfOrder?.printCount ||
+          next.currentSfOrder?.lastPrintTime !== row.currentSfOrder?.lastPrintTime ||
+          next.order.trackingNumber !== row.order.trackingNumber) return true;
         return next.order.consignee !== row.order.consignee || next.order.consigneePhone !== row.order.consigneePhone
           || next.order.consigneeAddress !== row.order.consigneeAddress || next.order.shippingFee !== row.order.shippingFee
           || getProductSummary(next.order) !== getProductSummary(row.order);
@@ -527,7 +552,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   const handleApply = async (printAfterApply: boolean) => {
-    if (!applyTarget || applyingRef.current || batchApplying || merging || printingId) return;
+    if (!canManageOrders || !applyTarget || applyingRef.current || batchApplying || merging || printingId) return;
     const shouldPrint = printAfterApply && canPrintWaybill;
     if (shouldPrint && !preparePdfWindows([applyTarget])) return;
     const orderId = applyTarget.order._id;
@@ -584,9 +609,10 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
     if (selectedApplyRows.length === 0) {
-      if (!preparePdfWindows(selectedPrintRows)) return;
+      // 复核为异步操作，打印窗口由用户在打印对话框内点击后创建。
+      selectedCursors.current.clear();
       setSelectedRows({});
-      setBatchPrintAutoStart(true);
+      setBatchPrintAutoStart(false);
       setBatchPrintTargets([...selectedPrintRows]);
       return;
     }
@@ -623,9 +649,10 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   const handleBatchApply = async () => {
-    if (!batchApplyTargets.length || batchApplying || batchApplyResults.length) return;
+    if (!canManageOrders || !canPrintWaybill || !batchApplyTargets.length || batchApplying || batchApplyResults.length) return;
     const pendingPrintTargets = [...batchExistingPrintTargets, ...batchApplyTargets];
-    if (!preparePdfWindows(pendingPrintTargets)) return;
+    const requiresConfirmation = batchExistingPrintTargets.some(hasPrintHistory);
+    if (!requiresConfirmation && !preparePdfWindows(pendingPrintTargets)) return;
     setBatchApplying(true);
     setBatchApplyProgress(0);
     setBatchApplyingOrderId('');
@@ -692,7 +719,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           setBatchExistingPrintTargets([]);
           setBatchApplyResults([]);
         }
-        setBatchPrintAutoStart(true);
+        setBatchPrintAutoStart(!requiresConfirmation);
         setBatchPrintTargets(printTargets);
       }
     } finally {
@@ -726,7 +753,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   const handleCancel = async () => {
-    if (!cancelTarget?.currentSfOrder) return;
+    if (!canManageOrders || !cancelTarget?.currentSfOrder) return;
     setCancelling(true);
     try {
       const result = await callFunction<SfActionResult>('cancelSfExpress', {
@@ -744,7 +771,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
   };
 
   const handleShipmentAction = async () => {
-    if (!shipmentConfirm) return;
+    if (!canManageOrders || !shipmentConfirm) return;
     const { row, action } = shipmentConfirm;
     const sfOrder = row.currentSfOrder;
     if (!sfOrder) return;
@@ -818,13 +845,13 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       type: 'multiple' as const,
       width: 46,
       checkProps: ({ row }: { row: TableRow }) => ({
-        disabled: loading || checkingSelection || batchApplying || merging || !canMergeOrder(row),
-        title: !canMergeOrder(row)
-          ? '仅未生成过快递单号、未打印的顺丰订单可以勾选'
+        disabled: loading || checkingSelection || batchApplying || merging || !selectable(row),
+        title: !selectable(row)
+          ? '仅可选择符合出单条件的订单或可打印的主运单'
           : '',
       }),
     },
-    { colKey: 'serialNumber', title: '订单 / 网店单号', width: 144, cell: ({ row }: { row: TableRow }) => (
+    { colKey: 'serialNumber', title: '订单 / 网店单号', width: 178, cell: ({ row }: { row: TableRow }) => (
       <div><strong>#{row.order.serialNumber}</strong>
         <p><CopyableText label="网店订单号" value={row.order.onlineOrderNumber} /></p></div>) },
     { colKey: 'consignee', title: '收件人 / 电话', width: 124, cell: ({ row }: { row: TableRow }) => (
@@ -842,7 +869,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         return (
           <div>
             <StatusPill theme={meta.theme === 'primary' ? 'info' : meta.theme} label={meta.label} />
-            {row.otherEnvSummary.map(item => (
+            {row.otherEnvSummary?.map(item => (
               <Tag key={item.env} className="ml-1" theme="warning" variant="light">
                 {item.env === 'production' ? '生产' : '沙箱'}有记录
               </Tag>
@@ -865,8 +892,8 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       cell: ({ row }: { row: TableRow }) => {
         const shipment = row.currentSfOrder;
         if (!shipment) return '-';
-        const meta = SHIPMENT_STATUS_META[shipment.shipmentStatus];
-        const isSharedShipment = shipment.linkedOrderIds.length > 1;
+        const meta = SHIPMENT_STATUS_META[shipment.shipmentStatus] || { label: '状态待核对', theme: 'default' as const };
+        const isSharedShipment = shipment.linkedOrderIds?.length > 1;
         const isPrimaryOrder = shipment.sourceOrderId === row.order._id;
         const masterShipmentLabel = shipment.sourceOnlineOrderNumber
           || (shipment.sourceSerialNumber ? `序号 ${shipment.sourceSerialNumber}` : '主顺丰单');
@@ -874,7 +901,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           <div className="text-xs text-gray-500">
             <StatusPill theme={meta.theme === 'primary' ? 'info' : meta.theme} label={meta.label} />
             <div className="mt-1">
-              {shipment.linkedOrderIds.length} 张订单 / {shipment.linkedOutboundIds.length} 张出库单
+              {shipment.linkedOrderIds?.length} 张订单 / {shipment.linkedOutboundIds?.length ?? 0} 张出库单
             </div>
             {isSharedShipment && (
               isPrimaryOrder ? (
@@ -892,7 +919,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
               )
             )}
             {shipment.sourceOrderId === row.order._id ? (
-              <div>导出 {row.exportSummary.count} 次 / 打印 {row.currentSfOrder?.printCount || 0} 次</div>
+              <div>导出 {row.exportSummary?.count ?? 0} 次 / 打印 {row.currentSfOrder?.printCount || 0} 次</div>
             ) : (
               <div>面单：由主顺丰单打印</div>
             )}
@@ -933,13 +960,13 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           && row.order.sharedWaybill === true;
         const canOpenMasterOrder = !!row.currentSfOrder
           && !isPrimaryShipmentOrder
-          && row.currentSfOrder.linkedOrderIds.length > 1
+          && row.currentSfOrder.linkedOrderIds?.length > 1
           && !!row.currentSfOrder.sourceOrderId;
         const needsHandoverConfirmation = canManageShipment
-          && (row.currentSfOrder?.needsHandoverConfirmation || (row.currentSfOrder?.linkedOrderIds.length || 0) > 1);
+          && (row.currentSfOrder?.needsHandoverConfirmation || (row.currentSfOrder?.linkedOrderIds?.length || 0) > 1);
         const canCancel = row.sfStatus === 'applied'
-          && (row.currentSfOrder?.linkedOrderIds.length || 0) <= 1;
-        const more = [
+          && (row.currentSfOrder?.linkedOrderIds?.length || 0) <= 1;
+        const more = canManageOrders ? [
           ...(canManagePrimary && row.currentSfOrder?.waybillNo
             ? [{ content: '追加订单', value: 'append', disabled: !canManageOrders, onClick: () => setAppendTarget(row) }] : []),
           ...(needsHandoverConfirmation && isPrimaryShipmentOrder ? [{ content: '确认交接', value: 'handover',
@@ -947,10 +974,10 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           ...(canDetachShipment ? [{ content: '解除共享', value: 'detach', theme: 'error' as const,
             onClick: () => setShipmentConfirm({ row, action: 'detach' }) }] : []),
           ...(canCancel ? [{ content: '取消运单', value: 'cancel', theme: 'error' as const, onClick: () => setCancelTarget(row) }] : []),
-        ];
+        ] : [];
         return (
           <div className="flex flex-wrap items-center gap-1">
-            {(canApply || canRetry) && (
+            {canManageOrders && (canApply || canRetry) && (
               <Button
                 size="small"
                 theme="primary"
@@ -961,7 +988,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
                 {canRetry ? '重试' : row.sfStatus === 'cancelled' ? '重新生成' : '生成顺丰单'}
               </Button>
             )}
-            {canQuery && (
+            {canManageOrders && canQuery && (
               <Button
                 size="small"
                 variant="outline"
@@ -972,7 +999,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
                 查询
               </Button>
             )}
-            {canPrint && (
+            {canPrint && canPrintWaybill && (
               <Button
                 size="small"
                 theme="primary"
@@ -1005,14 +1032,23 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
     },
   ];
 
+  const details = columns.filter(col => col.colKey !== 'row-select');
+  const checks = canPrintWaybill ? columns.filter(col => col.colKey === 'row-select') : [];
+  const displayColumns = mobile ? [...checks, {
+    colKey: 'summary', title: '寄件信息', width: 228,
+    cell: ({ row }: { row: TableRow }) => <div className="grid gap-2 py-1">
+      {details.map(col => col.cell && <div key={col.colKey}>{col.cell({ row })}</div>)}
+    </div>,
+  }] : [...checks, ...details];
+
   return (
-    <div className="min-w-0 space-y-4 tabular-nums">
+    <div className="sf-workspace min-w-0 space-y-4 tabular-nums">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           {!embedded && <h1 className="flex items-center gap-2 text-2xl font-semibold text-gray-800">
             <Truck size={24} />顺丰快递
           </h1>}
-          <p className="mt-1 text-gray-500">勾选 2–20 条未出单、未打印的顺丰订单可合并出单。已有单号的主单在交接前可通过「更多 → 追加订单」合寄，无需先打印。</p>
+          {canPrintWaybill && <p className="text-sm text-muted">每次可选 2–20 条。{canManageOrders && '仅未出单且未打印的订单可合并。'}已有单号请选择主单打印。</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Tag theme={sfEnv === 'production' ? 'danger' : sfEnv === 'sandbox' ? 'success' : 'warning'} variant="light">
@@ -1021,36 +1057,38 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           {cutoverDate && <Tag variant="light">V2 切换日：{cutoverDate}</Tag>}
           {dataModelVersion !== 2 && <Tag theme="warning" variant="light">V2 尚未启用</Tag>}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button theme="primary" icon={<Link2 size={16} />}
-            disabled={checkingSelection || loading || !canPrintWaybill || !canManageOrders || Object.keys(selectedRows).length < 2
+        {canPrintWaybill && !!selection.length && <div className="flex flex-wrap items-center gap-2">
+          {canManageOrders && <Button theme="primary" icon={<Link2 size={16} />}
+            disabled={checkingSelection || loading || !mergeAllowed || Object.keys(selectedRows).length < 2
               || Object.keys(selectedRows).length > 20 || merging || batchApplying || applying || dataModelVersion !== 2}
-            onClick={() => void verifySelection(() => { setMergeTargets(Object.values(selectedRows)); setMergeRecipientId(''); })}>
-            合并出单（{Object.keys(selectedRows).length}）
-          </Button>
+            onClick={() => void verifySelection('merge', () => { setMergeTargets(Object.values(selectedRows)); setMergeRecipientId(''); })}>
+            合并出单（{selection.length}）
+          </Button>}
           <Button
             theme="primary"
             icon={<Printer size={16} />}
             disabled={
               !canPrintWaybill
-              || checkingSelection || loading || merging || selectedBatchCount < 2
+              || !batchAllowed || selection.length > 20 || checkingSelection || loading || merging || selectedBatchCount < 2
               || applying
               || batchApplying
               || (selectedApplyRows.length > 0 && dataModelVersion !== 2)
             }
             title={!canPrintWaybill ? '当前角色没有顺丰面单打印权限' : ''}
-            onClick={() => void verifySelection(handleOpenBatchApply)}
+            onClick={() => void verifySelection('batch', handleOpenBatchApply)}
           >
-            逐单生成并打印（{selectedBatchCount}）
+            {selectedApplyRows.length ? '逐单生成并打印' : '批量打印'}（{selectedBatchCount}）
           </Button>
-        </div>
+        </div>}
       </div>
 
       {Object.keys(selectedRows).length > 0 && <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
         {checkingSelection && <span role="status">正在核对订单…</span>}
-        <span>已选 {Object.keys(selectedRows).length} 条，可逐单生成 {selectedBatchCount} 条</span>
+        <span>已选 {selection.length} 条，需生成 {selectedApplyRows.length} 条，已有运单 {selectedPrintRows.length} 条</span>
+        {selection.length > 20 && <span role="alert">每批最多 20 条，请减少勾选。</span>}
+        {canManageOrders && !mergeAllowed && <span>已出单或已取消的订单不可合并。</span>}
         <Button size="small" variant="text" disabled={checkingSelection || merging || batchApplying} onClick={() => { selectedCursors.current.clear(); setSelectedRows({}); }}>清空选择</Button>
-        {Object.values(selectedRows).filter(row => !canBatchApply(row)).map(row =>
+        {Object.values(selectedRows).filter(row => !canBatchApply(row) && !canBatchPrint(row)).map(row =>
           <span key={row._id} className="text-amber-800">#{row.order.serialNumber} 缺少{getMissingFields(row.order).join('、')}</span>)}
       </div>}
       <Dialog className="order-form-dialog" header={`合并出单 · ${mergeTargets.length} 条订单 / 1 张面单`}
@@ -1086,7 +1124,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       <SfAppendOrdersDialog target={appendTarget} onClose={() => setAppendTarget(null)}
         onSuccess={() => { setAppendTarget(null); setSelectedRows({}); void reloadCurrentPage(); }} />
 
-      <FilterCard onSearch={handleSearch}>
+      <FilterCard onSearch={handleSearch} mobileCount={Object.values(submittedFilters.current).filter(Boolean).length}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(10rem,1fr)_minmax(7rem,0.7fr)_minmax(12rem,1.3fr)_minmax(13rem,1.4fr)]">
           <input
             type="date"
@@ -1115,14 +1153,16 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         </div>
       </FilterCard>
 
-      <DataTableCard pagination={<>
+      {queryError ? <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-800">{queryError}
+        <Button variant="text" onClick={() => resetPaginationAndLoad(submittedFilters.current)}>重试</Button>
+      </p> : <DataTableCard pagination={<>
         <Button size="small" variant="outline" disabled={pageIndex === 0 || loading} onClick={handlePrevPage}>上一页</Button>
         <span className="text-sm text-muted">第 {pageIndex + 1} 页，每页 {PAGE_SIZE} 条</span>
         <Button size="small" variant="outline" disabled={!hasMore || loading} onClick={handleNextPage}>下一页</Button>
       </>}>
-        <Table data={rows} columns={columns} size="small" loading={loading} rowKey="_id" tableLayout="fixed"
+        <Table data={rows} columns={displayColumns} size="small" loading={loading} rowKey="_id" tableLayout="fixed"
           selectedRowKeys={Object.keys(selectedRows)} onSelectChange={handleSelectionChange} hover stripe />
-      </DataTableCard>
+      </DataTableCard>}
 
       <Dialog
         header={applyTarget?.sfStatus === 'failed' ? '确认重试顺丰下单' : applyTarget?.sfStatus === 'cancelled' ? '确认重新生成顺丰单' : '确认生成顺丰单'}

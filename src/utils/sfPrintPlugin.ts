@@ -47,6 +47,13 @@ let scriptPromise: Promise<void> | null = null;
 let instancePromise: Promise<{ instance: SfPrintInstance; initResult: SfSdkResult }> | null = null;
 let instanceKey = '';
 
+function withSdkTimeout<T>(task: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    task.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
 function normalizeResult(value: Partial<SfSdkResult> | null | undefined): SfSdkResult {
   return {
     ...value,
@@ -60,7 +67,7 @@ function loadSdkScript(): Promise<void> {
   if (sdkWindow.SCPPrint) return Promise.resolve();
   if (scriptPromise) return scriptPromise;
 
-  const loading = new Promise<void>((resolve, reject) => {
+  const loading = withSdkTimeout(new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${SDK_PATH}"]`);
     const script = existing || document.createElement('script');
     const handleLoad = () => sdkWindow.SCPPrint
@@ -74,7 +81,8 @@ function loadSdkScript(): Promise<void> {
       script.async = true;
       document.head.appendChild(script);
     }
-  }).catch(error => {
+  }), 10000, '顺丰云打印 SDK 加载超时，请重试').catch(error => {
+    document.querySelector<HTMLScriptElement>(`script[src="${SDK_PATH}"]`)?.remove();
     scriptPromise = null;
     throw error;
   });
@@ -102,15 +110,15 @@ export async function getSfPrintPlugin(
     const Constructor = (window as Window & { SCPPrint?: SfPrintConstructor }).SCPPrint;
     if (!Constructor) throw new Error('顺丰云打印 SDK 初始化失败');
 
-    return new Promise<{ instance: SfPrintInstance; initResult: SfSdkResult }>(resolve => {
+    return withSdkTimeout(new Promise<{ instance: SfPrintInstance; initResult: SfSdkResult }>(resolve => {
       let instance: SfPrintInstance;
       instance = new Constructor({
         partnerID,
         env: env === 'production' ? 'pro' : 'sbox',
         notips: true,
-        callback: result => resolve({ instance, initResult: normalizeResult(result) }),
+        callback: result => queueMicrotask(() => resolve({ instance, initResult: normalizeResult(result) })),
       });
-    });
+    }), 10000, '顺丰打印插件初始化超时，请检查插件是否已启动');
   })().catch(error => {
     instancePromise = null;
     instanceKey = '';
@@ -121,7 +129,10 @@ export async function getSfPrintPlugin(
 }
 
 export function getSfPrinters(instance: SfPrintInstance): Promise<SfSdkResult> {
-  return new Promise(resolve => instance.getPrinters(result => resolve(normalizeResult(result))));
+  return withSdkTimeout(
+    new Promise<SfSdkResult>(resolve => instance.getPrinters(result => resolve(normalizeResult(result)))),
+    10000, '读取打印机超时，请检查插件连接',
+  );
 }
 
 export function executeSfPluginPrint(
@@ -129,7 +140,10 @@ export function executeSfPluginPrint(
   data: SfPluginPrintData,
   operation: 'print' | 'preview',
 ): Promise<SfSdkResult> {
-  return new Promise(resolve => {
+  if (!Array.isArray(data.documents) || !data.documents.length) {
+    return Promise.reject(new Error('未返回可打印的面单，请重新核对运单'));
+  }
+  return withSdkTimeout(new Promise<SfSdkResult>(resolve => {
     instance.print(
       { ...data, documents: data.documents.map(document => ({ ...document })) },
       result => resolve(normalizeResult(result)),
@@ -137,7 +151,7 @@ export function executeSfPluginPrint(
         ? { lodopFn: 'PREVIEW', allPreview: true }
         : { lodopFn: 'PRINT' },
     );
-  });
+  }), 45000, operation === 'print' ? '打印结果未确认，请先核对打印机出单情况' : '预览超时，请重试');
 }
 
 export function setSfPrinter(instance: SfPrintInstance, printerName: string) {

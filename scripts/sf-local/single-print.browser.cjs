@@ -21,6 +21,10 @@ async function check(browser, scenario) {
       Object.defineProperty(navigator, 'userAgentData', { value: { platform } });
       Object.defineProperty(navigator, 'platform', { value: platform === 'Windows' ? 'Win32' : 'MacIntel' });
       window.jobs = [];
+      if (mode === 'win-timeout') {
+        const original = window.setTimeout;
+        window.setTimeout = (fn, ms, ...args) => original(fn, ms === 45000 ? 150 : ms, ...args);
+      }
       if (mode === 'blocked') window.open = () => null;
       if (mode === 'win-saved') localStorage.setItem('sf.print.printer.sandbox', 'B');
       window.SCPPrint = class {
@@ -32,6 +36,7 @@ async function check(browser, scenario) {
         setPrinter(name) { this.name = name; }
         print(data, done) {
           window.jobs.push(this.name);
+          if (mode === 'win-timeout') return;
           done({ code: 1, requestID: data.requestID });
         }
       };
@@ -39,6 +44,12 @@ async function check(browser, scenario) {
     await page.route('**/__sf-local', async route => {
       const { name, data } = route.request().postDataJSON();
       calls.push(['manageSfPluginPrint', 'manageSfShipment'].includes(name) ? data.action : name);
+      if (name === 'querySfExpressOrders' && scenario === 'stale' && calls.filter(n => n === name).length > 1) {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.data.find(r=>r.order.onlineOrderNumber==='LOCAL-001').order.consignee = '变更后的收件人';
+        return route.fulfill({json});
+      }
       if (scenario === 'apply-failed' && name === 'applySfExpress') {
         return route.fulfill({ json: { success: false, errMsg: '模拟申请失败' } });
       }
@@ -57,9 +68,51 @@ async function check(browser, scenario) {
       }
       return route.continue();
     });
-    await page.goto(origin + '/sf-express' + (scenario === 'no-print-permission' ? '?noPrint' : ''));
+    await page.goto(origin + '/sf-express' + (scenario === 'no-print-permission' ? '?noPrint' : scenario === 'readonly' ? '?readonly' : ''));
     const row = page.locator('tr').filter({ has: page.getByText('LOCAL-001', { exact: true }) }).first();
     const button = name => page.getByRole('button', { name, exact: true }).first();
+    if (scenario === 'mobile') {
+      await page.setViewportSize({width:390,height:844});
+      await page.getByText('寄件信息',{exact:true}).first().waitFor();
+      await row.waitFor();
+      assert.ok(await row.evaluate(el => el.getBoundingClientRect().right <= innerWidth+1));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if (process.env.CAPTURE_UI) await page.screenshot({path:'tmp/顺丰-390.png'});
+      console.log('mobile ok');
+      return;
+    }
+    if (scenario === 'stale' || scenario === 'existing') {
+      await row.locator('.t-checkbox').click();
+      await page.locator('tr').filter({hasText:'LOCAL-003'}).locator('.t-checkbox').click();
+      const merge = page.locator('.t-button').filter({hasText:'合并出单（2）'}).first();
+      await merge.waitFor();
+      assert.ok(await merge.evaluate(el=>el.matches(':disabled,.t-is-disabled,[aria-disabled=true]')));
+      await button('逐单生成并打印（2）').click();
+      if (scenario === 'stale') {
+        await page.getByText(/已变化，请重新勾选/).first().waitFor();
+        assert.ok(!calls.includes('applySfExpress'));
+      } else {
+        await button('生成并继续打印（2）').click();
+        const print = button('免插件批量打印（2）');
+        await print.waitFor();
+        assert.equal(calls.filter(n=>n==='applySfExpress').length,1);
+        let warning = '';
+        page.once('dialog',d=>{warning=d.message();return d.dismiss();});
+        await print.click();
+        assert.match(warning,/补打/);
+      }
+      assert.ok(!calls.includes('printSfWaybill'));
+      assert.deepEqual(errors,[]);
+      console.log(scenario,'ok');
+      return;
+    }
+    if (scenario === 'readonly') {
+      await row.waitFor();
+      assert.equal(await page.getByRole('button', { name: /生成顺丰单|打印|补打/ }).count(), 0);
+      assert.equal(await page.locator('tr .t-checkbox:not(.t-is-disabled)').count(), 0);
+      console.log('readonly ok');
+      return;
+    }
     if (scenario === 'mixed') {
       await row.locator('.t-checkbox').click();
       await page.locator('tr').filter({ hasText: 'LOCAL-002' }).locator('.t-checkbox').click();
@@ -134,6 +187,12 @@ async function check(browser, scenario) {
       await page.getByText(/打印窗口被拦截/).first().waitFor();
     } else if (scenario === 'conflict') {
       await page.getByText(/已暂停打印/).first().waitFor();
+    } else if (scenario === 'win-timeout') {
+      await page.getByText(/打印结果未确认/).first().waitFor();
+      assert.deepEqual(await page.evaluate(() => window.jobs), ['A']);
+      assert.equal(calls.includes('printSfWaybill'), false);
+      console.log('win-timeout ok');
+      return;
     } else if (scenario === 'win-select') {
       await page.getByText(/请选择打印机，再点击/).waitFor();
     } else if (scenario === 'win-disabled') {
@@ -166,7 +225,7 @@ async function check(browser, scenario) {
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.SF_TEST_CHROMIUM });
   try {
-    for (const mode of ['mixed', 'reprint', 'append-first', 'mac', 'failure', 'conflict', 'blocked', 'win-one', 'win-saved', 'win-select', 'win-disabled', 'apply-failed', 'no-print-permission']) {
+    for (const mode of ['stale', 'existing', 'mobile', 'mixed', 'reprint', 'win-timeout', 'readonly', 'append-first', 'mac', 'failure', 'conflict', 'blocked', 'win-one', 'win-saved', 'win-select', 'win-disabled', 'apply-failed', 'no-print-permission']) {
       await check(browser, mode);
     }
   } finally { await browser.close(); }

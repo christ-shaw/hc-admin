@@ -2,6 +2,8 @@ import { PageHeader } from './ui/PageHeader';
 import { useEffect, useState } from 'react';
 import { Button, Dialog, Table } from 'tdesign-react';
 import { InboundAssignmentDialog } from './InboundAssignmentDialog';
+import { useCustomers } from '../hooks/useCustomers';
+import type { CustomerSuggestion } from '../types';
 import { usePermission } from '../hooks/usePermission';
 import { callFunction } from '../lib/cloudbase';
 
@@ -66,7 +68,13 @@ function Details({ sheet, selection, close }: { sheet: Sheet; selection: Selecti
 }
 
 export function CustomerReconciliation() {
-  const canAssign = usePermission().can('inbound:update');
+  const { can } = usePermission();
+  const canAssign = can('inbound:update');
+  const canSuggest = ['customers:read', 'customers:write', 'customers:merge', 'orders:create', 'orders:update'].some(can);
+  const { suggestCustomers } = useCustomers();
+  const [suggestions, setSuggestions] = useState<CustomerSuggestion[]>([]);
+  const [suggestError, setSuggestError] = useState(false);
+  const [editingName, setEditingName] = useState(false);
   const [filters, setFilters] = useState<Filters>({ customerName: '', startDate: '', endDate: '' });
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [loading, setLoading] = useState(false);
@@ -77,8 +85,28 @@ export function CustomerReconciliation() {
 
   const [mapping, setMapping] = useState(false);
 
+  const keyword = filters.customerName.trim();
+  useEffect(() => {
+    setSuggestions([]);
+    setSuggestError(false);
+    if (!canSuggest || !keyword || !editingName) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      suggestCustomers(keyword, '').then(rows => {
+        if (active) setSuggestions(rows);
+      }).catch(() => { if (active) setSuggestError(true); });
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [keyword, editingName, canSuggest, suggestCustomers]);
+
+  function selectName(customerName: string) {
+    setFilters(prev => ({ ...prev, customerName }));
+    setEditingName(false);
+  }
+
   async function generate(source = filters) {
     if (loading) return;
+    setEditingName(false);
     const submitted = { ...source, customerName: source.customerName.trim() };
     setLoading(true);
     setError('');
@@ -108,10 +136,27 @@ export function CustomerReconciliation() {
   return <section className="glass-card space-y-3 p-4 tabular-nums">
     <PageHeader title="客户出入库核对" summary="按下单人和日期核对各型号的出入库差额（台）" />
     <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void generate(); }}>
-      <label className="grid gap-1 text-sm">下单人姓名
-        <input className={inputClass} value={filters.customerName} placeholder="输入完整姓名" required disabled={loading}
-          onChange={e => setFilters({ ...filters, customerName: e.target.value })} />
-      </label>
+      <div className="relative max-w-full" onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEditingName(false);
+      }} onKeyDown={event => { if (event.key === 'Escape') setEditingName(false); }}>
+        <label className="grid gap-1 text-sm">下单人姓名
+          <input className={inputClass + ' min-w-0'} value={filters.customerName} required disabled={loading}
+            placeholder={canSuggest ? '输入主名称或别名' : '输入完整姓名'} autoComplete="off"
+            onFocus={() => setEditingName(true)}
+            onChange={e => { setFilters({ ...filters, customerName: e.target.value }); setEditingName(true); }} />
+        </label>
+        {editingName && suggestions.length > 0 && <div role="group" aria-label="下单人推荐"
+          className="absolute left-0 top-full z-20 mt-1 max-h-60 w-72 max-w-[80vw] overflow-auto rounded-lg border bg-white p-2 text-sm shadow-lg">
+          {suggestions.map(customer => <div key={customer._id} className="border-b py-1 last:border-0">
+            <button type="button" className="block w-full rounded px-2 py-1 text-left hover:bg-blue-50"
+              onClick={() => selectName(customer.displayName)}>{customer.displayName} <small className="text-muted">主名称</small></button>
+            {customer.aliases.map(alias => <button type="button" key={alias._id}
+              className="block w-full rounded px-2 py-1 text-left hover:bg-blue-50" onClick={() => selectName(alias.name)}>
+              {alias.name} <small className="text-muted">别名 {alias.salesChannel}</small>
+            </button>)}
+          </div>)}
+        </div>}
+      </div>
       <label className="grid gap-1 text-sm">开始日期
         <input className={inputClass} type="date" max={filters.endDate || undefined} value={filters.startDate} disabled={loading}
           onChange={e => setFilters({ ...filters, startDate: e.target.value })} />
@@ -122,7 +167,8 @@ export function CustomerReconciliation() {
       </label>
       <Button type="submit" theme="primary" loading={loading} disabled={!filters.customerName.trim()}>{sameQuery ? '重新生成' : '生成核对表'}</Button>
     </form>
-    {!sheet && <p className="text-sm text-gray-500">出库按下单人的订单统计。生成核对表后，可按快递单号查找代寄的入库单。</p>}
+    {suggestError && <p role="status" className="text-sm text-amber-700">客户推荐暂不可用，可手动输入完整姓名。</p>}
+    <p className="text-sm text-muted">按下单人完整姓名匹配，同名记录会一起统计。主名称和别名请分别核对。{!sheet && '生成核对表后，可按快递单号查找代寄的入库单。'}</p>
     {error && <p role="alert" className="text-red-600">{error}</p>}
     {sheet && <>
       <div className="flex flex-wrap items-center justify-between gap-3">

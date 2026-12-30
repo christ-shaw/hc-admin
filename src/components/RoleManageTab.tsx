@@ -1,3 +1,4 @@
+import { LoadError } from './ui/LoadError';
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Dialog, Input, MessagePlugin, Table, Textarea } from 'tdesign-react';
 import { Edit2, Plus, Trash2 } from 'lucide-react';
@@ -142,6 +143,7 @@ function PermissionCheckboxList({
 
 export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
   const [roles, setRoles] = useState<RoleRecord[]>([]);
+  const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(false);
   const [dialogVisible, setDialogVisible] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleRecord | null>(null);
@@ -150,6 +152,7 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
   const [deletingId, setDeletingId] = useState('');
 
   const loadRoles = async () => {
+    setLoadError('');
     setLoading(true);
     try {
       const result = await callFunction<ManageRolesResult>('manageRoles', {
@@ -158,10 +161,10 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
       if (result.success) {
         setRoles(Array.isArray(result.data) ? result.data : []);
       } else {
-        MessagePlugin.error(result.errMsg || '获取角色失败');
+        setLoadError(result.errMsg || '获取角色失败');
       }
     } catch (err) {
-      MessagePlugin.error('获取角色失败: ' + String(err));
+      setLoadError('获取角色失败: ' + String(err));
     } finally {
       setLoading(false);
     }
@@ -227,6 +230,7 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
       MessagePlugin.warning('系统内置角色不可删除');
       return;
     }
+    if (!window.confirm(`确认删除角色「${role.name}」吗？删除后无法恢复。`)) return;
     setDeletingId(role._id);
     try {
       const result = await callFunction<ManageRolesResult>('manageRoles', {
@@ -299,7 +303,9 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
         </Button>
       </div>
 
-      <Table data={roles} columns={columns} loading={loading} rowKey="_id" stripe hover />
+      {loadError ? <LoadError message={loadError} retry={loadRoles} /> : (
+        <Table data={roles} columns={columns} loading={loading} rowKey="_id" stripe hover />
+      )}
 
       <Dialog
         header={editingRole ? '编辑角色' : '新建角色'}

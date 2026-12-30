@@ -28,6 +28,10 @@ interface InvoiceState {
   error: string | null;
 }
 
+function notifyChanged() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('hc:invoices-changed'));
+}
+
 export function useInvoices() {
   const [state, setState] = useState<InvoiceState>({
     records: [],
@@ -95,7 +99,7 @@ export function useInvoices() {
   const addInvoice = useCallback(async (invoice: Omit<InvoiceRecord, '_id' | 'createTime'>): Promise<SaveResult> => {
     try {
       const result = await callFunction<SaveResult>('saveInvoice', { data: { invoice } });
-      if (result.success) await fetchRecords(1);
+      if (result.success) { notifyChanged(); await fetchRecords(1); }
       return result;
     } catch (err) {
       console.error('新增发票失败:', err);
@@ -108,6 +112,7 @@ export function useInvoices() {
     try {
       const result = await callFunction<SaveResult>('updateInvoice', { data: { _id, updateData } });
       if (!result.success) { onFailure?.(result); return false; }
+      notifyChanged();
       await fetchRecords(stateRef.current.currentPage);
       return true;
     } catch (err) {
@@ -122,6 +127,7 @@ export function useInvoices() {
     try {
       const result = await callFunction<SaveResult>('deleteInvoice', { data: { _id } });
       if (!result.success) return false;
+      notifyChanged();
       await fetchRecords(stateRef.current.currentPage);
       return true;
     } catch (err) {

@@ -687,6 +687,11 @@
   .warehouse-switch b { font-size: 15px; }
 }
 
+@media (min-height: 801px) and (max-height: 920px) and (min-width: 800px) {
+  .hc-rail nav section { margin-top: 4px; }
+  .hc-rail nav h2 { line-height: 17px; margin-bottom: 2px; }
+  .hc-rail nav .sidebar-item { height: 28px; }
+}
 @media (max-height: 800px) and (min-width: 800px) {
   .hc-rail nav section { margin-top: 2px; }
   .hc-rail nav h2 { line-height: 16px; margin-bottom: 1px; }
@@ -720,6 +725,45 @@
 
 @media (max-width: 640px) {
   .direct-shipping-form .grid-cols-2 { grid-template-columns: 1fr; }
-  .orders-workspace .order-filter-panel > .grid:first-of-type > div:last-child { grid-column: 1/-1; }
-  .orders-workspace .order-filter-panel > .grid:first-of-type { gap: 8px; }
+  .orders-workspace .order-filter-panel :is(.mobile-filter-fields > .grid:first-of-type, .order-filter-panel > .grid:first-of-type) > div:last-child { grid-column: 1/-1; }
+  .orders-workspace .order-filter-panel :is(.mobile-filter-fields > .grid:first-of-type, .order-filter-panel > .grid:first-of-type) { gap: 8px; }
+}
+
+/* 保留复制按钮空间，常见订单号、快递单号在同一行核对。 */
+:is(.orders-workspace, .sf-workspace) .hc-copy {
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  word-break: normal;
+}
+:is(.orders-workspace, .sf-workspace) .hc-copy > span { min-width: 0; overflow-wrap: anywhere; }
+.mobile-filter-toggle { display: none; }
+@media (max-width: 640px) {
+  .mobile-filter-toggle { display: block; color: var(--hc-primary); font-weight: 600; width: 100%; text-align: left; }
+  .mobile-filter-toggle::after { content: '展开 ▾'; float: right; font-weight: 400; }
+  .mobile-filter-toggle[aria-expanded=true]::after { content: '收起 ▴'; }
+  .mobile-filter-fields[data-expanded=false] { display: none; }
+  .mobile-filter-fields[data-expanded=true] { margin-top: 12px; }
+}
+
+.workspace-tabs-scroll { --fade-axis: to right; }
+#hc-navigation { --fade-axis: to bottom; }
+:is(#hc-navigation, .workspace-tabs-scroll).fade-start { --fade-start: transparent; }
+:is(#hc-navigation, .workspace-tabs-scroll).fade-end { --fade-end: transparent; }
+:is(#hc-navigation, .workspace-tabs-scroll):is(.fade-start, .fade-end) {
+  mask-image: linear-gradient(var(--fade-axis), var(--fade-start, black), black 20px, black calc(100% - 20px), var(--fade-end, black));
+}
+@media (max-width: 640px) {
+  .rrzu-finance .rrzu-range { gap: 8px; padding: 12px; }
+  .rrzu-range > svg { display: none; }
+  .rrzu-range input[type="date"] { min-width: 0; width: calc(50% - 16px); padding-inline: 4px; font-size: 13px; }
+  .rrzu-finance input[type="checkbox"] { min-height: 0; }
+  .rrzu-days thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rrzu-days, .rrzu-days tbody { display: block; }
+  .rrzu-days tr { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; padding: 12px 16px; }
+  .rrzu-finance .rrzu-days td { padding: 0; white-space: normal; overflow-wrap: anywhere; }
+  .rrzu-days td:first-child { font-weight: 600; }
+  .rrzu-days td:nth-child(n+3) { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; }
+  .rrzu-days td:last-child { justify-content: end; }
+  .rrzu-days td:empty { display: none; }
+  .rrzu-finance table:not(.rrzu-days) :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: white; box-shadow: 2px 0 4px #17255412; }
+  .rrzu-finance table th:first-child { background: var(--color-canvas, #f5f7fa); }
 }

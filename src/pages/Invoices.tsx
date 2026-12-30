@@ -13,7 +13,7 @@ import { validateLinkedInvoice } from '../utils/invoiceOrders';
 import { InvoiceAttachmentPaste } from '../components/InvoiceAttachmentPaste';
 import { useInvoices } from '../hooks/useInvoices';
 import { callFunction, getCurrentOperatorName, uploadToCloudStorage, getCloudFileURLs } from '../lib/cloudbase';
-import { formatDate } from '../utils/format';
+import { formatCNY, formatDate } from '../utils/format';
 import { exportInvoicesExcel, prepareInvoiceFilters } from '../utils/invoiceExcel';
 import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
 import { useTabDirty } from '../contexts/TabWorkspaceContext';
@@ -700,7 +700,7 @@ export function Invoices() {
       colKey: 'invoiceAmount',
       title: '开票金额',
       width: 126, align: 'right' as const,
-      cell: ({ row }: { row: InvoiceRecord }) => row.invoiceAmount != null ? `¥${row.invoiceAmount}` : '-',
+      cell: ({ row }: { row: InvoiceRecord }) => row.invoiceAmount != null ? formatCNY(row.invoiceAmount) : '-',
     },
     { colKey: 'linkedOrders', title: '关联订单', width: 110, cell: ({ row }: { row: InvoiceRecord }) => row.entryMode === 'linkedOrders' ? `${row.linkedOrders?.length || 0} 张订单` : '手工填写' },
     { colKey: 'applicant', title: '开票申请人', width: 90 },
@@ -857,7 +857,7 @@ export function Invoices() {
           <div key={currentRecord._id} className="space-y-2 text-sm tabular-nums">
             <div className="rounded-xl bg-blue-50 p-4">
               <h2 className="break-all text-lg font-semibold text-ink">{currentRecord.companyName}</h2>
-              <p className="mt-1 text-muted">{currentRecord.entryMode === 'linkedOrders' ? '关联订单' : '手工开票'} · 开票金额 {currentRecord.invoiceAmount != null ? `¥${currentRecord.invoiceAmount}` : '—'}</p>
+              <p className="mt-1 text-muted">{currentRecord.entryMode === 'linkedOrders' ? '关联订单' : '手工开票'} · 开票金额 {currentRecord.invoiceAmount != null ? formatCNY(currentRecord.invoiceAmount) : '—'}</p>
             </div>
             <h3 className="pt-3 font-semibold">申请信息</h3>
             <DetailRow label="申请日期" value={formatDate(currentRecord.applyDate, false)} />
@@ -893,7 +893,7 @@ export function Invoices() {
             )}
             <InvoiceOrderSummary form={currentRecord} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} />
             <DetailRow label="备注" value={<span className="whitespace-pre-wrap break-words">{currentRecord.remark || '-'}</span>} />
-            <DetailRow label="开票金额" value={currentRecord.invoiceAmount != null ? `¥${currentRecord.invoiceAmount}` : '-'} />
+            <DetailRow label="开票金额" value={currentRecord.invoiceAmount != null ? formatCNY(currentRecord.invoiceAmount) : '-'} />
             {currentRecord.attachments && currentRecord.attachments.length > 0 && (
               <div className="py-2 border-b border-gray-50">
                 <span className="text-gray-500 text-sm mb-2 block">开票附件</span>
@@ -1169,7 +1169,7 @@ export function Invoices() {
                     <div><span className="text-muted">手机货品：</span><span className="text-gray-700">{getInvoicePhoneProducts(addForm).length} 项 / {addForm.phoneQuantity || 0} 台</span></div>
                   )}
                   <div><span className="text-muted">金额：</span><span className="text-gray-700 font-medium">¥{addForm.invoiceAmount || 0}</span></div>
-                  <div><span className="text-muted">附件：</span><span className="text-gray-700">{addAttachFiles.length}个文件</span></div>
+                  <div><span className="text-muted">附件：</span><span className="text-gray-700">{addAttachFiles.length + (addForm.attachments?.length ?? 0)}个文件</span></div>
                 </div>
               </div>
             </div>
@@ -1546,7 +1546,7 @@ function InvoiceFormFields({ form, onChange, invoiceId, conflicts, onViewInvoice
               <div>
                 <label className="block text-xs text-gray-500 mb-1">开票完成时间</label>
                 <input type="datetime-local" className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-blue-500"
-                  value={form.completedTime || ''} onChange={e => onChange(prev => ({ ...prev, completedTime: e.target.value }))} />
+                  value={form.completedTime?.replace(' ', 'T') || ''} onChange={e => onChange(prev => ({ ...prev, completedTime: e.target.value }))} />
               </div>
             )}
           </div>

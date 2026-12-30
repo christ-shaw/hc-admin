@@ -135,3 +135,12 @@ test('schema plan provisions only isolated collections and catches index conflic
   assert.deepEqual([...new Set(plan({}).map(op => op.collection))], [COLLECTION, EVENTS]);
   assert.throws(() => plan({ [COLLECTION]: [{ ...manifest[COLLECTION][0], Unique: true }] }), /冲突/);
 });
+test('核对上次直接寄件只读原请求，未查到不触发下单', async () => {
+  const s=setup(), input=await s.payload();
+  const lookup=()=>s.call('get',{requestId:input.requestId});
+  assert.equal((await lookup()).success,false);
+  assert.equal(s.calls.length,0);
+  const first=await s.call('create',input);
+  assert.equal((await lookup()).data._id,first.data._id);
+  assert.equal(s.calls.length,1);
+});
