@@ -37,7 +37,7 @@ export function ZanchenTransactions() {
   },[retry]);
   return <div className="finance-report space-y-3 text-sm text-ink tabular-nums">
     <header className="flex flex-wrap items-center gap-3">
-      <h1 className="text-xl font-semibold">租金收支</h1>
+      <h1 className="text-xl font-semibold">赞晨租金收支</h1>
       {companyId && <label className="ml-auto flex items-center gap-2 text-muted">授权公司
         {companies.length === 1 ? <span className="text-ink">{companyId}</span> :
           <select className={inputStyle} value={companyId} onChange={e=>setCompany(e.target.value)}>

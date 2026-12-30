@@ -631,7 +631,7 @@ async function requirePermission(actionPermission) {
 
 | 页面 | 查看汇总所需功能权限 | 额外操作 |
 | --- | --- | --- |
-| 租金收支（赞晨） | `zanchen:read` | 明细 `zanchen:detail`、重算 `zanchen:calculate`。确认或撤销收款核对需同时具备明细和 `zanchen:review` |
+| 赞晨租金收支 | `zanchen:read` | 明细 `zanchen:detail`、重算 `zanchen:calculate`。确认或撤销收款核对需同时具备明细和 `zanchen:review` |
 | 人人租收支 | `rrzu:read` | 流水及账单 `rrzu:detail`、核算重试 `rrzu:calculate` |
 | 收入看板 | `mobileIncome:read` | 只读汇总，可单独授权 |
 

@@ -29,7 +29,7 @@ test('系统设置移除旧设备和采集授权入口，编辑财务权限保�
   });
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   page.on('pageerror', error => console.error(error.message, error.stack?.slice(0,300)));
   page.setDefaultTimeout(6000);
   await page.route(/^https?:/, route => route.abort());
@@ -62,7 +62,7 @@ test('系统设置移除旧设备和采集授权入口，编辑财务权限保�
   await page.getByText('编辑', { exact:true }).click();
   await page.getByLabel('查看赞晨租金明细').waitFor();
   assert.equal(await page.getByText(/赞晨采集设备|赞晨采集任务/).count(), 0);
-  assert.ok(await page.getByLabel('租金收支', { exact:true }).isChecked());
+  assert.ok(await page.getByLabel('赞晨租金收支', { exact:true }).isChecked());
   assert.ok(await page.getByLabel('查看赞晨租金汇总和核对金额').isChecked());
   assert.equal(await page.getByLabel('发起赞晨租金重算').count(), 1);
   await page.getByLabel('查看赞晨租金明细').check();

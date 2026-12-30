@@ -68,7 +68,7 @@ export function RentOverlapReview({companyId,report,canReview,refresh}:Props) {
           </div>)}
           {item.note && <p className="mt-2 break-all">核对依据　{item.note}</p>}
           {open && <form className="mt-3 space-y-2 rounded-lg bg-canvas p-3" onSubmit={e=>{e.preventDefault();void save();}}>
-            <p>{editing.decision==='duplicate' ? '将从租金收支和收入看板排除整笔线下收入 '+money(item.amountCents)+'，保留线上收退款和原订单。' :
+            <p>{editing.decision==='duplicate' ? '将从赞晨租金收支和收入看板排除整笔线下收入 '+money(item.amountCents)+'，保留线上收退款和原订单。' :
               editing.decision==='independent' ? '确认存在独立的线下收款凭证，保留两边收入并解除提示。' :
               '恢复为待核状态，线下收入将计入汇总。'}</p>
             <input required maxLength={200} aria-label="核对依据" placeholder="填写核对依据，请勿输入完整银行账号等敏感信息"

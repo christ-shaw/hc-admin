@@ -305,8 +305,12 @@ test('拍机堂修改型号保留上次结果并锁定翻页，切换公司清�
   assert.equal(await text(p,'款式乙').count(),0);
 });
 
-test('租金收支编辑日期保留上次汇总，暂时关闭明细入口',async t=>{
+test('赞晨租金收支编辑日期保留上次汇总，暂时关闭明细入口',async t=>{
   const p=await screen(t,'finance/zanchen-transactions',fixture);
+  const label='赞晨租金收支';
+  await button(p.locator('#hc-navigation'),label).waitFor();
+  await p.getByRole('heading',{name:label,exact:true}).waitFor();
+  await button(p.locator('.workspace-tabs-scroll'),label).waitFor();
   const summary=p.getByRole('table',{name:'租金汇总'});
   await summary.getByRole('button').first().waitFor();
   await p.locator('.finance-report input[type=date]').first().fill('2025-01-01');

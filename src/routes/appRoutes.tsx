@@ -77,7 +77,7 @@ export const appRoutes: AppRouteMeta[] = [
     path: '/finance/mobile-income', label: '收入看板', Icon: ChartNoAxesCombined, closable: true,
     Component: lazyNamed(() => import('../pages/MobileIncomeDashboard'), 'MobileIncomeDashboard'),
   }] : []),
-  { path: '/finance/zanchen-transactions', label: '租金收支', Icon: ReceiptText, Component: ZanchenTransactions, closable: true },
+  { path: '/finance/zanchen-transactions', label: '赞晨租金收支', Icon: ReceiptText, Component: ZanchenTransactions, closable: true },
   ...(rrzuEnabled ? [{
     path: '/finance/rrzu-transactions', label: '人人租收支', Icon: ReceiptText, closable: true,
     Component: lazyNamed(() => import('../pages/RrzuFinance'), 'RrzuFinance'),

@@ -37,7 +37,7 @@ const PAGE_PERMISSION_OPTIONS = [
   { label: '采购管理', value: '/purchases' },
   { label: '开票管理', value: '/invoices' },
   ...(incomeEnabled ? [{ label: '收入看板', value: '/finance/mobile-income' }] : []),
-  { label: '租金收支', value: '/finance/zanchen-transactions' },
+  { label: '赞晨租金收支', value: '/finance/zanchen-transactions' },
   ...(rrzuEnabled ? [{ label: '人人租收支', value: '/finance/rrzu-transactions' }] : []),
   { label: '公司信息', value: '/companies' },
   { label: '系统设置', value: '/settings' },
@@ -167,7 +167,7 @@ const permissionModules: Record<string, string> = {
   orders: '订单管理', customers: '客户管理', sf: '顺丰快递', directSf: '顺丰快递', 'direct-shipping': '顺丰快递',
   inbound: '入库', outbound: '出库', inventory: '库存', models: '型号管理',
   purchases: '采购管理', paijitang: '拍机堂', invoices: '开票管理', companies: '公司信息',
-  finance: '财务看板', mobileIncome: '收入看板', zanchen: '租金收支', rrzu: '人人租收支',
+  finance: '财务看板', mobileIncome: '收入看板', zanchen: '赞晨租金收支', rrzu: '人人租收支',
   stats: '统计分析', logs: '操作日志', settings: '系统设置', announcements: '公告管理',
 };
 
