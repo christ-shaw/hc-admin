@@ -4,16 +4,35 @@ import { Check } from 'lucide-react';
 const steps = ['基础信息', '订单属性', '货品信息', '收件人信息', '备注 & 附件', '确认预览'];
 
 export function WizardLayout({ step, onBack, summary, children }: {
-  step: number; onBack: (step: number) => void; summary: [string, ReactNode][]; children: ReactNode;
+  step: number; onBack: (step: number) => void; summary?: [string, ReactNode][]; children: ReactNode;
 }) {
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const container = body.current;
     if (!container) return;
     container.scrollTop = 0;
+    const dialog = container.closest('.t-dialog__body');
+    if (dialog) dialog.scrollTop = 0;
     const target = step === 1 ? container.querySelector<HTMLInputElement>('input[aria-required=true]') : container;
     target?.focus({ preventScroll: true });
   }, [step]);
+  const fields = <div className="wizard-body" ref={body} tabIndex={-1} aria-label={steps[step - 1]}>{children}</div>;
+
+  if (!summary) {
+    return <div className="order-create-wizard">
+      <ol className="order-create-steps" aria-label="订单步骤">
+        {steps.map((name, index) => (
+          <li key={name} aria-current={index + 1 === step ? 'step' : undefined}
+            className={index + 1 < step ? 'is-complete' : undefined}>
+            <span>{index + 1 < step ? <Check size={16} /> : index + 1}</span>
+            {name}
+          </li>
+        ))}
+      </ol>
+      {fields}
+    </div>;
+  }
+
   return <div className="order-wizard">
     <nav aria-label="订单步骤">
       {steps.map((name, index) =>
@@ -22,7 +41,7 @@ export function WizardLayout({ step, onBack, summary, children }: {
           <span>{index + 1 < step ? <Check size={14} /> : index + 1}</span>{name}
         </button>)}
     </nav>
-    <div className="wizard-body" ref={body} tabIndex={-1} aria-label={steps[step - 1]}>{children}</div>
+    {fields}
     <aside>
       <h3>订单摘要</h3>
       <dl>{summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value === '' || value == null ? '—' : value}</dd></div>)}</dl>

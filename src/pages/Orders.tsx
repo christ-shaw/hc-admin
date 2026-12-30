@@ -3099,12 +3099,16 @@ export function Orders() {
           : addRental2TransferSource
             ? `创建${addRental2TransferSource.mode === 'partial' ? '部分' : '全部'}转租赁2订单（来源序号：${addRental2TransferSource.serialNumber}）`
             : (addCopySourceSerial === null ? '新增订单' : `复制订单（来源序号：${addCopySourceSerial}）`)}
-        className="order-form-dialog wizard-dialog" placement="center" destroyOnClose
+        className="order-form-dialog wizard-dialog order-create-dialog" placement="center" destroyOnClose
         visible={addVisible}
         onClose={handleRequestCloseAdd}
-        width="min(1180px, 96vw)"
+        closeOnOverlayClick={false}
+        width="min(760px, 96vw)"
         footer={
-          <div className="flex justify-between">
+          // 客户推荐在失焦时收起，按下鼠标到点击之间保持按钮位置不变。
+          <div className="flex justify-between" onMouseDown={event => {
+            if (addStep === 1 && event.button === 0) event.preventDefault();
+          }}>
             <div>
               {addStep > 1 && (
                 <Button variant="outline" icon={<ChevronLeft size={16} />} onClick={handleAddPrev}>上一步</Button>
@@ -3756,10 +3760,9 @@ function AddOrderWizard({
   useEffect(() => { endIdentityEditing?.(); }, [step, endIdentityEditing]);
   const errorFor = (field: string) => issue?.field === field && <FieldError issue={issue} />;
   const hasProducts = form.products.some(item => item.productName);
-  const outboundLabel = virtualProductOrder ? '无需出库' :
-    mode === 'add' && outboundDecision == null ? '待确认' : needsOutboundForStep ? '需要出库' : '无需出库';
+  const outboundLabel = needsOutboundForStep && !virtualProductOrder ? '需要出库' : '无需出库';
   return (
-    <WizardLayout step={step} onBack={onBack} summary={[
+    <WizardLayout step={step} onBack={onBack} summary={mode === 'edit' ? [
       ['日期', form.date], ['客户名称', form.customerName || '待填写'], ['销售人员', form.salesperson],
       ['订单来源', getDictLabel(ORDER_SOURCE_MAP, form.orderSource)],
       ['订单类型', getDictLabel(ORDER_TYPE_MAP, form.orderType)],
@@ -3772,7 +3775,7 @@ function AddOrderWizard({
       ['收件人', isCustomerPickup ? '客户自提' : needsOutboundForStep ? [form.consignee, form.consigneePhone, form.consigneeAddress].filter(Boolean).join(' · ') : '—'],
       ['出库选项', outboundLabel],
       ['自动出库单', !needsOutboundForStep || !autoOutbound ? '—' : autoOutbound.enabled == null ? '待确认' : autoOutbound.enabled ? '自动生成' : '暂不生成'],
-    ]}>
+    ] : undefined}>
       {/* ========== Step 1：基础信息 ========== */}
       {step === 1 && (
         <div className="py-4">
@@ -4437,7 +4440,7 @@ function PreviewItem({ label, value }: { label: string; value: React.ReactNode }
   const display = value === undefined || value === null || value === '' ? '-' : value;
   return (
     <div className="flex gap-2">
-      <span className="text-muted w-20 flex-shrink-0 text-right">{label}</span>
+      <span className="order-preview-label text-muted w-20 flex-shrink-0 text-right">{label}</span>
       <span className="text-gray-700">{display}</span>
     </div>
   );

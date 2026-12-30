@@ -214,3 +214,98 @@ test('编辑手工自定义类目保留原金额并仅提交改动',async t=>{
   await text(p,'修改发票成功').waitFor();
   assert.deepEqual(update,{_id:'invoice-1',updateData:{invoiceAmount:456.78}});
 });
+
+test('新增订单横排六步填写，返回保留备注，预览后仅提交一次', async t => {
+  const saved = [];
+  const p = await screen(t, 'orders', (name, data) => {
+    if (name === 'getAndIncrementCounter') return {success:true, value:101};
+    if (name === 'saveOrders') {
+      saved.push(...data.orders);
+      return {success:true, savedCount:1, savedIds:['local-order']};
+    }
+  });
+  await button(p,'新增订单').click();
+  const dialog = p.locator('.t-dialog:visible').filter({hasText:'新增订单'});
+  const steps = dialog.locator('ol[aria-label="订单步骤"] li');
+  const body = dialog.locator('.wizard-body');
+  const next = () => button(dialog,'下一步').click();
+  const choose = async (index, name) => {
+    await body.locator('.t-select').nth(index).click();
+    await p.locator('.t-select-option:visible').filter({hasText:name}).first().click();
+  };
+  await steps.first().waitFor();
+  assert.equal(await steps.count(), 6);
+  assert.equal(new Set(await steps.evaluateAll(nodes => nodes.map(n => n.offsetTop))).size,1);
+  assert.equal(await dialog.locator('aside').count(),0);
+  assert((await dialog.boundingBox()).width <= 760);
+  await next();
+  await text(dialog,'请填写客户名称').waitFor();
+  await dialog.getByPlaceholder('输入客户名称，可选择已有客户').fill('本地客户');
+  await next();
+  await text(body,'填写订单属性').waitFor();
+  await choose(0,/^新增$/);
+  await choose(1,/租赁1/);
+  await choose(2,/新增业务/);
+  await choose(3,/人人租/);
+  await body.getByPlaceholder('请填写网店订单号').fill('LOCAL-CREATE');
+  await next();
+  await choose(0,/^苹果$/);
+  await choose(1,/^iPhone 15$/);
+  await choose(2,/128/);
+  await body.getByPlaceholder('数量',{exact:true}).fill('2');
+  await next();
+  await next();
+  await text(dialog,'请选择是否需要出库').waitFor();
+  await button(dialog,'无需出库').click();
+  await next();
+  await body.getByPlaceholder('客服备注').fill('本地订单备注');
+  if (process.env.CAPTURE_UI) await p.screenshot({path:'tmp/新增订单-备注.png',animations:'disabled'});
+  await next();
+  await text(body,'本地订单备注').waitFor();
+  await button(dialog,'上一步').click();
+  assert.equal(await body.getByPlaceholder('客服备注').inputValue(),'本地订单备注');
+  await next();
+  assert.equal(saved.length,0);
+  const submit = button(dialog,'确认提交');
+  assert(await submit.evaluate(el => el.getBoundingClientRect().bottom <= window.innerHeight));
+  assert(await dialog.locator('.t-dialog__body').evaluate(el => el.scrollHeight > el.clientHeight));
+  if (process.env.CAPTURE_UI) await p.screenshot({path:'tmp/新增订单-预览.png',animations:'disabled'});
+  await submit.evaluate(el => { el.click(); el.click(); });
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(saved.length,1);
+  assert.equal(saved[0].customerRemark,'本地订单备注');
+  assert.equal(saved[0].products[0].quantity,2);
+});
+
+test('小屏新增订单取消需确认，编辑保留订单摘要', async t => {
+  const p = await screen(t,'orders',()=>undefined);
+  await p.setViewportSize({width:390,height:844});
+  await button(p,'新增订单').first().click();
+  const dialog = p.locator('.t-dialog:visible').filter({hasText:'新增订单'});
+  await dialog.getByPlaceholder('输入客户名称，可选择已有客户').fill('本地客户');
+  assert(await dialog.locator('.t-dialog__body').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  if (process.env.CAPTURE_UI) await p.screenshot({path:'tmp/新增订单-小屏.png',animations:'disabled'});
+  await button(dialog,'取消').click();
+  await button(p,'确认关闭').click();
+  await dialog.waitFor({state:'hidden'});
+  await p.setViewportSize({width:1366,height:768});
+  await button(p,'更多').first().click();
+  await text(p,'编辑').first().click();
+  await p.locator('.order-wizard aside').getByText('订单摘要').waitFor();
+});
+
+for (const action of ['复制订单','续租','部分转租赁2','全部转租赁2']) {
+  test(action + '从横排第一步开始，保留客户信息', async t => {
+    const p = await screen(t,'orders',()=>undefined);
+    const row = p.locator('tbody tr').filter({hasText:'本地测试客户A'});
+    await button(row,'更多').first().click();
+    await text(p,action).first().click();
+    const dialog = p.locator('.t-dialog:visible').filter({hasText:action});
+    const current = dialog.locator('li[aria-current="step"]');
+    assert.match(await current.innerText(),/基础信息/);
+    assert.equal(await dialog.getByPlaceholder('输入客户名称，可选择已有客户').inputValue(),'本地测试客户A');
+    await button(dialog,'确认并进入下一步').click();
+    await text(dialog,'填写订单属性').waitFor();
+    assert.match(await current.innerText(),/订单属性/);
+  });
+}
