@@ -92,6 +92,8 @@ async function walletTarget(tabId,kind,company) {
   if (!inside) throw Error('未能从拍机堂账号问候栏读取公司名称，请在官网确认登录后重新识别');
   throw Error('钱包内页尚未就绪，请检查该配置文件的网站访问权限');
 }
+class IdentityTabUnloaded extends Error {}
+
 async function visit(tabId, kind, company, day, live=false, end=day) {
   const url = officialUrl(kind);
   await chrome.tabs.update(tabId, { url });
@@ -100,6 +102,10 @@ async function visit(tabId, kind, company, day, live=false, end=day) {
     const tab = await chrome.tabs.get(tabId);
     if (tab.status === 'complete' && tab.url === url && !tab.pendingUrl) break;
     if (tab.status === 'complete' && /\/login\b|\/verify\b/.test(tab.url || '')) throw Error('需要登录或完成访问验证');
+    // Edge can abort a background navigation and leave the tab permanently unloaded.
+    if (kind==='identify' && tab.status==='unloaded' && !tab.pendingUrl) {
+      throw new IdentityTabUnloaded('拍机堂账号核对页未能加载，请重试');
+    }
     if (Date.now() >= limit) throw Error('钱包未打开，请检查网络、登录状态和访问验证');
     await sleep(300);
   }
@@ -113,11 +119,16 @@ async function visit(tabId, kind, company, day, live=false, end=day) {
 }
 async function readCurrentWallet(kind,company='') {
   await ready;
-  const tab=await chrome.tabs.create({active:false,url:'about:blank'});
-  try {
-    return await visit(tab.id,kind,company,dayAt());
-  } finally {
-    await chrome.tabs.remove(tab.id).catch(()=>{});
+  // Only retry the read-only identity check, in a fresh tab. Never replay the caller's task.
+  for (let attempt=0; ; attempt++) {
+    const tab=await chrome.tabs.create({active:false,url:'about:blank'});
+    try {
+      return await visit(tab.id,kind,company,dayAt());
+    } catch (error) {
+      if (attempt !== 0 || !(error instanceof IdentityTabUnloaded)) throw error;
+    } finally {
+      await chrome.tabs.remove(tab.id).catch(()=>{});
+    }
   }
 }
 
