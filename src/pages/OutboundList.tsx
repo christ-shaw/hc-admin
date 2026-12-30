@@ -1,3 +1,4 @@
+import { CopyableText } from '../components/ui/CopyableText';
 import { usePermission } from '../contexts/PermissionContext';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Table, Button, Input, MessagePlugin, Dialog, Select } from 'tdesign-react';
@@ -195,7 +196,7 @@ export function OutboundList() {
       : `共 ${outbound.totalRecords} 条`;
 
   const columns = [
-    { colKey: 'outboundDate', title: '出库时间', width: 170, cell: ({ row }: { row: OutboundRecord }) => formatDate(row.outboundDate, 'record') },
+    { colKey: 'outboundDate', title: '出库时间', width: 154, cell: ({ row }: { row: OutboundRecord }) => formatDate(row.outboundDate, 'record') },
     {
       colKey: 'outboundStatus', title: '状态', width: 92,
       cell: ({ row }: { row: OutboundRecord }) => {
@@ -204,14 +205,14 @@ export function OutboundList() {
       },
     },
     { colKey: 'customerName', title: '收件人', width: 140, ellipsis: true, cell: ({ row }: { row: OutboundRecord }) => getOutboundRecipientName(row) },
-    { colKey: 'trackingNumber', title: '快递单号', width: 145, ellipsis: true, cell: ({ row }: { row: OutboundRecord }) => row.trackingNumber || '-' },
+    { colKey: 'trackingNumber', title: '快递单号', width: 152, cell: ({ row }: { row: OutboundRecord }) => <CopyableText label="快递单号" value={row.trackingNumber} /> },
     {
       colKey: 'phoneModels', title: '手机型号', width: 200, ellipsis: true,
       cell: ({ row }: { row: OutboundRecord }) => row.phoneModels?.map(m => `${m.model} x${m.quantity}`).join(', ') || '-',
     },
-    { colKey: 'totalQuantity', title: '数量', width: 68, cell: ({ row }: { row: OutboundRecord }) => getTotalQuantity(row) },
+    { colKey: 'totalQuantity', title: '数量', align: 'right' as const, width: 60, cell: ({ row }: { row: OutboundRecord }) => getTotalQuantity(row) },
     {
-      colKey: 'hasIssue', title: '异常', width: 88,
+      colKey: 'hasIssue', title: '异常', width: 78,
       cell: ({ row }: { row: OutboundRecord }) => (
         <StatusPill theme={row.hasIssue ? 'danger' : 'default'} label={row.hasIssue ? '有异常' : '正常'} />
       ),
@@ -239,7 +240,7 @@ export function OutboundList() {
       </PageHeader>
 
       {/* 筛选栏 */}
-      <FilterCard>
+      <FilterCard onSearch={handleSearch}>
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[148px_minmax(0,1fr)_116px] xl:grid-cols-[148px_minmax(12.5rem,1.4fr)_112px_minmax(15rem,1.35fr)_auto]">
           <div className="min-w-0">
             <label className="block text-xs text-muted mb-1">收件人</label>
@@ -248,7 +249,6 @@ export function OutboundList() {
               clearable
               value={filters.customerName || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, customerName: val as string }))}
-              onEnter={handleSearch}
             />
           </div>
           <div className="min-w-0">
@@ -258,7 +258,6 @@ export function OutboundList() {
               clearable
               value={filters.trackingNumber || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, trackingNumber: val as string }))}
-              onEnter={handleSearch}
             />
           </div>
           <div className="min-w-0">
@@ -317,7 +316,6 @@ export function OutboundList() {
                 clearable
                 value={filters.model || ''}
                 onChange={(val) => setFilters(prev => ({ ...prev, model: val as string }))}
-                onEnter={handleSearch}
               />
             </div>
           </div>

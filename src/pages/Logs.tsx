@@ -1,3 +1,5 @@
+import { FilterCard } from '../components/ui/TableCards';
+import { PageHeader } from '../components/ui/PageHeader';
 import { useEffect, useState } from 'react';
 import { Table, Button, Input, Select, Tag, Dialog, Loading } from 'tdesign-react';
 import { Search, RotateCcw } from 'lucide-react';
@@ -77,14 +79,11 @@ export function Logs() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold text-gray-800">操作日志</h1>
-        <p className="text-gray-500 mt-1">查看系统操作记录</p>
-      </div>
+      <PageHeader title="操作日志" summary="按操作人、类型和日期查找操作记录" />
 
       {/* 筛选栏 */}
-      <div className="glass-card p-4">
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
+      <FilterCard onSearch={handleSearch}>
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 items-end">
           <Input placeholder="操作人" value={filters.operator || ''} onChange={(val) => setFilters(prev => ({ ...prev, operator: val as string }))} />
           <Select
             placeholder="操作类型"
@@ -107,17 +106,17 @@ export function Logs() {
               { label: '出库', value: 'outbound' },
             ]}
           />
-          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" placeholder="开始日期" value={filters.startDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, startDate: e.target.value }))} />
-          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" placeholder="结束日期" value={filters.endDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, endDate: e.target.value }))} />
+          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" aria-label="开始日期" value={filters.startDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, startDate: e.target.value }))} />
+          <input type="date" className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-primary" aria-label="结束日期" value={filters.endDate || ''} onChange={(e) => setFilters(prev => ({ ...prev, endDate: e.target.value }))} />
           <div className="flex gap-2">
             <Button theme="primary" icon={<Search size={16} />} onClick={handleSearch}>查询</Button>
             <Button variant="outline" icon={<RotateCcw size={16} />} onClick={handleReset}>重置</Button>
           </div>
         </div>
-      </div>
+      </FilterCard>
 
       {/* 日志表格 */}
-      {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : <div className="glass-card">
+      {error ? <p role="alert" className="text-sm text-red-700">{error} <button className="underline" onClick={handleSearch}>重试</button></p> : <div className="glass-card">
         <Table data={records} columns={columns} loading={loading} rowKey="_id" stripe hover />
         <div className="flex justify-center items-center gap-3 py-4 border-t border-gray-100">
           <span className="text-sm text-gray-400">共 {total} 条</span>

@@ -1,3 +1,4 @@
+import { CopyableText } from '../components/ui/CopyableText';
 import { useEffect, useRef, useState } from 'react';
 import { Table, Button, Input, Dialog, MessagePlugin, Textarea } from 'tdesign-react';
 import { ClipboardPaste, Plus, Sparkles } from 'lucide-react';
@@ -214,13 +215,18 @@ export function Companies() {
   };
 
   const columns = [
-    { colKey: 'companyName', title: '单位名称', width: 200, ellipsis: true },
-    { colKey: 'taxId', title: '纳税人识别号', width: 200, ellipsis: true },
+    { colKey: 'companyName', title: '单位名称 / 纳税人识别号', width: 244,
+      cell: ({ row }: { row: CompanyTemplate }) => <div className="grid gap-1">
+        <strong>{row.companyName}</strong><CopyableText label="纳税人识别号" value={row.taxId} />
+      </div> },
     { colKey: 'registeredAddress', title: '注册地址', width: 200, ellipsis: true },
     { colKey: 'contactPhone', title: '联系电话', width: 130 },
-    { colKey: 'bankName', title: '开户行名称', width: 160, ellipsis: true },
-    { colKey: 'bankCode', title: '开户行行号', width: 140 },
-    { colKey: 'bankAccount', title: '账号', width: 180 },
+    { colKey: 'bankName', title: '开户行名称 / 行号', width: 192,
+      cell: ({ row }: { row: CompanyTemplate }) => <div className="grid gap-1">
+        {row.bankName || '—'}<CopyableText label="开户行行号" value={row.bankCode} />
+      </div> },
+    { colKey: 'bankAccount', title: '账号', width: 198,
+      cell: ({ row }: { row: CompanyTemplate }) => <CopyableText label="账号" value={row.bankAccount} /> },
     {
       colKey: 'op', title: '操作', width: 130, fixed: 'right' as const,
       cell: ({ row }: { row: CompanyTemplate }) => (

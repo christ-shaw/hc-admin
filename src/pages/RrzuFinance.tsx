@@ -117,7 +117,7 @@ export function RrzuFinance() {
   }, [attempt]);
   const current = scopes.find((s) => s.id === scope);
   return (
-    <div className="space-y-4 text-sm text-ink">
+    <div className="finance-report space-y-3 text-sm text-ink tabular-nums">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">人人租收支</h1>
         {current && (

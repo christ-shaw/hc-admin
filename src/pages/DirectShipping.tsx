@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTabDirty } from '../contexts/TabWorkspaceContext';
+import { CopyableText } from '../components/ui/CopyableText';
 import { StatusPill } from '../components/ui/StatusPill';
 import { FilterCard, DataTableCard } from '../components/ui/TableCards';
 import { Button, Drawer, Dialog, Input, MessagePlugin, Select, Table, Textarea } from 'tdesign-react';
@@ -38,6 +40,10 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
   const [pluginRecord, setPluginRecord] = useState<Shipment | null>(null);
   const [pdf, setPdf] = useState<{ url: string; fileName: string } | null>(null);
   const [pasteText, setPasteText] = useState(''), [parsing, setParsing] = useState(false);
+  const initialDraft = useRef('');
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const dirty = open && (!!pasteText || JSON.stringify(draft) !== initialDraft.current);
+  useTabDirty(dirty, '直接寄件');
   const parseVersion = useRef(0);
   const lock = useRef(false), loadVersion = useRef(0);
   const filters = useRef({ status: '', keyword: '', searchField: 'name' });
@@ -72,7 +78,8 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
     setPasteText(''); setParsing(false);
   }
   function closeCreate() {
-    if (busy) return;
+    if (busy || discardOpen) return;
+    if (dirty) { setDiscardOpen(true); return; }
     resetRecognition(); setOpen(false);
   }
   useEffect(() => () => { ++parseVersion.current; }, []);
@@ -104,7 +111,9 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
     await run(async () => {
       const config = await api<Options>('options'); setOptions(config);
       resetRecognition();
-      setDraft({ ...empty(), requestId: crypto.randomUUID(), optionsFingerprint: config.optionsFingerprint, senderKey: Object.keys(config.senderMap)[0] || '' });
+      const initial = { ...empty(), requestId: crypto.randomUUID(), optionsFingerprint: config.optionsFingerprint, senderKey: Object.keys(config.senderMap)[0] || '' };
+      initialDraft.current = JSON.stringify(initial);
+      setDraft(initial);
       setConfirm(false); setOpen(true);
     });
   }
@@ -178,13 +187,13 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
       <Button size="small" variant="outline" disabled={!hasMore || loading} onClick={() => load(page + 1)}>下一页</Button>
     </>}>
       <Table rowKey="_id" tableLayout="fixed" size="small" hover stripe data={rows} loading={loading} empty="暂无直接寄件记录" columns={[
-        { colKey: 'receiver', title: '收件人', width: 180, cell: ({ row }) => <div><div>{row.receiver.contact}</div><div className="text-xs text-gray-500">{row.receiver.tel}</div></div> },
-        { colKey: 'address', title: '收件地址', width: 260, cell: ({ row }) => row.receiver.address },
-        { colKey: 'waybillNo', title: '快递单号', width: 180, cell: ({ row }) => row.waybillNo || '—' },
-        { colKey: 'status', title: '状态', width: 130, cell: ({ row }) => <ShipmentStatus status={row.status} /> },
-        { colKey: 'payment', title: '运费 / 账号', width: 160, cell: ({ row }) => <div>{row.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}<div className="text-xs text-gray-500">{routeLabel(row)}</div></div> },
-        { colKey: 'createdAt', title: '创建时间', width: 170, cell: ({ row }) => new Date(row.createdAt).toLocaleString('zh-CN') },
-        { colKey: 'actions', title: '操作', width: 250, fixed: 'right', cell: ({ row }) => <div className="flex flex-wrap gap-1">
+        { colKey: 'receiver', title: '收件人', width: 135, cell: ({ row }) => <div><div>{row.receiver.contact}</div><div className="text-xs text-gray-500">{row.receiver.tel}</div></div> },
+        { colKey: 'address', title: '收件地址', width: 200, cell: ({ row }) => row.receiver.address },
+        { colKey: 'waybillNo', title: '快递单号', width: 158, cell: ({ row }) => <CopyableText value={row.waybillNo} label="快递单号" /> },
+        { colKey: 'status', title: '状态', width: 110, cell: ({ row }) => <ShipmentStatus status={row.status} /> },
+        { colKey: 'payment', title: '运费 / 账号', width: 134, cell: ({ row }) => <div>{row.parcel.payMethod === 'prepaid' ? '寄付月结' : '到付'}<div className="text-xs text-gray-500">{routeLabel(row)}</div></div> },
+        { colKey: 'createdAt', title: '创建时间', width: 136, cell: ({ row }) => new Date(row.createdAt).toLocaleString('zh-CN') },
+        { colKey: 'actions', title: '操作', width: 206, fixed: 'right', cell: ({ row }) => <div className="flex flex-wrap gap-1">
           <Button variant="text" size="small" onClick={() => setDetail(row)}>详情</Button>
           {['pending', 'unknown'].includes(row.status) && <Button variant="text" size="small" disabled={busy} onClick={() => query(row)}>查询结果</Button>}
           {row.status === 'applied' && can('directSf:print') && <Button variant="text" size="small" disabled={busy} onClick={() => setPluginRecord(row)}>{row.pluginPrintCount ? '再次插件打印' : '插件打印'}</Button>}
@@ -192,7 +201,12 @@ export function DirectShipping({ embedded = false }: { embedded?: boolean } = {}
         </div> },
       ]} />
     </DataTableCard>
-    <Dialog className="order-form-dialog" header={confirm ? '确认寄件信息' : '新建直接寄件'} visible={open} width="680px" closeOnOverlayClick={false} onClose={closeCreate}
+    <Dialog header="放弃本次寄件填写？" visible={discardOpen} onClose={() => setDiscardOpen(false)}
+      cancelBtn="继续填写" confirmBtn={{ content: '放弃填写', theme: 'danger' }}
+      onConfirm={() => { resetRecognition(); setDiscardOpen(false); setOpen(false); setConfirm(false); }}>
+      {pending ? '仅关闭表单，上次未确认的请求仍可恢复。' : '收件人、地址和物品等未提交内容将被清空。'}
+    </Dialog>
+    <Dialog className="order-form-dialog direct-shipping-form" closeOnEscKeydown={!discardOpen && !busy} header={confirm ? '确认寄件信息' : '新建直接寄件'} visible={open} width="min(680px, 96vw)" placement="center" closeOnOverlayClick={false} onClose={context => { if (context.trigger !== 'cancel') closeCreate(); }}
       confirmBtn={{ content: confirm ? '确认生成单号' : '下一步：核对信息', loading: busy, disabled: !!pending || parsing }} onConfirm={() => confirm ? submit() : review()}
       cancelBtn={{ content: confirm ? '返回修改' : '取消', disabled: busy }} onCancel={() => confirm ? setConfirm(false) : closeCreate()}>
       <div className="space-y-4 text-sm">

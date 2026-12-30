@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui/PageHeader';
 import { useState, useEffect } from 'react';
 import { Button, Input, MessagePlugin, Select, Switch, Tabs } from 'tdesign-react';
 import { Settings, Save, RotateCcw, Cpu, ShieldCheck, Truck } from 'lucide-react';
@@ -291,14 +292,11 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-gray-800">系统设置</h1>
-        <p className="text-gray-500 mt-1">管理系统的全局配置</p>
-      </div>
+    <div className="space-y-3">
+      <PageHeader title="系统设置" summary="管理系统的全局配置" />
 
       {showPermissionBootstrap && (
-        <div className="glass-card p-6 border border-blue-100 bg-blue-50/60">
+        <div className="glass-card p-4 border border-blue-100 bg-blue-50/60">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
@@ -327,7 +325,7 @@ export function SettingsPage() {
         <Tabs value={activeTab} onChange={val => setActiveTab(val as string)} list={tabList} />
         <div className="p-6">
           {activeTab === 'general' && (
-            <div className="space-y-6">
+            <div className="space-y-3">
               {/* AI 模型设置 */}
               <div className="rounded-lg border border-gray-100 p-5">
                 <div className="flex items-center gap-3 mb-4">
@@ -436,7 +434,7 @@ export function SettingsPage() {
 
                   <div className="grid gap-3 md:grid-cols-2">
                     {(['sandbox', 'production'] as SfEnv[]).map(env => (
-                      <div key={env} className="flex items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3">
+                      <div key={env} className="flex flex-wrap items-center justify-between rounded-lg border border-gray-200 bg-white px-4 py-3">
                         <div>
                           <div className="text-sm font-medium text-gray-800">
                             {profileLabel(sfProfile)} · {env === 'production' ? '生产环境插件打印' : '沙箱环境插件打印'}

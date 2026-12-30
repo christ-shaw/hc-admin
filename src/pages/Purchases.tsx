@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui/PageHeader';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, FileDown, FileText, Plus, RotateCcw, Upload, X } from 'lucide-react';
 import { Button, Dialog, MessagePlugin } from 'tdesign-react';
@@ -69,14 +70,14 @@ function emptyForm(owner: string): PurchaseForm {
 
 function FieldLabel({ children, required, hint }: { children: React.ReactNode; required?: boolean; hint?: string }) {
   return (
-    <label className="mb-[5px] block text-xs text-[#8A94A6]">
+    <label className="mb-[5px] block text-xs text-[#64748B]">
       {children} {required && <span className="text-[#E34D59]">*</span>}
       {hint && <span className="ml-1 font-normal text-[#B5BBC5]">（{hint}）</span>}
     </label>
   );
 }
 
-const fieldClass = 'h-9 w-full rounded-lg border border-[#E1E4E8] bg-white px-2.5 text-[13px] text-[#374151] outline-none transition focus:border-[#0052D9] focus:ring-1 focus:ring-[#0052D9]/10 disabled:bg-[#FAFBFC] disabled:text-[#8A94A6]';
+const fieldClass = 'h-9 w-full rounded-lg border border-[#E1E4E8] bg-white px-2.5 text-[13px] text-[#374151] outline-none transition focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB]/10 disabled:bg-[#FAFBFC] disabled:text-[#64748B]';
 
 export function Purchases() {
   const dictionaries = useDictionaries();
@@ -534,17 +535,12 @@ export function Purchases() {
 
   return (
     <div className="min-w-0 space-y-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-0.5">
-        <div>
-          <h1 className="text-xl font-semibold text-[#1F2733]">采购管理</h1>
-          <p className="mt-0.5 text-[13px] text-[#8A94A6]">管理所有采购单，共 {filtered.length} 条</p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader title="采购管理" summary={`当前筛选共 ${filtered.length} 条采购单`}>
           <button
             type="button"
             disabled={records.length === 0}
             onClick={openExport}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#B8CDF5] bg-white px-3.5 text-[13px] font-medium text-[#0052D9] transition hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#B8CDF5] bg-white px-3.5 text-[13px] font-medium text-[#2563EB] transition hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <FileDown size={15} /> 导出 Excel
           </button>
@@ -552,14 +548,13 @@ export function Purchases() {
             type="button"
             disabled={!canCreate}
             onClick={openCreate}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0052D9] px-4 text-[13px] font-medium text-white shadow-sm transition hover:bg-[#266FE8] disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-4 text-[13px] font-medium text-white shadow-sm transition hover:bg-[#266FE8] disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus size={15} /> 新增采购单
           </button>
-        </div>
-      </div>
+      </PageHeader>
 
-      <section className="rounded-2xl border border-[#EEF0F2] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+      <section className="rounded-lg border border-[#EEF0F2] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
         <div className="flex flex-wrap items-center gap-2.5">
           <input
             aria-label="搜索采购单号或供货商"
@@ -571,11 +566,11 @@ export function Purchases() {
           <input aria-label="开始日期" type="date" value={startDate} onChange={event => setFilter(setStartDate, event.target.value)} className={`${fieldClass} basis-[142px] shrink-0`} />
           <span className="text-xs text-[#C4CAD3]">至</span>
           <input aria-label="结束日期" type="date" value={endDate} onChange={event => setFilter(setEndDate, event.target.value)} className={`${fieldClass} basis-[142px] shrink-0`} />
-          <button type="button" onClick={() => setFiltersOpen(value => !value)} className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[13px] text-[#0052D9] hover:bg-[#F0F4FE]">
+          <button type="button" onClick={() => setFiltersOpen(value => !value)} className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[13px] text-[#2563EB] hover:bg-[#F0F4FE]">
             更多筛选 {filtersOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           {hasFilters && (
-            <button type="button" onClick={clearFilters} className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[13px] text-[#8A94A6] hover:bg-[#F0F1F3] hover:text-[#374151]">
+            <button type="button" onClick={clearFilters} className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[13px] text-[#64748B] hover:bg-[#F0F1F3] hover:text-[#374151]">
               <RotateCcw size={13} /> 清除筛选
             </button>
           )}
@@ -599,44 +594,40 @@ export function Purchases() {
         )}
       </section>
 
-      <section className="min-w-0 overflow-hidden rounded-2xl border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+      <section className="min-w-0 overflow-hidden rounded-lg border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
         {purchasesError && (
           <div className="border-b border-[#F3C0C5] bg-[#FDECEE] px-4 py-2.5 text-[13px] text-[#C9353F]">{purchasesError}</div>
         )}
-        <div className="max-w-full overflow-x-auto">
-          <div className="min-w-[1472px]">
-            <div className="grid grid-cols-[120px_100px_72px_84px_140px_80px_60px_92px_104px_140px_80px_90px_270px] border-b border-[#EEF0F2] bg-[#FAFBFC] text-xs font-medium text-[#8A94A6]">
-              {['采购单号', '采购日期', '属性', '品牌', '型号', '规格', '数量', '采购单价', '采购总价', '供货商', '责任人', '付款状态', '操作'].map(label => (
-                <div key={label} className="px-3 py-[11px]">{label}</div>
+        <div className="max-h-[65dvh] max-w-full overflow-auto">
+          <div className="min-w-[1010px] tabular-nums">
+            <div className="purchase-row sticky top-0 z-10 border-b bg-slate-50 font-medium">
+              {['采购单号 / 日期', '属性', '型号 / 品牌 · 规格', '数量', '采购单价', '采购总价', '供货商 / 责任人', '付款状态', '操作'].map(label => (
+                <div key={label}>{label}</div>
               ))}
             </div>
             {pageRows.map(record => (
-              <div key={record._id} className="grid grid-cols-[120px_100px_72px_84px_140px_80px_60px_92px_104px_140px_80px_90px_270px] border-b border-[#F0F1F3] bg-white text-[13px] transition hover:bg-[#F8FAFF]">
-                <div className="px-3 py-3 font-medium text-[#1F2733]">{record.purchaseNumber}</div>
-                <div className="px-3 py-3 text-[#4B5563]">{record.date}</div>
-                <div className="px-3 py-3">
+              <div key={record._id} className="purchase-row border-b bg-white hover:bg-blue-50">
+                <div>{record.purchaseNumber}<small>{record.date}</small></div>
+                <div>
                   <span className={`rounded-full px-2 py-1 text-[11.5px] ${
-                    record.purchaseType === 'recycle' ? 'bg-[#E8F8F2] text-[#168267]' : 'bg-[#EDF3FF] text-[#0052D9]'
+                    record.purchaseType === 'recycle' ? 'bg-[#E8F8F2] text-[#168267]' : 'bg-[#EDF3FF] text-[#2563EB]'
                   }`}>
                     {record.purchaseType === 'recycle' ? '回收' : '采购'}
                   </span>
                 </div>
-                <div className="px-3 py-3 text-[#4B5563]">{record.brand}</div>
-                <div className="truncate px-3 py-3 text-[#4B5563]" title={record.model}>{record.model}</div>
-                <div className="px-3 py-3 text-[#4B5563]">{record.specification}</div>
-                <div className="px-3 py-3 text-[#4B5563]">{record.quantity}</div>
-                <div className="px-3 py-3 text-[#4B5563]">{formatMoney(record.unitPrice)}</div>
-                <div className="px-3 py-3 font-medium text-[#1F2733]">{formatMoney(record.quantity * record.unitPrice)}</div>
-                <div className="truncate px-3 py-3 text-[#4B5563]" title={record.supplier}>{record.supplier}</div>
-                <div className="px-3 py-3 text-[#4B5563]">{record.owner}</div>
-                <div className="px-3 py-3">
+                <div>{record.model}<small>{record.brand} · {record.specification}</small></div>
+                <div>{record.quantity}</div>
+                <div>{formatMoney(record.unitPrice)}</div>
+                <div className="font-semibold">{formatMoney(record.quantity * record.unitPrice)}</div>
+                <div>{record.supplier}<small>{record.owner}</small></div>
+                <div>
                   <span className={`rounded-full px-2 py-1 text-[11.5px] ${record.paymentStatus === 'paid' ? 'bg-[#E8F8F2] text-[#168267]' : record.paymentStatus === 'no_payment' ? 'bg-[#F0F1F3] text-[#6B7280]' : 'bg-[#FFF3E0] text-[#B56700]'}`}>
                     {record.paymentStatus === 'paid' ? '已付款' : record.paymentStatus === 'no_payment' ? '无需付款' : '待付款'}
                   </span>
                 </div>
-                <div className="flex items-center gap-0.5 px-2 py-2">
-                  <button type="button" onClick={() => setDetail(record)} className="rounded px-1.5 py-1 text-[12.5px] text-[#0052D9] hover:bg-[#F0F4FE]">详情</button>
-                  <button type="button" disabled={!canEdit || record.paymentStatus !== 'pending'} onClick={() => openEdit(record)} className="rounded px-1.5 py-1 text-[12.5px] text-[#0052D9] hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40">编辑</button>
+                <div className="flex flex-wrap items-center gap-0.5">
+                  <button type="button" onClick={() => setDetail(record)} className="rounded px-1.5 py-1 text-[12.5px] text-[#2563EB] hover:bg-[#F0F4FE]">详情</button>
+                  <button type="button" disabled={!canEdit || record.paymentStatus !== 'pending'} onClick={() => openEdit(record)} className="rounded px-1.5 py-1 text-[12.5px] text-[#2563EB] hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40">编辑</button>
                   <button type="button" disabled={!canReturn || record.paymentStatus !== 'pending'} onClick={() => openReturn(record)} className="rounded px-1.5 py-1 text-[12.5px] text-[#6B7280] hover:bg-[#F0F1F3] disabled:cursor-not-allowed disabled:opacity-40">退货调整</button>
                   <button type="button" disabled={record.paymentStatus === 'pending' && !canConfirmPayment} onClick={() => openPayment(record)} className="rounded px-1.5 py-1 text-[12.5px] text-[#168267] hover:bg-[#E8F8F2] disabled:cursor-not-allowed disabled:opacity-40">
                     {record.paymentStatus === 'paid' ? '付款信息' : record.paymentStatus === 'no_payment' ? '应付清单' : '付款确认'}
@@ -645,7 +636,7 @@ export function Purchases() {
                 </div>
               </div>
             ))}
-            {purchasesLoading && <div className="py-[60px] text-center text-[13px] text-[#8A94A6]">正在加载采购单...</div>}
+            {purchasesLoading && <div className="py-[60px] text-center text-[13px] text-[#64748B]">正在加载采购单...</div>}
             {!purchasesLoading && pageRows.length === 0 && <div className="py-[60px] text-center text-[13px] text-[#B5BBC5]">没有匹配的采购单</div>}
           </div>
         </div>
@@ -673,10 +664,10 @@ export function Purchases() {
 
       {createOpen && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[rgba(15,23,42,0.45)] p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && closePurchaseForm()}>
-          <section role="dialog" aria-modal="true" aria-labelledby="purchase-form-title" className="flex max-h-[90vh] w-[640px] max-w-[94vw] flex-col overflow-hidden rounded-2xl bg-white shadow-[0_24px_64px_rgba(0,0,0,0.24)]">
+          <section role="dialog" aria-modal="true" aria-labelledby="purchase-form-title" className="flex max-h-[90vh] w-[640px] max-w-[94vw] flex-col overflow-hidden rounded-lg bg-white shadow-[0_24px_64px_rgba(0,0,0,0.24)]">
             <div className="flex flex-shrink-0 items-center justify-between border-b border-[#EEF0F2] px-5 py-4">
               <h2 id="purchase-form-title" className="text-base font-semibold text-[#1F2733]">{editingPurchase ? '修改采购单' : '新增采购单'}</h2>
-              <button type="button" aria-label="关闭采购单表单" onClick={closePurchaseForm} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#8A94A6] hover:bg-[#F0F1F3] hover:text-[#374151]"><X size={16} /></button>
+              <button type="button" aria-label="关闭采购单表单" onClick={closePurchaseForm} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F0F1F3] hover:text-[#374151]"><X size={16} /></button>
             </div>
             <div className="flex-1 overflow-auto px-6 py-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -702,7 +693,7 @@ export function Purchases() {
                         onClick={() => setForm(previous => ({ ...previous, purchaseType: option.value }))}
                         className={`rounded-md text-[13px] font-medium transition ${
                           form.purchaseType === option.value
-                            ? 'bg-white text-[#0052D9] shadow-sm'
+                            ? 'bg-white text-[#2563EB] shadow-sm'
                             : 'text-[#6B7280] hover:text-[#374151]'
                         }`}
                       >
@@ -761,7 +752,7 @@ export function Purchases() {
                 <div>
                   <FieldLabel required>数量</FieldLabel>
                   <input type="number" min={Math.max(1, editingPurchase?.returnedQuantity || 0)} value={form.quantity} onChange={event => setForm(prev => ({ ...prev, quantity: Number(event.target.value) }))} className={fieldClass} />
-                  {!!editingPurchase?.returnedQuantity && <p className="mt-1 text-[11px] text-[#8A94A6]">已退 {editingPurchase.returnedQuantity} 台，修改后数量不能低于已退数量</p>}
+                  {!!editingPurchase?.returnedQuantity && <p className="mt-1 text-[11px] text-[#64748B]">已退 {editingPurchase.returnedQuantity} 台，修改后数量不能低于已退数量</p>}
                 </div>
                 <div>
                   <FieldLabel required>采购单价</FieldLabel>
@@ -775,7 +766,7 @@ export function Purchases() {
             </div>
             <div className="flex flex-shrink-0 items-center justify-end gap-2 border-t border-[#EEF0F2] bg-[#FAFBFC] px-5 py-3.5">
               <button type="button" onClick={closePurchaseForm} className="h-9 rounded-lg border border-[#E1E4E8] bg-white px-4 text-[13px] text-[#6B7280] hover:text-[#374151]">取消</button>
-              <button type="button" disabled={saving} onClick={submitPurchase} className="h-9 rounded-lg bg-[#0052D9] px-5 text-[13px] font-medium text-white hover:bg-[#266FE8] disabled:cursor-wait disabled:opacity-60">{saving ? '保存中...' : editingPurchase ? '保存修改' : '保存采购单'}</button>
+              <button type="button" disabled={saving} onClick={submitPurchase} className="h-9 rounded-lg bg-[#2563EB] px-5 text-[13px] font-medium text-white hover:bg-[#266FE8] disabled:cursor-wait disabled:opacity-60">{saving ? '保存中...' : editingPurchase ? '保存修改' : '保存采购单'}</button>
             </div>
           </section>
         </div>
@@ -787,14 +778,14 @@ export function Purchases() {
             <div className="flex flex-shrink-0 items-center justify-between border-b border-[#EEF0F2] px-5 py-4">
               <div>
                 <h2 id="purchase-detail-title" className="text-base font-semibold text-[#1F2733]">采购单详情</h2>
-                <p className="mt-0.5 text-[12.5px] text-[#8A94A6]">{detail.purchaseNumber}</p>
+                <p className="mt-0.5 text-[12.5px] text-[#64748B]">{detail.purchaseNumber}</p>
               </div>
-              <button type="button" aria-label="关闭采购单详情" onClick={() => setDetail(null)} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#8A94A6] hover:bg-[#F0F1F3] hover:text-[#374151]"><X size={16} /></button>
+              <button type="button" aria-label="关闭采购单详情" onClick={() => setDetail(null)} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F0F1F3] hover:text-[#374151]"><X size={16} /></button>
             </div>
             <div className="flex-1 overflow-auto p-5">
               <div className="mb-[18px] flex items-baseline justify-between rounded-xl border border-[#D6E4FF] bg-[#F5F9FF] px-4 py-3.5">
                 <span className="text-[12.5px] text-[#4B72B0]">当前应付金额</span>
-                <span className="text-[22px] font-semibold text-[#0052D9]">{formatMoney(detail.payableAmount ?? detail.quantity * detail.unitPrice)}</span>
+                <span className="text-[22px] font-semibold text-[#2563EB]">{formatMoney(detail.payableAmount ?? detail.quantity * detail.unitPrice)}</span>
               </div>
               {[
                 { title: '基础信息', items: [['采购单号', detail.purchaseNumber], ['采购日期', detail.date], ['采购属性', detail.purchaseType === 'recycle' ? '回收' : '采购'], ['供货商名称', detail.supplier], ['采购责任人', detail.owner]] },
@@ -817,7 +808,7 @@ export function Purchases() {
                   <div className="overflow-hidden rounded-xl border border-[#EEF0F2]">
                     {section.items.map(([label, value], index) => (
                       <div key={label} className={`flex justify-between gap-3 bg-white px-3.5 py-2.5 text-[13px] ${index < section.items.length - 1 ? 'border-b border-[#F5F6F8]' : ''}`}>
-                        <span className="flex-shrink-0 text-[#8A94A6]">{label}</span>
+                        <span className="flex-shrink-0 text-[#64748B]">{label}</span>
                         <span className="text-right text-[#1F2733]">{value}</span>
                       </div>
                     ))}
@@ -848,12 +839,12 @@ export function Purchases() {
                     .map((operation, index, list) => (
                       <div key={`${operation.operatedAt}-${index}`} className="relative flex gap-3 pb-4 last:pb-0">
                         <div className="relative mt-1.5 flex w-2.5 shrink-0 justify-center">
-                          <span className={`z-10 h-2.5 w-2.5 rounded-full ${operation.action === 'payment_confirmed' ? 'bg-[#168267]' : operation.action === 'supplier_return' ? 'bg-[#ED7B2F]' : 'bg-[#0052D9]'}`} />
+                          <span className={`z-10 h-2.5 w-2.5 rounded-full ${operation.action === 'payment_confirmed' ? 'bg-[#168267]' : operation.action === 'supplier_return' ? 'bg-[#ED7B2F]' : 'bg-[#2563EB]'}`} />
                           {index < list.length - 1 && <span className="absolute left-[4px] top-2.5 h-[calc(100%+6px)] w-px bg-[#E1E4E8]" />}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-[13px] font-medium text-[#1F2733]">{operation.content}</div>
-                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-[#8A94A6]">
+                          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-[#64748B]">
                             <span>{formatDateTime(operation.operatedAt)}</span>
                             <span>操作用户：{operation.operatorName || operation.operatorId || '-'}</span>
                           </div>
@@ -866,12 +857,12 @@ export function Purchases() {
             </div>
             <div className="flex flex-shrink-0 flex-wrap items-center justify-end gap-2 border-t border-[#EEF0F2] bg-[#FAFBFC] px-5 py-3.5">
               <button type="button" disabled={!canDelete || detail.paymentStatus !== 'pending'} onClick={() => removePurchase(detail)} className="h-9 rounded-lg border border-[#F3C0C5] bg-white px-4 text-[13px] text-[#E34D59] hover:bg-[#FDECEE] disabled:cursor-not-allowed disabled:opacity-40">删除</button>
-              <button type="button" disabled={!canEdit || detail.paymentStatus !== 'pending'} onClick={() => openEdit(detail)} className="h-9 rounded-lg border border-[#B8CDF5] bg-white px-4 text-[13px] text-[#0052D9] hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40">编辑</button>
+              <button type="button" disabled={!canEdit || detail.paymentStatus !== 'pending'} onClick={() => openEdit(detail)} className="h-9 rounded-lg border border-[#B8CDF5] bg-white px-4 text-[13px] text-[#2563EB] hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40">编辑</button>
               <button type="button" disabled={!canReturn || detail.paymentStatus !== 'pending'} onClick={() => openReturn(detail)} className="h-9 rounded-lg border border-[#D5D9E0] bg-white px-4 text-[13px] text-[#6B7280] hover:bg-[#F0F1F3] disabled:cursor-not-allowed disabled:opacity-40">退货调整</button>
               <button type="button" disabled={detail.paymentStatus === 'pending' && !canConfirmPayment} onClick={() => openPayment(detail)} className="h-9 rounded-lg border border-[#A7DCCB] bg-white px-4 text-[13px] text-[#168267] hover:bg-[#E8F8F2] disabled:cursor-not-allowed disabled:opacity-40">
                 {detail.paymentStatus === 'paid' ? '查看付款信息' : '查看应付清单'}
               </button>
-              <button type="button" onClick={() => setDetail(null)} className="h-9 rounded-lg bg-[#0052D9] px-5 text-[13px] font-medium text-white hover:bg-[#266FE8]">关闭</button>
+              <button type="button" onClick={() => setDetail(null)} className="h-9 rounded-lg bg-[#2563EB] px-5 text-[13px] font-medium text-white hover:bg-[#266FE8]">关闭</button>
             </div>
           </aside>
         </div>
@@ -879,19 +870,19 @@ export function Purchases() {
 
       {returnTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(15,23,42,0.48)] p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && setReturnTarget(null)}>
-          <section role="dialog" aria-modal="true" aria-labelledby="supplier-return-title" className="w-[560px] max-w-[94vw] overflow-hidden rounded-2xl bg-white shadow-[0_24px_64px_rgba(0,0,0,0.24)]">
+          <section role="dialog" aria-modal="true" aria-labelledby="supplier-return-title" className="w-[560px] max-w-[94vw] overflow-hidden rounded-lg bg-white shadow-[0_24px_64px_rgba(0,0,0,0.24)]">
             <div className="flex items-center justify-between border-b border-[#EEF0F2] px-5 py-4">
               <div>
                 <h2 id="supplier-return-title" className="text-base font-semibold text-[#1F2733]">供应商退货调整</h2>
-                <p className="mt-0.5 text-[12.5px] text-[#8A94A6]">{returnTarget.purchaseNumber} · {returnTarget.supplier}</p>
+                <p className="mt-0.5 text-[12.5px] text-[#64748B]">{returnTarget.purchaseNumber} · {returnTarget.supplier}</p>
               </div>
-              <button type="button" aria-label="关闭退货调整" onClick={() => setReturnTarget(null)} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#8A94A6] hover:bg-[#F0F1F3]"><X size={16} /></button>
+              <button type="button" aria-label="关闭退货调整" onClick={() => setReturnTarget(null)} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F0F1F3]"><X size={16} /></button>
             </div>
             <div className="space-y-4 px-6 py-5">
               <div className="grid grid-cols-3 gap-2 rounded-xl border border-[#F3D8C7] bg-[#FFF9F5] px-4 py-3 text-center">
                 <div><div className="text-[11.5px] text-[#9AA3B2]">采购数量</div><div className="mt-1 font-medium text-[#1F2733]">{returnTarget.quantity} 台</div></div>
                 <div><div className="text-[11.5px] text-[#9AA3B2]">已退数量</div><div className="mt-1 font-medium text-[#ED7B2F]">{returnTarget.returnedQuantity || 0} 台</div></div>
-                <div><div className="text-[11.5px] text-[#9AA3B2]">当前可退</div><div className="mt-1 font-medium text-[#0052D9]">{returnTarget.payableQuantity ?? returnTarget.quantity} 台</div></div>
+                <div><div className="text-[11.5px] text-[#9AA3B2]">当前可退</div><div className="mt-1 font-medium text-[#2563EB]">{returnTarget.payableQuantity ?? returnTarget.quantity} 台</div></div>
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -907,7 +898,7 @@ export function Purchases() {
                 </div>
                 <div className="sm:col-span-2">
                   <FieldLabel>调整备注</FieldLabel>
-                  <textarea value={returnForm.remark} onChange={event => setReturnForm(prev => ({ ...prev, remark: event.target.value }))} placeholder="可填写具体检测问题或退货说明" className="min-h-[76px] w-full resize-y rounded-lg border border-[#E1E4E8] px-2.5 py-2 text-[13px] text-[#374151] outline-none focus:border-[#0052D9]" />
+                  <textarea value={returnForm.remark} onChange={event => setReturnForm(prev => ({ ...prev, remark: event.target.value }))} placeholder="可填写具体检测问题或退货说明" className="min-h-[76px] w-full resize-y rounded-lg border border-[#E1E4E8] px-2.5 py-2 text-[13px] text-[#374151] outline-none focus:border-[#2563EB]" />
                 </div>
               </div>
               <div className="rounded-lg bg-[#F5F6F8] px-3 py-2.5 text-[12.5px] text-[#6B7280]">
@@ -924,13 +915,13 @@ export function Purchases() {
 
       {paymentTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(15,23,42,0.48)] p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && setPaymentTarget(null)}>
-          <section role="dialog" aria-modal="true" aria-labelledby="payment-confirm-title" className="flex max-h-[90vh] w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-2xl bg-white shadow-[0_24px_64px_rgba(0,0,0,0.24)]">
+          <section role="dialog" aria-modal="true" aria-labelledby="payment-confirm-title" className="flex max-h-[90vh] w-[620px] max-w-[94vw] flex-col overflow-hidden rounded-lg bg-white shadow-[0_24px_64px_rgba(0,0,0,0.24)]">
             <div className="flex items-center justify-between border-b border-[#EEF0F2] px-5 py-4">
               <div>
                 <h2 id="payment-confirm-title" className="text-base font-semibold text-[#1F2733]">{paymentTarget.paymentStatus === 'paid' ? '付款信息' : paymentStep === 1 ? '核对付款清单' : '确认付款'}</h2>
-                <p className="mt-0.5 text-[12.5px] text-[#8A94A6]">{paymentTarget.purchaseNumber} · {paymentTarget.supplier}</p>
+                <p className="mt-0.5 text-[12.5px] text-[#64748B]">{paymentTarget.purchaseNumber} · {paymentTarget.supplier}</p>
               </div>
-              <button type="button" aria-label="关闭付款确认" onClick={() => setPaymentTarget(null)} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#8A94A6] hover:bg-[#F0F1F3]"><X size={16} /></button>
+              <button type="button" aria-label="关闭付款确认" onClick={() => setPaymentTarget(null)} className="flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F0F1F3]"><X size={16} /></button>
             </div>
 
             <div className="flex-1 overflow-auto px-6 py-5">
@@ -948,7 +939,7 @@ export function Purchases() {
                       ['采购原金额', formatMoney(paymentTarget.totalAmount || paymentTarget.quantity * paymentTarget.unitPrice)],
                       ['退货扣减', `-${formatMoney(paymentTarget.returnDeduction || 0)}`],
                     ].map(([label, value]) => (
-                      <div key={label} className="flex justify-between gap-4 border-b border-[#F3F4F6] px-4 py-2.5 text-[13px] last:border-b-0"><span className="text-[#8A94A6]">{label}</span><span className="text-right text-[#1F2733]">{value}</span></div>
+                      <div key={label} className="flex justify-between gap-4 border-b border-[#F3F4F6] px-4 py-2.5 text-[13px] last:border-b-0"><span className="text-[#64748B]">{label}</span><span className="text-right text-[#1F2733]">{value}</span></div>
                     ))}
                   </div>
                   <div className="flex items-center justify-between rounded-xl border border-[#A7DCCB] bg-[#F0FAF6] px-4 py-3.5">
@@ -961,13 +952,13 @@ export function Purchases() {
                 <>
                   <div className="mb-4 flex items-center justify-between rounded-xl border border-[#D6E4FF] bg-[#F5F9FF] px-4 py-3">
                     <span className="text-[13px] text-[#4B72B0]">清单确认应付</span>
-                    <span className="text-xl font-semibold text-[#0052D9]">{formatMoney(paymentTarget.payableAmount ?? paymentTarget.quantity * paymentTarget.unitPrice)}</span>
+                    <span className="text-xl font-semibold text-[#2563EB]">{formatMoney(paymentTarget.payableAmount ?? paymentTarget.quantity * paymentTarget.unitPrice)}</span>
                   </div>
                   <div><FieldLabel required>付款日期</FieldLabel><input type="date" value={paymentForm.date} disabled={paymentTarget.paymentStatus === 'paid'} onChange={event => setPaymentForm(prev => ({ ...prev, date: event.target.value }))} className={`${fieldClass} max-w-[220px]`} /></div>
                   <div className="mt-4">
                     <div className="mb-2 flex items-center justify-between">
                       <FieldLabel required>多账户付款明细</FieldLabel>
-                      {paymentTarget.paymentStatus !== 'paid' && <button type="button" onClick={() => setPaymentForm(prev => ({ ...prev, splits: [...prev.splits, { account: '', amount: 0 }] }))} className="inline-flex items-center gap-1 text-[12.5px] text-[#0052D9]"><Plus size={14} /> 添加账户</button>}
+                      {paymentTarget.paymentStatus !== 'paid' && <button type="button" onClick={() => setPaymentForm(prev => ({ ...prev, splits: [...prev.splits, { account: '', amount: 0 }] }))} className="inline-flex items-center gap-1 text-[12.5px] text-[#2563EB]"><Plus size={14} /> 添加账户</button>}
                     </div>
                     <div className="space-y-2">
                       {paymentForm.splits.map((split, index) => (
@@ -987,28 +978,28 @@ export function Purchases() {
                       <span className={Math.abs(paymentRemaining) < 0.001 ? 'text-[#168267]' : 'text-[#E34D59]'}>{paymentRemaining >= 0 ? '待分配' : '超出'}：{formatMoney(Math.abs(paymentRemaining))}</span>
                     </div>
                   </div>
-                  <div className="mt-4"><FieldLabel>付款备注</FieldLabel><textarea value={paymentForm.remark} disabled={paymentTarget.paymentStatus === 'paid'} onChange={event => setPaymentForm(prev => ({ ...prev, remark: event.target.value }))} placeholder="可填写流水号、付款说明等" className="min-h-[76px] w-full resize-y rounded-lg border border-[#E1E4E8] bg-white px-2.5 py-2 text-[13px] text-[#374151] outline-none focus:border-[#0052D9] disabled:bg-[#FAFBFC]" /></div>
+                  <div className="mt-4"><FieldLabel>付款备注</FieldLabel><textarea value={paymentForm.remark} disabled={paymentTarget.paymentStatus === 'paid'} onChange={event => setPaymentForm(prev => ({ ...prev, remark: event.target.value }))} placeholder="可填写流水号、付款说明等" className="min-h-[76px] w-full resize-y rounded-lg border border-[#E1E4E8] bg-white px-2.5 py-2 text-[13px] text-[#374151] outline-none focus:border-[#2563EB] disabled:bg-[#FAFBFC]" /></div>
                   <div className="mt-4">
                     <FieldLabel required>付款凭证</FieldLabel>
                     {paymentTarget.paymentStatus !== 'paid' ? (
                       <>
                         <input ref={voucherInputRef} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={handleVoucherSelect} />
-                        <button type="button" onClick={() => voucherInputRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#B8CDF5] bg-white px-3 text-[13px] text-[#0052D9] hover:bg-[#F0F4FE]"><Upload size={15} /> 选择凭证</button>
+                        <button type="button" onClick={() => voucherInputRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#B8CDF5] bg-white px-3 text-[13px] text-[#2563EB] hover:bg-[#F0F4FE]"><Upload size={15} /> 选择凭证</button>
                         <span className="ml-2 text-[11.5px] text-[#9AA3B2]">支持图片或 PDF，单个不超过 10MB，最多 5 份</span>
-                        {voucherFiles.length > 0 && <div className="mt-3 space-y-2">{voucherFiles.map((file, index) => <div key={`${file.name}-${index}`} className="flex items-center justify-between rounded-lg border border-[#EEF0F2] bg-[#FAFBFC] px-3 py-2 text-[13px]"><span className="flex min-w-0 items-center gap-2 text-[#4B5563]"><FileText size={15} className="shrink-0 text-[#8A94A6]" /><span className="truncate">{file.name}</span></span><button type="button" onClick={() => setVoucherFiles(prev => prev.filter((_, itemIndex) => itemIndex !== index))} className="ml-3 shrink-0 text-[12px] text-[#E34D59]">移除</button></div>)}</div>}
+                        {voucherFiles.length > 0 && <div className="mt-3 space-y-2">{voucherFiles.map((file, index) => <div key={`${file.name}-${index}`} className="flex items-center justify-between rounded-lg border border-[#EEF0F2] bg-[#FAFBFC] px-3 py-2 text-[13px]"><span className="flex min-w-0 items-center gap-2 text-[#4B5563]"><FileText size={15} className="shrink-0 text-[#64748B]" /><span className="truncate">{file.name}</span></span><button type="button" onClick={() => setVoucherFiles(prev => prev.filter((_, itemIndex) => itemIndex !== index))} className="ml-3 shrink-0 text-[12px] text-[#E34D59]">移除</button></div>)}</div>}
                       </>
-                    ) : voucherLoading ? <div className="rounded-lg border border-[#EEF0F2] px-3 py-4 text-center text-[13px] text-[#8A94A6]">正在加载凭证...</div> : (
-                      <div className="space-y-2">{voucherUrls.map(item => <button key={item.fileID} type="button" disabled={!item.tempFileURL} onClick={() => setVoucherPreview(item)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#EEF0F2] bg-[#FAFBFC] px-3 py-2 text-left text-[13px] text-[#0052D9] hover:border-[#B8CDF5] disabled:text-[#9AA3B2]"><span className="flex min-w-0 items-center gap-2"><FileText size={15} className="shrink-0" /><span className="truncate">{item.fileName}</span></span><span className="shrink-0 text-[12px]">预览</span></button>)}{voucherUrls.length === 0 && <div className="rounded-lg border border-[#EEF0F2] px-3 py-4 text-center text-[13px] text-[#B5BBC5]">暂无付款凭证</div>}</div>
+                    ) : voucherLoading ? <div className="rounded-lg border border-[#EEF0F2] px-3 py-4 text-center text-[13px] text-[#64748B]">正在加载凭证...</div> : (
+                      <div className="space-y-2">{voucherUrls.map(item => <button key={item.fileID} type="button" disabled={!item.tempFileURL} onClick={() => setVoucherPreview(item)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#EEF0F2] bg-[#FAFBFC] px-3 py-2 text-left text-[13px] text-[#2563EB] hover:border-[#B8CDF5] disabled:text-[#9AA3B2]"><span className="flex min-w-0 items-center gap-2"><FileText size={15} className="shrink-0" /><span className="truncate">{item.fileName}</span></span><span className="shrink-0 text-[12px]">预览</span></button>)}{voucherUrls.length === 0 && <div className="rounded-lg border border-[#EEF0F2] px-3 py-4 text-center text-[13px] text-[#B5BBC5]">暂无付款凭证</div>}</div>
                     )}
                   </div>
-                  {paymentTarget.paymentStatus === 'paid' && paymentTarget.payment && <p className="mt-4 text-[12px] text-[#8A94A6]">由 {paymentTarget.payment.confirmedByName || paymentTarget.payment.confirmedBy || '-'} 于 {formatDateTime(paymentTarget.payment.confirmedAt)} 确认</p>}
+                  {paymentTarget.paymentStatus === 'paid' && paymentTarget.payment && <p className="mt-4 text-[12px] text-[#64748B]">由 {paymentTarget.payment.confirmedByName || paymentTarget.payment.confirmedBy || '-'} 于 {formatDateTime(paymentTarget.payment.confirmedAt)} 确认</p>}
                 </>
               )}
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-[#EEF0F2] bg-[#FAFBFC] px-5 py-3.5">
               <button type="button" onClick={() => setPaymentTarget(null)} className="h-9 rounded-lg border border-[#E1E4E8] bg-white px-4 text-[13px] text-[#6B7280]">关闭</button>
-              {paymentTarget.paymentStatus === 'pending' && paymentStep === 1 && <button type="button" onClick={() => setPaymentStep(2)} className="h-9 rounded-lg bg-[#0052D9] px-5 text-[13px] font-medium text-white hover:bg-[#266FE8]">确认清单，继续付款</button>}
+              {paymentTarget.paymentStatus === 'pending' && paymentStep === 1 && <button type="button" onClick={() => setPaymentStep(2)} className="h-9 rounded-lg bg-[#2563EB] px-5 text-[13px] font-medium text-white hover:bg-[#266FE8]">确认清单，继续付款</button>}
               {paymentTarget.paymentStatus === 'pending' && paymentStep === 2 && <><button type="button" onClick={() => setPaymentStep(1)} className="h-9 rounded-lg border border-[#E1E4E8] bg-white px-4 text-[13px] text-[#6B7280]">返回清单</button><button type="button" disabled={paymentSaving} onClick={submitPayment} className="h-9 rounded-lg bg-[#168267] px-5 text-[13px] font-medium text-white hover:bg-[#13735A] disabled:cursor-wait disabled:opacity-60">{paymentSaving ? '提交中...' : '确认已付款'}</button></>}
             </div>
           </section>
@@ -1190,15 +1181,15 @@ export function Purchases() {
 
       {voucherPreview && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.62)] p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && setVoucherPreview(null)}>
-          <section role="dialog" aria-modal="true" aria-labelledby="voucher-preview-title" className="flex h-[86vh] w-[900px] max-w-[96vw] flex-col overflow-hidden rounded-2xl bg-white shadow-[0_24px_72px_rgba(0,0,0,0.32)]">
+          <section role="dialog" aria-modal="true" aria-labelledby="voucher-preview-title" className="flex h-[86vh] w-[900px] max-w-[96vw] flex-col overflow-hidden rounded-lg bg-white shadow-[0_24px_72px_rgba(0,0,0,0.32)]">
             <div className="flex items-center justify-between gap-4 border-b border-[#EEF0F2] px-5 py-3.5">
               <div className="min-w-0">
                 <h2 id="voucher-preview-title" className="truncate text-[15px] font-semibold text-[#1F2733]">付款凭证预览</h2>
-                <p className="mt-0.5 truncate text-[12px] text-[#8A94A6]">{voucherPreview.fileName}</p>
+                <p className="mt-0.5 truncate text-[12px] text-[#64748B]">{voucherPreview.fileName}</p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <button type="button" onClick={() => window.open(voucherPreview.tempFileURL, '_blank', 'noopener,noreferrer')} className="h-8 rounded-lg border border-[#D6E4FF] bg-white px-3 text-[12.5px] text-[#0052D9] hover:bg-[#F0F4FE]">单独打开</button>
-                <button type="button" aria-label="关闭凭证预览" onClick={() => setVoucherPreview(null)} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#8A94A6] hover:bg-[#F0F1F3]"><X size={17} /></button>
+                <button type="button" onClick={() => window.open(voucherPreview.tempFileURL, '_blank', 'noopener,noreferrer')} className="h-8 rounded-lg border border-[#D6E4FF] bg-white px-3 text-[12.5px] text-[#2563EB] hover:bg-[#F0F4FE]">单独打开</button>
+                <button type="button" aria-label="关闭凭证预览" onClick={() => setVoucherPreview(null)} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F0F1F3]"><X size={17} /></button>
               </div>
             </div>
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#F5F6F8] p-4">

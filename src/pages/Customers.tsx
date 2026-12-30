@@ -200,10 +200,10 @@ export function Customers() {
       </div>
       {archiveVisited && <div hidden={activeTab !== 'archive'} id="archive-panel"><CustomerArchive onChanged={load} /></div>}
       <div hidden={activeTab !== 'customers'} className="min-w-0 space-y-4">
-        <FilterCard>
+        <FilterCard onSearch={() => submitSearch(draft)}>
           <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-[240px] max-w-lg flex-1"><Input clearable value={draft} placeholder="搜索主名称、别名、收货人、电话或地址"
-              prefixIcon={<Search size={16} />} onChange={value => setDraft(String(value))} onEnter={() => submitSearch(draft)} /></div>
+              prefixIcon={<Search size={16} />} onChange={value => setDraft(String(value))} /></div>
             <Button theme="primary" icon={<Search size={16} />} onClick={() => submitSearch(draft)}>查询</Button>
             <Button variant="outline" icon={<RefreshCw size={16} />} onClick={() => { setDraft(''); submitSearch(''); }}>重置</Button>
             <label className="ml-auto flex items-center gap-2 text-sm text-muted">显示停用 <Switch value={includeDisabled} onChange={value => { setIncludeDisabled(!!value); setPage(1); }} /></label>
@@ -223,11 +223,11 @@ export function Customers() {
         </div>
       </Dialog>
 
-      <Drawer header={detail ? `客户详情 · ${detail.displayName}` : '客户详情'} visible={detailVisible} size="min(780px, 92vw)" closeOnEscKeydown={!aliasVisible && !recipientVisible} onClose={closeDetail} footer={<Button onClick={closeDetail}>关闭</Button>}>
+      <Drawer header={detail ? `客户详情 · ${detail.displayName}` : '客户详情'} visible={detailVisible} size="min(900px, 96vw)" closeOnEscKeydown={!aliasVisible && !recipientVisible} onClose={closeDetail} footer={<Button onClick={closeDetail}>关闭</Button>}>
         {detailError ? <div role="alert" className="text-red-800">{detailError}
           <Button variant="outline" onClick={() => void openDetail(session.current.id)}>重试读取</Button></div> : detailLoading || !detail ? <div className="py-16 text-center text-muted">正在加载...</div> : (
           <div className="space-y-4 tabular-nums">
-            <div className="grid grid-cols-3 gap-3 rounded-lg bg-gray-50 p-4 text-sm"><div><span className="text-muted">主名称：</span>{detail.displayName}</div><div><span className="text-muted">关联订单：</span>{detail.linkedOrderCount}</div><div><span className="text-muted">状态：</span><StatusPill theme={detail.status === 'active' ? 'success' : 'default'} label={detail.status === 'active' ? '启用' : '停用'} /></div><div className="col-span-3"><span className="text-muted">备注：</span>{detail.remark || '-'}</div></div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg bg-blue-50 p-4 text-sm break-all"><div><span className="text-muted">主名称：</span>{detail.displayName}</div><div><span className="text-muted">关联订单：</span>{detail.linkedOrderCount}</div><div><span className="text-muted">状态：</span><StatusPill theme={detail.status === 'active' ? 'success' : 'default'} label={detail.status === 'active' ? '启用' : '停用'} /></div><div className="sm:col-span-3"><span className="text-muted">客户 ID：</span>{detail._id}</div><div className="sm:col-span-3"><span className="text-muted">备注：</span>{detail.remark || '-'}</div></div>
 
             <section className="glass-card order-table min-w-0 overflow-hidden p-3">
               <div className="mb-2 flex items-center justify-between"><h3 className="font-medium text-gray-700">客户别名</h3>{canWrite && <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={() => openAlias()}>添加别名</Button>}</div>

@@ -88,7 +88,7 @@ function RowActionButton({ variant, onClick, disabled, children }: {
       disabled={disabled}
       onClick={onClick}
       className={`rounded-md px-1.5 py-1 text-[12.5px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
-        isDelete ? 'text-[#E34D59] hover:bg-[#FDECEE]' : 'text-[#8A94A6] hover:bg-[#F0F1F3] hover:text-[#374151]'
+        isDelete ? 'text-[#E34D59] hover:bg-[#FDECEE]' : 'text-[#64748B] hover:bg-[#F0F1F3] hover:text-[#374151]'
       }`}
     >
       {children}
@@ -324,7 +324,7 @@ export function PhoneModels() {
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-xl font-semibold text-[#1F2733]">型号管理</h1>
-          <div className="mt-1 flex flex-wrap gap-3 text-[13px] text-[#8A94A6]">
+          <div className="mt-1 flex flex-wrap gap-3 text-[13px] text-[#64748B]">
             <span>{orderedBrands.length} 个品牌</span>
             <span>{getProductCount(orderedBrands)} 个货品</span>
             <span>{getSpecCount(orderedBrands)} 个规格</span>
@@ -345,9 +345,9 @@ export function PhoneModels() {
       </div>
 
       {orderedBrands.length === 0 && (
-        <div className="rounded-2xl border border-dashed border-[#DDE1E7] bg-white p-8 text-center shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+        <div className="rounded-lg border border-dashed border-[#DDE1E7] bg-white p-8 text-center shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
           <div className="text-sm font-medium text-[#374151]">暂无型号数据</div>
-          <div className="mt-2 text-[13px] text-[#8A94A6]">种子包含 {seedBrands.length} 个品牌、{seedProductCount} 个货品、{seedSpecCount} 个规格</div>
+          <div className="mt-2 text-[13px] text-[#64748B]">种子包含 {seedBrands.length} 个品牌、{seedProductCount} 个货品、{seedSpecCount} 个规格</div>
           <Button className="mt-4" theme="primary" icon={<UploadCloud size={16} />} disabled={!canManage} onClick={handleInitialize}>
             初始化种子
           </Button>
@@ -355,8 +355,8 @@ export function PhoneModels() {
       )}
 
       {orderedBrands.length > 0 && (
-        <div className="grid items-start gap-3.5 lg:grid-cols-[250px_minmax(0,1fr)_minmax(240px,320px)]">
-          <section className="overflow-hidden rounded-2xl border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+        <div className="grid items-start gap-3.5 lg:grid-cols-[minmax(172px,1fr)_minmax(310px,2fr)_minmax(230px,1.3fr)]">
+          <section className="overflow-hidden rounded-lg border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
             <div className="flex items-center justify-between border-b border-[#EEF0F2] px-4 py-3">
               <h2 className="text-sm font-semibold text-[#1F2733]">品牌</h2>
               <button
@@ -364,7 +364,7 @@ export function PhoneModels() {
                 aria-label="新增品牌"
                 disabled={!canManage}
                 onClick={openAddBrand}
-                className="rounded px-1 text-base text-[#0052D9] transition hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40"
+                className="rounded px-1 text-base text-[#2563EB] transition hover:bg-[#F0F4FE] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 +
               </button>
@@ -380,7 +380,7 @@ export function PhoneModels() {
                       setSelectedProduct('');
                     }}
                     className={`flex w-full flex-col gap-[5px] rounded-[10px] px-3 py-[9px] text-left transition ${
-                      selected ? 'text-[#0052D9]' : 'text-gray-700 hover:bg-[#F0F4FE]'
+                      selected ? 'text-[#2563EB]' : 'text-gray-700 hover:bg-[#F0F4FE]'
                     }`}
                     style={selected ? { backgroundColor: '#EAF1FE' } : undefined}
                   >
@@ -398,7 +398,7 @@ export function PhoneModels() {
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-2xl border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+          <section className="overflow-hidden rounded-lg border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
             <div className="flex items-center justify-between border-b border-[#EEF0F2] px-4 py-3">
               <div>
                 <h2 className="text-sm font-semibold text-[#1F2733]">货品名称</h2>
@@ -442,7 +442,7 @@ export function PhoneModels() {
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-2xl border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+          <section className="overflow-hidden rounded-lg border border-[#EEF0F2] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
             <div className="flex items-center justify-between border-b border-[#EEF0F2] px-4 py-3">
               <div>
                 <h2 className="text-sm font-semibold text-[#1F2733]">规格</h2>
@@ -484,12 +484,12 @@ export function PhoneModels() {
       >
         <div className="space-y-4">
           <div>
-            <label className="mb-[5px] block text-xs text-[#8A94A6]">名称</label>
+            <label className="mb-[5px] block text-xs text-[#64748B]">名称</label>
             <Input value={dialog.name} onChange={(value) => setDialog(prev => ({ ...prev, name: value as string }))} />
           </div>
           {dialog.mode === 'product' && !dialog.editing && (
             <div>
-              <label className="mb-[5px] block text-xs text-[#8A94A6]">
+              <label className="mb-[5px] block text-xs text-[#64748B]">
                 规格 <span className="font-normal text-[#B5BBC5]">（逗号或换行分隔，可批量）</span>
               </label>
               <Textarea

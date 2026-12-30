@@ -694,7 +694,7 @@ export function Invoices() {
 
   const columns = [
     { colKey: 'applyDate', title: '申请日期', width: 110, cell: ({ row }: { row: InvoiceRecord }) => formatDate(row.applyDate, false) },
-    { colKey: 'companyName', title: '公司名称', width: 180, ellipsis: true },
+    { colKey: 'companyName', title: '公司名称', width: 154, ellipsis: true },
     { colKey: 'shopName', title: '店铺名字', width: 100 },
     {
       colKey: 'invoiceAmount',
@@ -704,7 +704,7 @@ export function Invoices() {
     },
     { colKey: 'linkedOrders', title: '关联订单', width: 110, cell: ({ row }: { row: InvoiceRecord }) => row.entryMode === 'linkedOrders' ? `${row.linkedOrders?.length || 0} 张订单` : '手工填写' },
     { colKey: 'applicant', title: '开票申请人', width: 90 },
-    { colKey: 'remark', title: '备注', width: 180, ellipsis: true, cell: ({ row }: { row: InvoiceRecord }) => row.remark || '-' },
+    { colKey: 'remark', title: '备注', width: 120, ellipsis: true, cell: ({ row }: { row: InvoiceRecord }) => row.remark || '-' },
     {
       colKey: 'status', title: '开票状态', width: 90,
       cell: ({ row }: { row: InvoiceRecord }) => {
@@ -713,7 +713,7 @@ export function Invoices() {
       },
     },
     {
-      colKey: 'op', title: '操作', width: 280, fixed: 'right' as const,
+      colKey: 'op', title: '操作', width: 236, fixed: 'right' as const,
       cell: ({ row }: { row: InvoiceRecord }) => (
         <div className="flex gap-1 flex-wrap">
           <Button variant="text" theme="primary" size="small"
@@ -756,16 +756,16 @@ export function Invoices() {
           </Button>
         )}
       </PageHeader>
-      <FilterCard>
+      <FilterCard onSearch={handleSearch}>
         <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(12rem,1.3fr)_148px_128px] xl:grid-cols-[minmax(12rem,1.3fr)_148px_128px_minmax(18rem,1fr)_auto]">
           <div className="min-w-0">
             <label className="block text-xs text-gray-500 mb-1">公司名称</label>
-            <Input clearable onEnter={handleSearch} placeholder="请输入公司名称" value={filters.companyName || ''}
+            <Input clearable placeholder="请输入公司名称" value={filters.companyName || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, companyName: val as string }))} />
           </div>
           <div className="min-w-0">
             <label className="block text-xs text-gray-500 mb-1">开票申请人</label>
-            <Input clearable onEnter={handleSearch} placeholder="请输入申请人" value={filters.applicant || ''}
+            <Input clearable placeholder="请输入申请人" value={filters.applicant || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, applicant: val as string }))} />
           </div>
           <div className="min-w-0">

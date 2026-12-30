@@ -1,3 +1,4 @@
+import { PageHeader } from '../components/ui/PageHeader';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   listWalletCompanies, searchWalletPurchases, shanghaiDay,
@@ -58,9 +59,8 @@ export function PaijitangPurchases() {
 
   const loading = Boolean(request && !result && !error);
   return <section className="space-y-4">
-    <header><h2 className="text-xl font-semibold">采购记录查询</h2>
-      <p className="mt-1 text-sm text-slate-600">按拍机堂账单入账日期查询已同步的买入和退款明细。</p></header>
-    <form onSubmit={submit} className="flex flex-wrap items-end gap-4 rounded-xl border bg-white p-5">
+    <PageHeader title="采购记录查询" summary="按拍机堂账单入账日期查询已同步的买入和退款明细。" />
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-3 glass-card p-4">
       <label className="min-w-52 flex-1 text-sm">公司<select required className={inputStyle} value={form.company} onChange={e=>edit('company',e.target.value)}>
         {!companies?.length && <option value="">{companyError ? '读取失败' : companies ? '暂无已同步公司' : '正在加载…'}</option>}
         {companies?.map(name=><option key={name}>{name}</option>)}</select></label>
@@ -72,10 +72,10 @@ export function PaijitangPurchases() {
     {companyError && <p role="alert" className="text-red-700">{companyError} <button className="underline" onClick={()=>setRetry(n=>n+1)}>重新加载公司</button></p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {loading && <p role="status">正在查询采购记录…</p>}
-    {result && <div className="space-y-3 rounded-xl border bg-white p-5">
+    {result && <div className="space-y-3 glass-card p-4">
       <p className="text-sm" role="status">共 {result.total} 条明细 · 区间内已有 {result.coveredDays} / {result.rangeDays} 天账单</p>
       {result.total === 0 ? <p className="text-slate-500">{result.coveredDays ? '已同步账单中没有匹配该型号的采购记录。' : '所选日期还没有已同步的账单。'}</p> :
-        <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-sm [&_td]:border-b [&_td]:p-2 [&_th]:bg-slate-50 [&_th]:p-2">
+        <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left tabular-nums [&_tr>*:nth-last-child(-n+3)]:text-right text-sm [&_td]:border-b [&_td]:p-2 [&_th]:bg-slate-50 [&_th]:p-2">
           <thead><tr>{columns.map(title=><th key={title} scope="col">{title}</th>)}</tr></thead>
           <tbody>{result.records.map((r,i)=><tr key={i}>
             {[r.day,r.time,r.purchaseDate,r.type,r.orderId,r.name,r.product,r.imei,amount(r.price),amount(r.service),amount(r.net)].map((v,j)=><td key={j}>{v || '—'}</td>)}

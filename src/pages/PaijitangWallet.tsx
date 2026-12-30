@@ -17,7 +17,7 @@ function BalancePanel({balance}:{balance:Balance}) {
   const value = (key:string) => money.format(Number(balance.amounts[key]));
   return <>
     <div className="grid gap-3 sm:grid-cols-3">{['总资金','总可用资金','总不可用资金'].map(key=><Metric key={key} label={key} value={value(key)}/>)}</div>
-    <div className={panel}><table className={table}><thead><tr>{['账户','资金','可用资金','冻结资金'].map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>
+    <div className={panel+' overflow-auto'}><table className={table}><thead><tr>{['账户','资金','可用资金','冻结资金'].map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>
       {['买家','卖家'].map(type=><tr key={type}><td>{type}账户</td>{['资金','可用','冻结'].map(key=><td key={key}>{value(type+key)}</td>)}</tr>)}
     </tbody></table></div>
   </>;
@@ -189,7 +189,7 @@ export function PaijitangWallet() {
   },[]);
   return <section className="wallet-page space-y-4">
     <header className="wallet-header">
-      <h2>账户余额</h2>
+      <h1>钱包余额</h1>
       <div className="wallet-toolbar"><label className="wallet-company"><select aria-label="公司" value={company} onChange={e=>selectCompany(e.target.value)}>
         {!companies?.length && <option value="">{companyError?'公司列表读取失败':companies?'暂无已同步公司':'正在读取公司…'}</option>}{companies?.map(c=><option key={c}>{c}</option>)}</select><Filter size={15}/></label>
         <div className="wallet-tools"><button aria-label="刷新" title="刷新" onClick={()=>setVersion(v=>v+1)}><RefreshCw size={16}/></button>
@@ -200,7 +200,7 @@ export function PaijitangWallet() {
     <WalletCalendar month={month} today={shanghaiDay()} selected={day} entries={entries} select={setDay}
       changeMonth={value=>setDay(value===shanghaiDay().slice(0,7)?shanghaiDay():value+'-01')}/>
     <section aria-label="所选日期明细" aria-live="polite" className="space-y-3">
-      <h3 className="text-lg font-semibold">{day} <span className="ml-2 text-sm font-normal text-slate-500">{company}</span></h3>
+      <h3 className="text-lg font-semibold">账户余额 · {day} <span className="ml-2 text-sm font-normal text-slate-500">{company}</span></h3>
       {canUpload && company && day<shanghaiDay() && <button className="text-sm text-blue-700 underline" disabled={syncing} onClick={()=>sync(day)}>补采所选日及次日账单</button>}
       {loadingCalendar ? <p>正在读取月度余额…</p> : !entry ? <div className={panel}>
         <p>该日暂无同步记录。</p>

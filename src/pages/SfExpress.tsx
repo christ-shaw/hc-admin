@@ -1,3 +1,4 @@
+import { CopyableText } from '../components/ui/CopyableText';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FilterCard, DataTableCard } from '../components/ui/TableCards';
 import { StatusPill } from '../components/ui/StatusPill';
@@ -813,19 +814,19 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           : '',
       }),
     },
-    { colKey: 'serialNumber', title: '订单 / 网店单号', width: 170, cell: ({ row }: { row: TableRow }) => (
-      <div className="tabular-nums">#{row.order.serialNumber}
-        <p className="break-all text-xs text-muted">{row.order.onlineOrderNumber || '—'}</p></div>) },
-    { colKey: 'consignee', title: '收件人 / 电话', width: 136, cell: ({ row }: { row: TableRow }) => (
+    { colKey: 'serialNumber', title: '订单 / 网店单号', width: 144, cell: ({ row }: { row: TableRow }) => (
+      <div><strong>#{row.order.serialNumber}</strong>
+        <p><CopyableText label="网店订单号" value={row.order.onlineOrderNumber} /></p></div>) },
+    { colKey: 'consignee', title: '收件人 / 电话', width: 124, cell: ({ row }: { row: TableRow }) => (
       <div className="break-all">{row.order.consignee || '—'}
         <p className="text-xs tabular-nums text-muted">{row.order.consigneePhone || '—'}</p></div>) },
-    { colKey: 'products', title: '货品', width: 190, ellipsis: true, cell: ({ row }: { row: TableRow }) => getProductSummary(row.order) },
-    { colKey: 'salesperson', title: '人员', width: 75, cell: ({ row }: { row: TableRow }) => row.order.salesperson || '-' },
-    { colKey: 'shippingFee', title: '付款', width: 95, cell: ({ row }: { row: TableRow }) => getPaymentLabel(row.order.shippingFee) },
+    { colKey: 'products', title: '货品 / 人员 · 付款', width: 166, cell: ({ row }: { row: TableRow }) => (
+      <div>{getProductSummary(row.order)}
+        <p className="text-xs text-muted">{row.order.salesperson || '-'} · {getPaymentLabel(row.order.shippingFee)}</p></div>) },
     {
       colKey: 'sfStatus',
       title: '顺丰状态',
-      width: 150,
+      width: 114,
       cell: ({ row }: { row: TableRow }) => {
         const meta = STATUS_META[row.sfStatus];
         return (
@@ -840,13 +841,17 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
         );
       },
     },
-    { colKey: 'waybillNo', title: '顺丰运单号', width: 205, cell: ({ row }: { row: TableRow }) => row.currentSfOrder?.waybillNo || (row.order.expressProvider?.toLowerCase() === 'sf' && row.order.trackingNumber) || '-' },
-    { colKey: 'sfConfigProfile', title: '运单所属配置', width: 125, cell: ({ row }: { row: TableRow }) => row.currentSfOrder
-      ? `${row.currentSfOrder.sfConfigProfile === 'huichuan' ? '汇川' : '鸿城'} / ${row.currentSfOrder.env === 'production' ? '生产' : '沙箱'}` : '-' },
+    { colKey: 'waybillNo', title: '顺丰运单号 / 所属配置', width: 168, cell: ({ row }: { row: TableRow }) => (
+      <div>
+        <CopyableText label="顺丰运单号" value={row.currentSfOrder?.waybillNo || (row.order.expressProvider?.toLowerCase() === 'sf' ? row.order.trackingNumber : '')} />
+        {row.currentSfOrder && <p className="text-xs text-muted">
+          {row.currentSfOrder.sfConfigProfile === 'huichuan' ? '汇川' : '鸿城'} / {row.currentSfOrder.env === 'production' ? '生产' : '沙箱'}
+        </p>}
+      </div>) },
     {
       colKey: 'shipment',
-      title: '包裹关联',
-      width: 225,
+      title: '包裹关联 / 记录',
+      width: 170,
       cell: ({ row }: { row: TableRow }) => {
         const shipment = row.currentSfOrder;
         if (!shipment) return '-';
@@ -876,6 +881,16 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
                 </button>
               )
             )}
+            {shipment.sourceOrderId === row.order._id ? (
+              <div>导出 {row.exportSummary.count} 次 / 打印 {row.currentSfOrder?.printCount || 0} 次</div>
+            ) : (
+              <div>面单：由主顺丰单打印</div>
+            )}
+            {row.currentSfOrder?.errorMessage && (
+              <div className="mt-1 break-all text-rose-600" title={row.currentSfOrder.errorMessage}>
+                {row.currentSfOrder.errorMessage}
+              </div>
+            )}
             {shipment.isLegacyShipment && (
               <div className="mt-1 text-muted" title="历史顺丰记录默认禁止追加订单">
                 默认不可追加
@@ -886,28 +901,9 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       },
     },
     {
-      colKey: 'records',
-      title: '记录',
-      width: 155,
-      cell: ({ row }: { row: TableRow }) => (
-        <div className="text-xs text-gray-500">
-          {!row.currentSfOrder ? '—' : row.currentSfOrder.sourceOrderId === row.order._id ? (
-            <div>导出 {row.exportSummary.count} 次 / 打印 {row.currentSfOrder?.printCount || 0} 次</div>
-          ) : (
-            <div>面单：由主顺丰单打印</div>
-          )}
-          {row.currentSfOrder?.errorMessage && (
-            <div className="mt-1 truncate text-rose-600" title={row.currentSfOrder.errorMessage}>
-              {row.currentSfOrder.errorMessage}
-            </div>
-          )}
-        </div>
-      ),
-    },
-    {
       colKey: 'actions',
       title: '操作',
-      width: 210,
+      width: 196,
       fixed: 'right' as const,
       cell: ({ row }: { row: TableRow }) => {
         const canApply = ['not_created', 'cancelled'].includes(row.sfStatus);
@@ -1080,7 +1076,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
       <SfAppendOrdersDialog target={appendTarget} onClose={() => setAppendTarget(null)}
         onSuccess={() => { setAppendTarget(null); setSelectedRows({}); void reloadCurrentPage(); }} />
 
-      <FilterCard>
+      <FilterCard onSearch={handleSearch}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(10rem,1fr)_minmax(7rem,0.7fr)_minmax(12rem,1.3fr)_minmax(13rem,1.4fr)]">
           <input
             type="date"
@@ -1093,8 +1089,7 @@ export function SfExpress({ embedded = false }: { embedded?: boolean } = {}) {
           <Input placeholder="序号" type="number" value={filters.serialNumber || ''} onChange={value => setFilters(previous => ({ ...previous, serialNumber: value as string }))} />
           <Input placeholder="网店订单号" value={filters.onlineOrderNumber || ''} onChange={value => setFilters(previous => ({ ...previous, onlineOrderNumber: value as string }))} />
           <Input aria-label="快递单号" placeholder="完整快递单号（跨日期查询）" clearable value={filters.waybillNo || ''}
-            onChange={value => setFilters(previous => ({ ...previous, waybillNo: value }))}
-            onEnter={handleSearch} />
+            onChange={value => setFilters(previous => ({ ...previous, waybillNo: value }))} />
           <Input placeholder="收件人" value={filters.consignee || ''} onChange={value => setFilters(previous => ({ ...previous, consignee: value as string }))} />
           <Select placeholder="人员" clearable value={filters.salesperson || ''} options={salespersonOptions} onChange={value => setFilters(previous => ({ ...previous, salesperson: value as string }))} />
           <Select placeholder="顺丰付款" clearable value={filters.shippingFee || ''} options={[

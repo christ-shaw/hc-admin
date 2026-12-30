@@ -1,3 +1,4 @@
+import { CopyableText } from '../components/ui/CopyableText';
 import { usePermission } from '../contexts/PermissionContext';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Table, Button, Input, Select, MessagePlugin, Dialog } from 'tdesign-react';
@@ -195,22 +196,22 @@ export function InboundList() {
       : `共 ${inbound.totalRecords} 条`;
 
   const columns = [
-    { colKey: 'inboundDate', title: '入库时间', width: 170, cell: ({ row }: { row: InboundRecord }) => formatDate(row.inboundDate, 'record') },
+    { colKey: 'inboundDate', title: '入库时间', width: 154, cell: ({ row }: { row: InboundRecord }) => formatDate(row.inboundDate, 'record') },
     { colKey: 'customerName', title: '客户名称', width: 120, ellipsis: true },
     {
-      colKey: 'salesperson', title: '销售人员', width: 95, ellipsis: true,
+      colKey: 'salesperson', title: '销售人员', width: 86, ellipsis: true,
       cell: ({ row }: { row: InboundRecord }) => dictionaries.getLabel(DICT_CODES.salesperson, row.salesperson?.trim()) || '—',
     },
-    { colKey: 'type', title: '渠道类型', width: 95, cell: ({ row }: { row: InboundRecord }) => dictionaries.getLabel(DICT_CODES.channelType, row.type) || '-' },
+    { colKey: 'type', title: '渠道类型', width: 82, cell: ({ row }: { row: InboundRecord }) => dictionaries.getLabel(DICT_CODES.channelType, row.type) || '-' },
     { colKey: 'shopName', title: '渠道名称', width: 110, ellipsis: true },
-    { colKey: 'trackingNumber', title: '快递单号', width: 140, ellipsis: true, cell: ({ row }: { row: InboundRecord }) => row.trackingNumber || '-' },
+    { colKey: 'trackingNumber', title: '快递单号', width: 152, cell: ({ row }: { row: InboundRecord }) => <CopyableText label="快递单号" value={row.trackingNumber} /> },
     {
       colKey: 'phoneModels', title: '手机型号', width: 200, ellipsis: true,
       cell: ({ row }: { row: InboundRecord }) => row.phoneModels?.map(m => `${m.model} x${m.quantity}`).join(', ') || '-',
     },
-    { colKey: 'totalQuantity', title: '数量', width: 68, cell: ({ row }: { row: InboundRecord }) => getTotalQuantity(row) },
+    { colKey: 'totalQuantity', title: '数量', align: 'right' as const, width: 60, cell: ({ row }: { row: InboundRecord }) => getTotalQuantity(row) },
     {
-      colKey: 'hasIssue', title: '异常', width: 88,
+      colKey: 'hasIssue', title: '异常', width: 78,
       cell: ({ row }: { row: InboundRecord }) => (
         <StatusPill theme={row.hasIssue ? 'danger' : 'default'} label={row.hasIssue ? '有异常' : '正常'} />
       ),
@@ -234,7 +235,7 @@ export function InboundList() {
       </PageHeader>
 
       {/* 筛选栏 */}
-      <FilterCard>
+      <FilterCard onSearch={handleSearch}>
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(15rem,1.4fr)] xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_minmax(16rem,1.45fr)_auto]">
           <div className="min-w-0">
             <label className="block text-xs text-muted mb-1">客户名称</label>
@@ -243,7 +244,6 @@ export function InboundList() {
               clearable
               value={filters.customerName || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, customerName: val as string }))}
-              onEnter={handleSearch}
             />
           </div>
           <div className="min-w-0">
@@ -253,7 +253,6 @@ export function InboundList() {
               clearable
               value={filters.trackingNumber || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, trackingNumber: val as string }))}
-              onEnter={handleSearch}
             />
           </div>
           <div className="min-w-0 sm:col-span-2 lg:col-span-1">
@@ -306,7 +305,6 @@ export function InboundList() {
                 clearable
                 value={filters.shopName || ''}
                 onChange={(val) => setFilters(prev => ({ ...prev, shopName: val as string }))}
-                onEnter={handleSearch}
               />
             </div>
             <div>
@@ -316,7 +314,6 @@ export function InboundList() {
                 clearable
                 value={filters.model || ''}
                 onChange={(val) => setFilters(prev => ({ ...prev, model: val as string }))}
-                onEnter={handleSearch}
               />
             </div>
             <div>

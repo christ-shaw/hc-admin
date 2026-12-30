@@ -179,6 +179,23 @@ export function Dashboard() {
         统计读取失败{stats && `，当前显示 ${stats.statDate || stats.endDate} 的快照`}
         <button className="underline" onClick={loadDailyShipmentStats}>重试</button>
       </div>}
+      {(canAccessPage('/orders') || shortcuts.length > 0) && (
+        <aside className="dash-grid">
+          {canAccessPage('/orders') && <OrderTasks />}
+          {shortcuts.length > 0 && (
+            <section className="glass-card quick">
+              <h2>快捷操作</h2>
+              <div>
+                {shortcuts.map(({ path, Icon, label }) => (
+                  <button key={path} onClick={() => navigate(path, path === '/invoices' ? { state: { invoiceView: 'pending' } } : undefined)}>
+                    <Icon size={18} />{path === '/invoices' ? '待开票处理' : label}<ArrowUpRight size={14} />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </aside>
+      )}
       <div className="tiles grid grid-cols-2 gap-3 lg:grid-cols-4">
         {DEFAULT_STATS.map(stat => (
           <button key={stat.title} disabled={!canAccessPage(stat.path)} onClick={() => navigate(stat.path)} className="stat-card text-left enabled:hover:border-primary/40">
@@ -213,13 +230,13 @@ export function Dashboard() {
             ) : shipmentTrend.length === 0 ? (
               <div className="flex h-52 items-center justify-center text-sm text-muted">{statsError ? "统计加载失败" : "暂无日切发货统计数据"}</div>
             ) : (
-              <ResponsiveContainer width="100%" height={205}>
+              <ResponsiveContainer width="100%" height={175}>
                 <BarChart data={shipmentTrend} barGap={4} barCategoryGap="22%" margin={{ left: -16, right: 4, top: 8 }}>
                   <CartesianGrid vertical={false} strokeDasharray="4 4" stroke="#eef2f7" />
                   <XAxis dataKey="date" fontSize={12} tickLine={false} axisLine={false} />
                   <YAxis fontSize={12} tickLine={false} axisLine={false} />
                   <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#E7EAF0' }} />
-                  <Bar dataKey="发货数量" fill="#3268ee" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                  <Bar dataKey="发货数量" fill="var(--hc-primary)" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                   <Bar dataKey="发货台数" fill="#22b39e" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
@@ -253,26 +270,12 @@ export function Dashboard() {
               {topShippedModels.map(item => <p key={item.model} className="mt-1 break-all">{item.model} · {item.发货台数} 台</p>)}</details>}
           </div>
         </div>
-        <aside className="dash-support">
-          {canAccessPage('/orders') && <OrderTasks />}
-          {shortcuts.length > 0 && (
-            <section className="glass-card quick">
-              <h2>快捷操作</h2>
-              <div>
-                {shortcuts.map(({ path, Icon, label }) => (
-                  <button key={path} onClick={() => navigate(path, path === '/invoices' ? { state: { invoiceView: 'pending' } } : undefined)}>
-                    <Icon size={18} />{path === '/invoices' ? '待开票处理' : label}<ArrowUpRight size={14} />
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
+      </div>
           <section className="glass-card bulletin flex items-center justify-between gap-2 p-4">
             <h2 className="font-semibold text-ink">系统公告</h2>
             <AnnouncementCenter />
           </section>
-        </aside>
-      </div>
+
     </div>
   );
 }
@@ -324,7 +327,7 @@ function OrderTasks() {
               订单待办
             </h2>
           </div>
-          <button aria-label="刷新订单待办" disabled={messagesLoading} onClick={loadDynamicMessages} className="p-1 text-muted">
+          <button title="刷新订单待办" aria-label="刷新订单待办" disabled={messagesLoading} onClick={loadDynamicMessages} className="p-1 text-muted">
             <RefreshCw size={16} className={messagesLoading ? 'animate-spin' : ''} />
           </button>
         </div>

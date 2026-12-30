@@ -37,7 +37,20 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     isTabDirty,
   } = useTabWorkspace();
   const { status: permissionStatus, canInitialize, canAccessPage } = usePermission();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsePreference, setCollapsePreference] = useState<boolean | null>(() => {
+    try {
+      const saved = localStorage.getItem('hc.ui.sidebar.collapsed');
+      if (saved !== null) return saved === 'true';
+    } catch { /* Storage may be disabled. */ }
+    return null;
+  });
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 1280px)').matches);
+  const collapsed = collapsePreference ?? compact;
+  function toggleSidebar() {
+    if (mobile) return setOpen(!open);
+    try { localStorage.setItem('hc.ui.sidebar.collapsed', String(!collapsed)); } catch { /* Session only. */ }
+    setCollapsePreference(!collapsed);
+  }
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 799px)').matches);
   const [open, setOpen] = useState(false);
   const slim = !mobile && collapsed;
@@ -46,12 +59,18 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 799px)');
+    const compactMedia = window.matchMedia('(max-width: 1280px)');
     const resize = () => {
+      setCompact(compactMedia.matches);
       setMobile(media.matches);
       setOpen(false);
     };
     media.addEventListener('change', resize);
-    return () => media.removeEventListener('change', resize);
+    compactMedia.addEventListener('change', resize);
+    return () => {
+      media.removeEventListener('change', resize);
+      compactMedia.removeEventListener('change', resize);
+    };
   }, []);
 
   useEffect(() => {
@@ -81,7 +100,9 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
   const sidebarToggleLabel = (mobile ? !open : collapsed) ? '展开侧边栏' : '收起侧边栏';
   const activeTabButton = useRef<HTMLButtonElement>(null);
   const [currentUser, setCurrentUser] = useState<{ id?: string; user_metadata?: { username?: string; nickName?: string } } | null>(null);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
+  const [invoiceStatus, setInvoiceStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const refreshInvoices = useRef<() => void>();
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const menuBox = useRef<HTMLDivElement>(null);
   const [tabMenu, setTabMenu] = useState<{ path: string; x: number; y: number } | null>(null);
@@ -95,25 +116,35 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const canViewInvoices = permissionStatus === 'ready' && canAccessPage('/invoices');
   useEffect(() => {
-    setPendingCount(0);
+    setPendingCount(null);
+    setInvoiceStatus('loading');
     if (!canViewInvoices) return;
     let active = true;
     let sequence = 0;
     const refresh = async () => {
       const id = ++sequence;
+      setInvoiceStatus('loading');
       try {
         const result = await callFunction<{ success?: boolean; total: number }>('countPendingInvoices');
-        if (active && id === sequence) setPendingCount(result?.success && Number.isInteger(result.total) ? result.total : 0);
+        if (!active || id !== sequence) return;
+        if (!result?.success || !Number.isInteger(result.total) || result.total < 0) {
+          setInvoiceStatus('failed');
+          return;
+        }
+        setPendingCount(result.total);
+        setInvoiceStatus('ready');
       } catch {
-        if (active && id === sequence) setPendingCount(0);
+        if (active && id === sequence) setInvoiceStatus('failed');
       }
     };
+    refreshInvoices.current = refresh;
     void refresh();
     const timer = window.setInterval(refresh, 60000);
-    return () => { active = false; window.clearInterval(timer); };
+    return () => { active = false; refreshInvoices.current = undefined; window.clearInterval(timer); };
   }, [canViewInvoices]);
 
   useEffect(() => {
+    navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
     activeTabButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [activePath]);
 
@@ -159,7 +190,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       {/* 侧边栏 */}
       <Aside
         className="hc-rail"
-        width={slim ? '64px' : '200px'}
+        width={slim ? '60px' : '184px'}
       >
         <div className="flex flex-col h-full">
           {/* Logo */}
@@ -187,7 +218,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                     className={`sidebar-item ${activePath === path ? 'sidebar-item-active' : ''} ${slim ? 'justify-center' : ''}`}>
                     <Icon size={17} />
                     {!slim && <span className="grow text-left">{label}</span>}
-                    {!slim && path === '/invoices' && pendingCount > 0 && (
+                    {!slim && path === '/invoices' && invoiceStatus === 'ready' && (pendingCount ?? 0) > 0 && (
                       <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums ${
                         activePath === path ? 'bg-white/20 text-white' : 'bg-[#EBF2FF] text-primary'
                       }`}>{pendingCount}</span>
@@ -202,12 +233,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
       <TLayout className="hc-workspace min-h-0 min-w-0">
         {/* 顶栏 */}
-        <Header className="hc-top !bg-white border-b border-line !h-[54px] shrink-0 flex min-w-0 items-center gap-2 px-3">
+        <Header className="hc-top !bg-white border-b border-line !h-[48px] shrink-0 flex min-w-0 items-center gap-2 px-3">
           <button
             ref={menuRef}
             aria-expanded={mobile ? open : !collapsed}
             aria-controls="hc-navigation"
-            onClick={() => mobile ? setOpen(!open) : setCollapsed(!collapsed)}
+            onClick={toggleSidebar}
             className="text-gray-500 hover:text-primary"
             title={sidebarToggleLabel}
             aria-label={sidebarToggleLabel}
@@ -242,7 +273,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                     {isTabDirty(tab.path) && <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />}
                     {tab.title}
                   </button>
-                  {tab.closable && <button type="button" aria-label={`关闭${tab.title}`}
+                  {tab.closable && <button type="button" title={`关闭${tab.title}`} aria-label={`关闭${tab.title}`}
                     onClick={() => closeTab(tab.path)}
                     className={`mr-1.5 rounded p-1 transition-colors ${isActive
                       ? 'text-primary/70 hover:bg-primary/10 hover:text-primary'
@@ -255,12 +286,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             })}
           </div>
           <JumpMenu groups={visibleGroups} go={openPage} disabled={open || !!tabMenu} />
-          {canViewInvoices && pendingCount > 0 && (
-            <button className="invoice-chip flex shrink-0 items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-primary"
-              onClick={() => openTab('/invoices', { state: { invoiceView: 'all' } })} title="打开全部开票申请" aria-label={`待开票 ${pendingCount} 条，打开全部开票申请`}>
-              <Receipt size={15} /> 待开票 {pendingCount}
+          {canViewInvoices && (invoiceStatus === 'failed' ? (
+            <button className="invoice-chip invoice-stale shrink-0 rounded-lg" onClick={() => refreshInvoices.current?.()}
+              title="待开票数量读取失败，点击重试">
+              <Receipt size={15} />待开票{pendingCount === null ? '读取失败' : `上次 ${pendingCount} 条`} · 重试
             </button>
-          )}
+          ) : (
+            <button className="invoice-chip shrink-0 rounded-lg bg-blue-50" aria-busy={invoiceStatus === 'loading'}
+              onClick={() => openTab('/invoices', { state: { invoiceView: 'all' } })} title="打开全部开票申请">
+              <Receipt size={15} />待开票 {pendingCount ?? '加载中'}{pendingCount !== null && invoiceStatus === 'loading' && '…'}
+            </button>
+          ))}
           <Dropdown trigger="click" options={[{ content: '退出登录', value: 'logout' }]} onClick={handleLogout}>
             <button aria-label="用户菜单" className="flex shrink-0 items-center gap-2 px-2 text-sm text-ink">
               <User size={28} className="rounded-full bg-blue-50 p-1.5 text-primary" />

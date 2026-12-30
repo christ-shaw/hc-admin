@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Table, Button, Input, MessagePlugin } from 'tdesign-react';
+import { Table, Button, Dialog, Input, MessagePlugin } from 'tdesign-react';
 import { Upload, RotateCcw, Download, Trash2, FileSpreadsheet, Search } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -19,6 +19,7 @@ export function Inventory() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const request = useRef(0);
+  const [clearOpen, setClearOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
   const [present, setPresent] = useState<WarehouseTabKey[]>([]);
@@ -27,6 +28,7 @@ export function Inventory() {
     const file = event.target.files?.[0];
     if (!file) return;
     event.target.value = '';
+    if (fileName && !window.confirm(`将用「${file.name}」替换当前本地预览，原 Excel 文件不受影响。继续导入？`)) return;
     const id = ++request.current;
     setReading(true);
     setError('');
@@ -80,6 +82,7 @@ export function Inventory() {
 
   /** 清空数据 */
   const handleClear = () => {
+    setClearOpen(false);
     ++request.current;
     setReading(false);
     setError('');
@@ -89,7 +92,7 @@ export function Inventory() {
     setInventoryData({ semiFinished: [], finished: [], repair: [] });
     setFileName('');
     setKeyword('');
-    MessagePlugin.success('已清空所有数据');
+    MessagePlugin.success('已清空本地预览');
   };
 
   /** 导出当前 tab 筛选结果为 Excel */
@@ -155,7 +158,11 @@ export function Inventory() {
     : '导入 Excel 查看半成品库存、成品库存与维修仓明细';
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="inventory-page min-w-0 space-y-4">
+      <Dialog header="清空本地库存预览？" visible={clearOpen} onClose={() => setClearOpen(false)}
+        onConfirm={handleClear} confirmBtn={{ content: '清空预览', theme: 'danger' }} cancelBtn="保留预览">
+        仅清空本页{fileName && `「${fileName}」的`}三仓预览，原 Excel 文件不会被删除。清空后需重新导入。
+      </Dialog>
       <input
         ref={fileInputRef}
         type="file"
@@ -189,72 +196,15 @@ export function Inventory() {
           theme="danger"
           className="h-9 rounded-lg"
           icon={<Trash2 size={16} />}
-          onClick={handleClear}
+          onClick={() => setClearOpen(true)}
           disabled={!fileName && !reading}
         >
           清空数据
         </Button>
       </PageHeader>
 
-      <div className="text-sm text-muted space-y-2">
-        <p role="status">{reading ? '正在读取文件…' : '文件仅在本页处理，刷新或关闭后需重新导入。'}</p>
-        {error && <p role="alert" className="text-red-800">导入失败，{error}{fileName && '。仍显示上次导入结果。'}</p>}
-        {fileName && <p>已识别 {present.map(key => TAB_NAME_MAP[key]).join('、')}
-          {present.length < TAB_KEYS.length && '。缺少 ' + TAB_KEYS.filter(key => !present.includes(key)).map(key => TAB_NAME_MAP[key]).join('、')}</p>}
-        {!!warnings.length && <details className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
-          <summary className="cursor-pointer">{warnings.length} 个库存单元格为空，已按 0 计入汇总与导出，展开核对位置</summary>
-          <ul className="max-h-40 overflow-auto">{warnings.map(item => <li key={item}>{item}</li>)}</ul>
-        </details>}
-      </div>
-
-      {/* 仓库汇总卡片（有数据时显示，支持点击切换仓库） */}
-      {fileName && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {warehouseStats.map(({ key, name, rowCount, totalCurrentStock }) => {
-            const isActive = activeTab === key;
-            const iconStyle = key === 'semiFinished'
-              ? 'bg-[#EBF2FF] text-primary'
-              : key === 'finished'
-                ? 'bg-[#E8F8F2] text-[#006747]'
-                : 'bg-[#FFF3E8] text-[#904507]';
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setActiveTab(key)}
-                aria-pressed={isActive}
-                className={`stat-card text-left transition-colors cursor-pointer ${
-                  isActive
-                    ? '!border-primary/60 !bg-[#F8FBFF]'
-                    : 'hover:border-primary/30'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className={`text-sm font-medium ${isActive ? 'text-primary' : 'text-muted'}`}>{name}</p>
-                    <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">
-                      {present.includes(key) ? rowCount : "—"}
-                      <span className="ml-1 text-xs font-normal text-muted">条明细</span>
-                    </p>
-                    <p className="mt-1 text-xs tabular-nums text-muted">
-                      {!present.includes(key) ? '未导入' : !rowCount ? '空表' : <>现有库存合计 <span className="font-semibold text-ink">{totalCurrentStock}</span> 台</>}
-                    </p>
-                  </div>
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconStyle}`}>
-                    <FileSpreadsheet size={18} />
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* 一体化 Tab + 搜索 + 表格卡片 */}
-      <section className="glass-card order-table order-filter-panel min-w-0 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF0F2] px-4 py-3">
-          <div role="tablist" aria-label="仓库分类" className="flex flex-wrap items-center gap-1.5">
-            {warehouseStats.map(({ key, name, rowCount }) => {
+      <div role="tablist" aria-label="仓库分类" className="warehouse-switch">
+            {warehouseStats.map(({ key, name, rowCount, totalCurrentStock }) => {
               const isActive = activeTab === key;
               return (
                 <button
@@ -273,23 +223,36 @@ export function Inventory() {
                     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next].focus();
                   }}
                   onClick={() => setActiveTab(key)}
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-[#EBF2FF] font-medium text-primary'
-                      : 'text-muted hover:bg-[#F7F8FA] hover:text-ink'
-                  }`}
+                  className="glass-card"
                 >
-                  <span>{name}</span>
-                  <span className={`rounded-full px-1.5 py-0.5 text-xs tabular-nums ${
-                    isActive ? 'bg-white/80 text-primary' : 'bg-[#F0F1F3] text-muted'
-                  }`}>
-                    {present.includes(key) ? rowCount : "—"}
-                  </span>
+                  <strong>{name}</strong>
+                  <span>{!present.includes(key) ? '未导入' : rowCount ? `${rowCount} 条` : '空表'}</span>
+                  {present.includes(key) && <span>现有库存 <b>{totalCurrentStock}</b> 台</span>}
                 </button>
               );
             })}
           </div>
 
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted items-center">
+        <p role="status">{reading ? '正在读取文件…' : '文件仅在本页处理，刷新或关闭后需重新导入。'}</p>
+        {error && <p role="alert" className="text-red-800">导入失败，{error}{fileName && '。仍显示上次导入结果。'}</p>}
+        {fileName && <p>已识别 {present.map(key => TAB_NAME_MAP[key]).join('、')}
+          {present.length < TAB_KEYS.length && '。缺少 ' + TAB_KEYS.filter(key => !present.includes(key)).map(key => TAB_NAME_MAP[key]).join('、')}</p>}
+        {!!warnings.length && <details className="rounded-lg bg-amber-50 px-2 py-1 text-amber-900">
+          <summary className="cursor-pointer">{warnings.length} 个库存单元格为空，已按 0 计入汇总与导出，展开核对位置</summary>
+          <ul className="max-h-40 overflow-auto">{warnings.map(item => <li key={item}>{item}</li>)}</ul>
+        </details>}
+      </div>
+
+      {/* 一体化 Tab + 搜索 + 表格卡片 */}
+      <section className="glass-card order-table order-filter-panel min-w-0 overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF0F2] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <h2 className="font-semibold">{TAB_NAME_MAP[activeTab]}</h2>
+            {present.includes(activeTab) && <span role="status" className="text-muted">
+              当前显示 {filteredData.length} / {inventoryData[activeTab].length} 条 · 筛选小计 <strong className="text-ink">{filteredData.reduce((sum, item) => sum + item.currentStock, 0)}</strong> 台
+            </span>}
+          </div>
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
             <div className="min-w-0 flex-1 sm:w-60 sm:flex-none">
               <Input
@@ -352,7 +315,7 @@ export function Inventory() {
               <span>
                 当前列表现有库存合计 <strong className="font-medium text-ink">
                   {filteredData.reduce((sum, item) => sum + (Number(item.currentStock) || 0), 0)}
-                </strong> 台
+                </strong> 台 · 本仓合计 {warehouseStats.find(item => item.key === activeTab)?.totalCurrentStock} 台
               </span>
             </footer>}
           </>

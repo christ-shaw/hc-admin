@@ -1,3 +1,4 @@
+import { PageHeader } from './ui/PageHeader';
 import { useEffect, useState } from 'react';
 import { Button, Dialog, Table } from 'tdesign-react';
 import { InboundAssignmentDialog } from './InboundAssignmentDialog';
@@ -104,8 +105,8 @@ export function CustomerReconciliation() {
       onClick={() => setSelection({ view, modelKey: row.key, title: row.model + ' · ' + direction + '明细' })}>{row[view]}</button> : 0;
   };
 
-  return <section className="glass-card space-y-4 p-6">
-    <h1 className="text-xl font-semibold text-gray-800">客户出入库核对</h1>
+  return <section className="glass-card space-y-3 p-4 tabular-nums">
+    <PageHeader title="客户出入库核对" summary="按下单人和日期核对各型号的出入库差额（台）" />
     <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void generate(); }}>
       <label className="grid gap-1 text-sm">下单人姓名
         <input className={inputClass} value={filters.customerName} placeholder="输入完整姓名" required disabled={loading}
@@ -150,9 +151,9 @@ export function CustomerReconciliation() {
       <Table data={rows} rowKey="key" stripe hover empty={sheet.rows.length ? '没有符合筛选条件的型号' : '没有可计入的出入库记录'}
         columns={[
           { colKey: 'model', title: '手机型号' },
-          { colKey: 'inbound', title: '入库（台）', cell: ({ row }) => countButton(row, 'inbound') },
-          { colKey: 'outbound', title: '出库（台）', cell: ({ row }) => countButton(row, 'outbound') },
-          { colKey: 'difference', title: '差额（出库 − 入库）', cell: ({ row }) =>
+          { colKey: 'inbound', align: 'right', title: '入库（台）', cell: ({ row }) => countButton(row, 'inbound') },
+          { colKey: 'outbound', align: 'right', title: '出库（台）', cell: ({ row }) => countButton(row, 'outbound') },
+          { colKey: 'difference', align: 'right', title: '差额（出库 − 入库）', cell: ({ row }) =>
             <button className="hover:underline" aria-label={row.model + '出入库流水'}
               onClick={() => setSelection({ view: 'all', modelKey: row.key, title: row.model + ' · 出入库流水' })}>
               {row.difference > 0 ? '+' + row.difference + '（多出）' : row.difference < 0 ? row.difference + '（多入）' : '0（持平）'}

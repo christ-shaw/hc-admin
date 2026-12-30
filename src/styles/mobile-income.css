@@ -11,23 +11,23 @@
 .mi-filter { padding: 14px 16px; flex-wrap: wrap; gap: 10px 16px; }
 .mi-grain { background: #edf1f7; border-radius: 8px; padding: 3px; }
 .mi-grain button { border-radius: 6px; padding: 6px 16px; color: #596579; }
-.mi-grain button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #14223a1a; color: #0052d9; font-weight: 600; }
+.mi-grain button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #14223a1a; color: #2563eb; font-weight: 600; }
 .mi-shortcuts { flex-wrap: wrap; gap: 2px; }
 .mi-shortcuts button { border-radius: 6px; padding: 7px 10px; color: #495970; }
-.mi-shortcuts button:hover, .mi-shortcuts button[aria-pressed=true] { color: #0052d9; background: #edf4ff; }
+.mi-shortcuts button:hover, .mi-shortcuts button[aria-pressed=true] { color: #2563eb; background: #edf4ff; }
 .mi-range { margin-left: auto; gap: 8px; }
 .mi-range input { min-width: 0; width: 142px; border: 1px solid #d7dfea; border-radius: 6px; height: 36px; padding: 0 8px; }
-.mi-submit { height: 36px; justify-content: center; gap: 6px; padding: 0 15px; color: white; background: #0052d9; border-radius: 6px; }
+.mi-submit { height: 36px; justify-content: center; gap: 6px; padding: 0 15px; color: white; background: #2563eb; border-radius: 6px; }
 .mi-submit:hover { background: #174cbd; }
 .mi-cards, .mi-panels { display: grid; gap: 16px; }
 .mi-cards { grid-template-columns: repeat(4,minmax(0,1fr)); }
-.mi-card { color: #596579; padding: 17px 20px; overflow-wrap: anywhere; }
-.mi-card strong { display: block; color: #1f2733; font-size: clamp(21px,2.25cqw,30px); line-height: 1.25; margin: 9px 0; letter-spacing: -.02em; }
+.mi-card { color: #596579; padding: 12px 16px; overflow-wrap: anywhere; }
+.mi-card strong { display: block; color: #1f2733; font-size: clamp(19px,2.25cqw,24px); line-height: 1.25; margin: 6px 0; letter-spacing: -.02em; }
 .mi-card svg { color: #2563eb; }
 .mi-card:nth-child(3) svg { color: #008571; }
 .mi-card:nth-child(4) svg { color: #b8631a; }
-.mi-card:first-child { background: #0756ce; border-color: #0756ce; color: #e0edff; }
-.mi-card:first-child :is(strong,svg) { color: white; }
+.mi-card:first-child { background: #eff6ff; border-color: #bfdbfe; color: #334155; }
+.mi-card:first-child :is(strong,svg) { color: #1d4ed8; }
 .mi-status { display: inline-block; font-size: 12px; line-height: 22px; padding: 0 8px; border-radius: 5px; }
 .mi-complete { background: #e3f7ee; color: #056848; }
 .mi-partial { background: #fff2d9; color: #8a4803; }
@@ -51,7 +51,7 @@
 .mi-comparison th:first-child { white-space: nowrap; }
 .mi-comparison tr:last-child td { color: #596579; }
 .mi-comparison tbody tr:last-child > * { border: 0; }
-.mi-comparison .mi-total { background: #f1f6ff; font-weight: 600; color: #0052d9; }
+.mi-comparison .mi-total { background: #f1f6ff; font-weight: 600; color: #2563eb; }
 .mi-periods { white-space: nowrap; }
 .mi-periods :is(th,td) { padding: 12px 16px; border-top: 1px solid #edf0f4; }
 .mi-periods thead th { background: #f2f6fc; position: sticky; top: 0; z-index: 2; }

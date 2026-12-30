@@ -34,7 +34,7 @@ export function ZanchenTransactions() {
     }).catch(e => { if (live) setError(e.message); });
     return () => { live = false; };
   },[retry]);
-  return <div className="space-y-4 text-sm text-ink">
+  return <div className="finance-report space-y-3 text-sm text-ink tabular-nums">
     <header className="flex flex-wrap items-center gap-3">
       <h1 className="text-xl font-semibold">租金收支</h1>
       {companyId && <label className="ml-auto flex items-center gap-2 text-muted">授权公司

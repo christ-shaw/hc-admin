@@ -7,6 +7,9 @@ import { OrderRecord, OrderFilters, InboundRecord, OutboundRecord, PhoneBrand, P
 import { StatusPill } from '../components/ui/StatusPill';
 import { PageHeader } from '../components/ui/PageHeader';
 import { DataTableCard, FilterCard } from '../components/ui/TableCards';
+import { WizardLayout, FieldError, type FieldIssue } from '../components/orders/WizardLayout';
+import { CopyableText } from '../components/ui/CopyableText';
+import { groupedColumns, useOrderView, OrderSplit } from '../components/orders/OrderWorkspace';
 import { useOrders } from '../hooks/useOrders';
 import { usePhoneModels } from '../hooks/usePhoneModels';
 import { formatDate, getTotalQuantity } from '../utils/format';
@@ -512,21 +515,25 @@ function isOrderPaymentValid(form: Pick<OrderFormData, 'paymentAccount' | 'payme
   return sumCents(splits) === dueCents;
 }
 
-function getProductStepError(form: OrderFormData): string {
+function getProductStepError(form: OrderFormData, report?: (field: string) => void): string {
+  const fail = (field: string, message: string) => {
+    report?.(field);
+    return message;
+  };
   const { products, orderSource, orderType, orderAttribute } = form;
-  if (!products.length) return '请至少添加一条货品';
-  if (products.some(p => !p.brand)) return '请选择货品品牌';
-  if (products.some(p => !p.productName)) return '请选择货品名称';
-  if (products.some(p => !p.specification)) return '请选择规格';
-  if (products.some(p => !p.quantity || p.quantity <= 0)) return '请填写数量';
+  if (!products.length) return fail('products', '请至少添加一条货品');
+  if (products.some(p => !p.brand)) return fail(`brand-${products.findIndex(p => !p.brand)}`, '请选择货品品牌');
+  if (products.some(p => !p.productName)) return fail(`productName-${products.findIndex(p => !p.productName)}`, '请选择货品名称');
+  if (products.some(p => !p.specification)) return fail(`specification-${products.findIndex(p => !p.specification)}`, '请选择规格');
+  if (products.some(p => !p.quantity || p.quantity <= 0)) return fail(`quantity-${products.findIndex(p => !p.quantity || p.quantity <= 0)}`, '请填写数量');
   const priced = products.filter(p => shouldShowProductPaymentFields(orderSource, orderType, orderAttribute, p.brand));
-  if (priced.some(p => !p.unitPrice || p.unitPrice <= 0)) return '请填写单价';
+  if (priced.some(p => !p.unitPrice || p.unitPrice <= 0)) return fail(`unitPrice-${products.findIndex(p => priced.includes(p) && (!p.unitPrice || p.unitPrice <= 0))}`, '请填写单价');
   if (form.discounts.length) {
-    if (!canApplyDiscounts(form)) return '仅租赁2收款订单支持优惠';
-    if (form.discounts.some(d => !Number.isFinite(d.amount) || amountInCents(d.amount) <= 0)) return '请填写大于 0 的优惠金额，或删除该行';
-    if (getOrderPricing(form).dueCents <= 0) return '优惠合计须小于货品合计';
+    if (!canApplyDiscounts(form)) return fail('discounts', '仅租赁2收款订单支持优惠');
+    if (form.discounts.some(d => !Number.isFinite(d.amount) || amountInCents(d.amount) <= 0)) return fail('discounts', '请填写大于 0 的优惠金额，或删除该行');
+    if (getOrderPricing(form).dueCents <= 0) return fail('discounts', '优惠合计须小于货品合计');
   }
-  if (priced.length && !isOrderPaymentValid(form)) return '请填写收款账户，并确保收款合计等于应收金额';
+  if (priced.length && !isOrderPaymentValid(form)) return fail('payment', '请填写收款账户，并确保收款合计等于应收金额');
   return '';
 }
 
@@ -849,6 +856,8 @@ export function Orders() {
   ]);
 
   const [filters, setFilters] = useState<OrderFilters>({});
+  const detailVersion = useRef(0);
+  const { view, hidden, narrow, toolbar } = useOrderView();
   const [detailVisible, setDetailVisible] = useState(false);
   const [currentRecord, setCurrentRecord] = useState<OrderRecord | null>(null);
   const [introductionVisible, setIntroductionVisible] = useState(false);
@@ -1005,7 +1014,7 @@ export function Orders() {
     }
 
     setSelectedRowKeys([]);
-    setDetailVisible(false);
+    closeDetail();
     setFilters(initialFilters);
     let cancelled = false;
     void orders.fetchRecords(null, initialFilters).then(result => {
@@ -1023,13 +1032,19 @@ export function Orders() {
     return () => { cancelled = true; };
   }, [location.key, location.pathname, location.state]);
 
+  const filtersChanged = Object.keys({ ...orders.filters, ...filters }).some(key => {
+    const field = key as keyof OrderFilters;
+    return (filters[field] || '') !== (orders.filters[field] || '');
+  });
   const handleSearch = () => {
+    if (orders.loading) return;
     setSelectedRowKeys([]);
     const searchFilters: OrderFilters = { ...filters };
     // trim 字符串字段，避免前后空格导致查不到
     if (searchFilters.serialNumber) searchFilters.serialNumber = searchFilters.serialNumber.trim();
     if (searchFilters.customerName) searchFilters.customerName = searchFilters.customerName.trim();
     if (searchFilters.onlineOrderNumber) searchFilters.onlineOrderNumber = searchFilters.onlineOrderNumber.trim();
+    setFilters(searchFilters);
     orders.fetchRecords(null, searchFilters);
   };
 
@@ -1043,13 +1058,21 @@ export function Orders() {
   // 折叠区内生效的筛选数，收起时在「更多筛选」按钮上提示，避免隐藏筛选无感知
   const moreFilterCount = [orders.filters.serialNumber, orders.filters.salesperson, orders.filters.cancellationState !== 'current' && orders.filters.cancellationState, orders.filters.abnormalStatus].filter(Boolean).length;
 
+  function closeDetail() {
+    ++detailVersion.current;
+    setDetailVisible(false);
+  }
+
   const handleDetail = useCallback((record: OrderRecord) => {
+    ++detailVersion.current;
     setCurrentRecord(record);
     setDetailVisible(true);
   }, []);
 
   const handleAfterSaleSourceOpen = useCallback(async (record: OrderRecord) => {
+    const version = ++detailVersion.current;
     const result = await orders.getAfterSaleRelation(record._id);
+    if (version !== detailVersion.current) return;
     if (!result.success) {
       MessagePlugin.error(result.errMsg || '查询来源订单失败');
       return;
@@ -1373,48 +1396,62 @@ export function Orders() {
     setAddForm(prev => applyNeedsOutbound(prev, value === true));
   }, []);
 
-  /** 新增向导 — 下一步校验 */
-  const handleAddNext = () => {
-    if (addStep === 1) {
-      if (!addForm.date) { MessagePlugin.warning('请填写日期'); return; }
-      if (!addForm.customerName.trim()) { MessagePlugin.warning('请填写客户名称'); return; }
-      if (!addForm.salesperson) { MessagePlugin.warning('请选择销售人员'); return; }
+  const [issue, setIssue] = useState<FieldIssue | null>(null);
+
+  function validateStep(mode: 'add' | 'edit'): FieldIssue | null {
+    const form = mode === 'add' ? addForm : editForm;
+    const step = mode === 'add' ? addStep : editStep;
+    if (step === 1) {
+      if (!form.date) { return { field: 'date', message: '请填写日期' }; }
+      if (!form.customerName.trim()) { return { field: 'customerName', message: '请填写客户名称' }; }
+      if (!form.salesperson) { return { field: 'salesperson', message: '请选择销售人员' }; }
     }
-    if (addStep === 2) {
-      if (addForm.channelCategory === 'platform' && !addForm.onlineOrderNumber.trim()) { MessagePlugin.warning('平台渠道请填写网店订单号'); return; }
-      if (!addForm.orderSource) { MessagePlugin.warning('请选择订单来源'); return; }
-      if (!addForm.orderAttribute) { MessagePlugin.warning('请选择订单属性'); return; }
-      if (!addForm.orderType) { MessagePlugin.warning('请选择订单类型'); return; }
-      if (!addForm.salesChannel) { MessagePlugin.warning('请选择销售渠道'); return; }
+    if (step === 2) {
+      if (form.channelCategory === 'platform' && !form.onlineOrderNumber.trim()) { return { field: 'onlineOrderNumber', message: '平台渠道请填写网店订单号' }; }
+      if (!form.orderSource) { return { field: 'orderSource', message: '请选择订单来源' }; }
+      if (!form.orderAttribute) { return { field: 'orderAttribute', message: '请选择订单属性' }; }
+      if (!form.orderType) { return { field: 'orderType', message: '请选择订单类型' }; }
+      if (!form.salesChannel) { return { field: 'salesChannel', message: '请选择销售渠道' }; }
     }
-    if (addStep === 3) {
-      const error = getProductStepError(addForm);
-      if (error) { MessagePlugin.warning(error); return; }
+    if (step === 3) {
+      let field = 'products';
+      const message = getProductStepError(form, name => { field = name; });
+      if (message) return { field, message };
     }
-    if (addStep === 4) {
-      const virtualProductOrder = isVirtualProductOrder(addForm.products);
+    if (step === 4 && mode === 'add') {
+      const virtualProductOrder = isVirtualProductOrder(form.products);
       if (!virtualProductOrder && addNeedsOutboundDecision === null) {
-        MessagePlugin.warning('请选择是否需要出库'); return;
+        return { field: 'outbound', message: '请选择是否需要出库' };
       }
       if (!virtualProductOrder && addNeedsOutboundDecision === true) {
-        if (normalizeShippingFeeValue(addForm.shippingFee) !== 'pickup' && !addForm.consignee.trim()) { MessagePlugin.warning('请填写收货人名称'); return; }
-        if (normalizeShippingFeeValue(addForm.shippingFee) !== 'pickup' && !CONSIGNEE_PHONE_PATTERN.test(addForm.consigneePhone.trim())) {
-          MessagePlugin.warning('收货人电话只能填写 6–20 位数字'); return;
+        if (normalizeShippingFeeValue(form.shippingFee) !== 'pickup' && !form.consignee.trim()) { return { field: 'consignee', message: '请填写收货人名称' }; }
+        if (normalizeShippingFeeValue(form.shippingFee) !== 'pickup' && !CONSIGNEE_PHONE_PATTERN.test(form.consigneePhone.trim())) {
+          return { field: 'consigneePhone', message: '收货人电话只能填写 6–20 位数字' };
         }
-        if (normalizeShippingFeeValue(addForm.shippingFee) !== 'pickup' && !addForm.consigneeAddress.trim()) { MessagePlugin.warning('请填写收货人地址'); return; }
-        if (!addForm.shippingFee) { MessagePlugin.warning('请选择快递方式'); return; }
-        if (mayGenerate && addAutoOutbound.enabled === null) { MessagePlugin.warning('请选择是否自动生成出库单'); return; }
+        if (normalizeShippingFeeValue(form.shippingFee) !== 'pickup' && !form.consigneeAddress.trim()) { return { field: 'consigneeAddress', message: '请填写收货人地址' }; }
+        if (!form.shippingFee) { return { field: 'shippingFee', message: '请选择快递方式' }; }
+        if (mayGenerate && addAutoOutbound.enabled === null) { return { field: 'autoOutbound', message: '请选择是否自动生成出库单' }; }
       }
     }
-    if (addStep === 5) {
-      const needReturnStatus = addForm.orderType === 'postRentalShip' || addForm.orderType === 'postRentalReturn';
-      if (needReturnStatus && !addForm.returnStatus) { MessagePlugin.warning('请选择归还状态'); return; }
-      if (addForm.returnStatus === 'inTransit' && !addForm.returnTrackingNumbers.trim()) { MessagePlugin.warning('运输途中请填写归还物流单号'); return; }
+    if (step === 5) {
+      const editing = mode === 'edit' && orders.getAllRecords().find(record => record._id === editId);
+      const needReturnStatus = !(editing && isRental2ReshipOrder(editing)) &&
+        (form.orderType === 'postRentalShip' || form.orderType === 'postRentalReturn');
+      if (needReturnStatus && !form.returnStatus) { return { field: 'returnStatus', message: '请选择归还状态' }; }
+      if ((mode === 'add' || needReturnStatus) && form.returnStatus === 'inTransit' && !form.returnTrackingNumbers.trim()) { return { field: 'returnTrackingNumbers', message: '运输途中请填写归还物流单号' }; }
     }
-    setAddStep(prev => Math.min(prev + 1, 6));
-  };
+    return null;
+  }
 
-  /** 新增向导 — 上一步 */
+  useEffect(() => { setIssue(null); }, [addVisible, editVisible, addStep, editStep]);
+
+  function nextStep(mode: 'add' | 'edit') {
+    const problem = validateStep(mode);
+    setIssue(problem);
+    if (!problem) (mode === 'add' ? setAddStep : setEditStep)(prev => Math.min(prev + 1, 6));
+  }
+
+  const visibleIssue = issue && validateStep(addVisible ? 'add' : 'edit')?.field === issue.field ? issue : null;
   const handleAddPrev = () => setAddStep(prev => Math.max(prev - 1, 1));
 
   /** 判断新建表单是否有已填写的数据 */
@@ -1979,37 +2016,6 @@ export function Orders() {
     }
   }, [afterSaleInboundTarget, afterSaleInboundUpdatingId, orders, resetAfterSaleInboundDialog]);
 
-  /** 编辑向导 — 下一步校验 */
-  const handleEditNext = () => {
-    if (editStep === 1) {
-      if (!editForm.date) { MessagePlugin.warning('请填写日期'); return; }
-      if (!editForm.customerName.trim()) { MessagePlugin.warning('请填写客户名称'); return; }
-      if (!editForm.salesperson) { MessagePlugin.warning('请选择销售人员'); return; }
-    }
-    if (editStep === 2) {
-      if (editForm.channelCategory === 'platform' && !editForm.onlineOrderNumber.trim()) { MessagePlugin.warning('平台渠道请填写网店订单号'); return; }
-      if (!editForm.orderSource) { MessagePlugin.warning('请选择订单来源'); return; }
-      if (!editForm.orderAttribute) { MessagePlugin.warning('请选择订单属性'); return; }
-      if (!editForm.orderType) { MessagePlugin.warning('请选择订单类型'); return; }
-      if (!editForm.salesChannel) { MessagePlugin.warning('请选择销售渠道'); return; }
-    }
-    if (editStep === 3) {
-      const error = getProductStepError(editForm);
-      if (error) { MessagePlugin.warning(error); return; }
-    }
-    if (editStep === 4) {
-      const { status } = getEffectiveShipmentFields(editForm);
-    }
-    if (editStep === 5) {
-      const editingRecord = orders.getAllRecords().find(r => r._id === editId);
-      const hideReturn = Boolean(editingRecord && isRental2ReshipOrder(editingRecord));
-      const needReturnStatus = !hideReturn && (editForm.orderType === 'postRentalShip' || editForm.orderType === 'postRentalReturn');
-      if (needReturnStatus && !editForm.returnStatus) { MessagePlugin.warning('请选择归还状态'); return; }
-      if (needReturnStatus && editForm.returnStatus === 'inTransit' && !editForm.returnTrackingNumbers.trim()) { MessagePlugin.warning('运输途中请填写归还物流单号'); return; }
-    }
-    setEditStep(prev => Math.min(prev + 1, 6));
-  };
-
   /** 编辑向导 — 上一步 */
   const handleEditPrev = () => setEditStep(prev => Math.max(prev - 1, 1));
 
@@ -2094,9 +2100,11 @@ export function Orders() {
     }
   };
 
-  const columns = useMemo(() => [
+  const fullColumns = useMemo(() => [
     ...(mayGenerate ? [{ colKey: 'row-select', type: 'multiple' as const, width: 46 }] : []),
-    { colKey: 'serialNumber', title: '序号', width: 60 },
+    { colKey: 'serialNumber', title: '序号', width: 72 },
+    { colKey: 'onlineOrderNumber', title: '网店订单号', width: 165, cell: ({ row }: { row: OrderRecord }) =>
+      <CopyableText label="网店订单号" value={row.onlineOrderNumber} /> },
     { colKey: 'date', title: '日期', width: 100, cell: ({ row }: { row: OrderRecord }) => formatDate(row.date, false) },
     { colKey: 'orderType', title: '订单类型', width: 90, cell: ({ row }: { row: OrderRecord }) => getDictLabel(ORDER_TYPE_MAP, row.orderType) || '-' },
     {
@@ -2123,7 +2131,7 @@ export function Orders() {
       </div>
     ) },
     { colKey: 'orderAttribute', title: '订单属性', width: 80, cell: ({ row }: { row: OrderRecord }) => getDictLabel(ORDER_ATTRIBUTE_MAP, row.orderAttribute) || '-' },
-    { colKey: 'trackingNumber', title: '快递单号', width: 130, ellipsis: true, cell: ({ row }: { row: OrderRecord }) => row.trackingNumber || '-' },
+    { colKey: 'trackingNumber', title: '快递单号', width: 160, cell: ({ row }: { row: OrderRecord }) => <CopyableText label="快递单号" value={row.trackingNumber} /> },
     {
       colKey: 'productInfo', title: '货品名称/规格', width: 160,
       cell: ({ row }: { row: OrderRecord }) => {
@@ -2134,7 +2142,7 @@ export function Orders() {
             {items.map((item, index) => {
               const spec = item.specification && item.specification !== '默认' ? ` ${item.specification}` : '';
               const label = item.productName ? `${getProductLabel(item.productName)}${spec}` : getBrandLabel(item.brand);
-              return <div key={index} className="truncate">{label || '-'}</div>;
+              return <div key={index}>{label || '-'}{item.productName && item.brand && <small>{getBrandLabel(item.brand)}</small>}</div>;
             })}
           </div>
         );
@@ -2242,7 +2250,12 @@ export function Orders() {
     },
   ], [handleDetail, handleViewOutbound, handleIntroduction, handleRenewalOpen, handleRental2TransferOpen, handleCopyOpen, handleEditOpen, handleManualTrackingOpen, handleShipOpen, handleGenerateOutboundOpen, handleAfterSaleInboundOpen, can, mayCreate, mayEdit, mayGenerate, ORDER_SOURCE_MAP, ORDER_TYPE_MAP, SALES_CHANNEL_MAP, ORDER_ATTRIBUTE_MAP, ORDER_STATUS_MAP]);
 
-  const displayRecords = orders.getPageRecords(orders.currentPage);
+  const columns = useMemo(() => view === 'full' ? fullColumns : groupedColumns(fullColumns, hidden, narrow), [fullColumns, hidden, view, narrow]);
+  const [pageSort, setPageSort] = useState('');
+  const pageRecords = orders.getPageRecords(orders.currentPage);
+  const displayRecords = pageSort
+    ? [...pageRecords].sort((a, b) => (Number(a.serialNumber) - Number(b.serialNumber)) * (pageSort === 'asc' ? 1 : -1))
+    : pageRecords;
   const pendingCustomerArchives = displayRecords.filter(record => record.customerArchiveRequested && !record.customerId && record.customerLinkStatus !== 'ignored');
   const hasLoadedNextPage = orders.currentPage * PAGE_SIZE < orders.records.length;
   const canGoNextPage = hasLoadedNextPage || orders.hasMore;
@@ -2258,7 +2271,7 @@ export function Orders() {
   }, [hasLoadedNextPage, orders]);
 
   return (
-    <div className="space-y-4">
+    <div className="orders-workspace space-y-4" data-view={view}>
       {can('customers:write') && pendingCustomerArchives.length > 0 && <details className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
         <summary className="cursor-pointer">本页有 {pendingCustomerArchives.length} 单客户档案待补建，订单已保存</summary>
         <div className="mt-2 space-y-2">{pendingCustomerArchives.map(record =>
@@ -2327,7 +2340,7 @@ export function Orders() {
       )}
 
       {/* 筛选栏 */}
-      <FilterCard>
+      <FilterCard onSearch={handleSearch}>
         {(filters.orderId || filters.outboundRecordId) && (
           <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700">
             <span>
@@ -2338,7 +2351,7 @@ export function Orders() {
             <Button size="small" variant="text" theme="primary" onClick={handleReset}>退出关联查看</Button>
           </div>
         )}
-        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(15rem,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(17.5rem,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
           <div className="min-w-0">
             <label className="block text-xs text-gray-500 mb-1">网店订单号</label>
             <Input placeholder="请输入网店订单号" value={filters.onlineOrderNumber || ''}
@@ -2349,7 +2362,7 @@ export function Orders() {
             <Input placeholder="请输入客户名称" value={filters.customerName || ''}
               onChange={(val) => setFilters(prev => ({ ...prev, customerName: val as string }))} />
           </div>
-          <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+          <div className="min-w-0 col-span-2 lg:col-span-1">
             <label className="block text-xs text-gray-500 mb-1">日期</label>
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1">
               <input type="date" className="order-filter-date-input w-full min-w-0 px-3 border border-gray-300 text-sm focus:outline-none focus:border-blue-500"
@@ -2375,8 +2388,8 @@ export function Orders() {
               onChange={(val) => setFilters(prev => ({ ...prev, status: val as string }))}
               options={FILTER_ORDER_STATUS_OPTIONS} />
           </div>
-          <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-1 xl:justify-end xl:flex-nowrap">
-            <Button theme="primary" icon={<Search size={16} />} onClick={handleSearch}>查询</Button>
+          <div className="flex flex-wrap items-end gap-2 col-span-2 lg:col-span-1 xl:justify-end xl:flex-nowrap">
+            <Button theme="primary" icon={<Search size={16} />} disabled={orders.loading} onClick={handleSearch}>查询</Button>
             <Button variant="outline" icon={<RotateCcw size={16} />} onClick={handleReset}>重置</Button>
             <Button variant="text" theme="primary" onClick={() => setShowMoreFilters(v => !v)}>
               {showMoreFilters ? '收起筛选 ▴' : `更多筛选${moreFilterCount > 0 ? `(${moreFilterCount})` : ''} ▾`}
@@ -2416,7 +2429,19 @@ export function Orders() {
         )}
       </FilterCard>
 
-      <DataTableCard pagination={<>
+      <DataTableCard toolbar={<>
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="font-semibold text-ink">订单列表</h2>
+          <select aria-label="本页排序" className="rounded-md border border-line px-2 py-1 text-[13px]" value={pageSort}
+            onChange={event => setPageSort(event.target.value)}>
+            <option value="">默认排序</option>
+            <option value="desc">本页序号降序</option>
+            <option value="asc">本页序号升序</option>
+          </select>
+          {filtersChanged && !orders.loading && <span role="status" className="text-xs text-amber-800">条件已修改，查询后生效</span>}
+        </div>
+        {toolbar}
+      </>} pagination={<>
           <Button size="small" variant="outline" disabled={orders.currentPage <= 1}
             onClick={handlePrevPage}>
             上一页
@@ -2507,21 +2532,26 @@ export function Orders() {
         )}
       </Dialog>
 
-      <Drawer header="订单详情" visible={detailVisible} onClose={() => setDetailVisible(false)} size="min(720px, 96vw)"
+      <Drawer header="订单详情" visible={detailVisible} onClose={closeDetail} size="min(1170px, 96vw)" destroyOnClose closeOnEscKeydown
         footer={<div className="flex flex-wrap justify-end gap-2">
-          {currentRecord && (mayEdit || mayCreate) && canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { setDetailVisible(false); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
-          {currentRecord && can('orders:cancel') && <Button variant="outline" onClick={() => { setDetailVisible(false); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
-          <Button onClick={() => setDetailVisible(false)}>关闭</Button>
+          {currentRecord && (mayEdit || mayCreate) && canRegisterReturn(currentRecord) && <Button variant="outline" onClick={() => { closeDetail(); setReturnOrder(currentRecord); }}>退货 / 换机</Button>}
+          {currentRecord && can('orders:cancel') && <Button variant="outline" onClick={() => { closeDetail(); setCancelTarget(currentRecord); }}>{cancellationLabel(currentRecord)}</Button>}
+          <Button onClick={closeDetail}>关闭</Button>
         </div>}>
         {currentRecord && (
-          <div className="space-y-4 text-sm tabular-nums">
+          <OrderSplit records={displayRecords} current={currentRecord} statuses={ORDER_STATUS_MAP} onSelect={handleDetail}>
+          <div className="space-y-3 text-sm tabular-nums">
             <div className="flex items-center justify-between rounded-xl bg-blue-50 p-4">
+              <div><strong>#{currentRecord.serialNumber}　{currentRecord.customerName || '—'}</strong>
+                <div><CopyableText label="网店订单号" value={currentRecord.onlineOrderNumber} /></div>
+              </div>
               <div><span className="text-xs text-muted">订单金额</span><p className="text-2xl font-semibold text-ink">{displayOrderAmount(currentRecord)}</p></div>
               <StatusPill theme={STATUS_TAG_THEME[currentRecord.status] || 'default'} label={getDictLabel(ORDER_STATUS_MAP, currentRecord.status) || '--'} />
             </div>
-            <section className="glass-card p-4">
+            <section className="glass-card p-4 detail-grid">
               <h3 className="mb-2 font-semibold">订单信息</h3>
               {currentRecord.cancellationState && currentRecord.cancellationState !== 'active' && <DetailRow label="撤销状态" value={currentRecord.cancellationState === 'cancelled' ? '已撤销' : '撤销中'} />}
+              <DetailRow label="客户名称" value={currentRecord.customerName} />
               <DetailRow label="序号" value={currentRecord.serialNumber} />
               <DetailRow label="日期" value={formatDate(currentRecord.date, false)} />
               <DetailRow label="订单来源" value={getDictLabel(ORDER_SOURCE_MAP, currentRecord.orderSource)} />
@@ -2574,8 +2604,9 @@ export function Orders() {
                 </table>
               </div>
             </section>
+            {(!!currentRecord.discounts?.length || shouldShowOrderPaymentSection({ ...currentRecord, products: getOrderProducts(currentRecord) })) && (
             <section className="glass-card p-4">
-              <h3 className="mb-2 font-semibold">收款与履约</h3>
+              <h3 className="mb-2 font-semibold">收款与优惠</h3>
               <DiscountDetails order={currentRecord} />
               {/* 收款在订单级；旧数据货品级收款由 getOrderPaymentSplits 自动折算展示 */}
               {shouldShowOrderPaymentSection({ ...currentRecord, products: getOrderProducts(currentRecord) }) && (() => {
@@ -2587,11 +2618,22 @@ export function Orders() {
                     : splits.map(split => `${split.account || '-'} ¥${split.amount || 0}`).join('；');
                 return <DetailRow label="收款账户" value={text} />;
               })()}
+            </section>
+            )}
+            <section className="glass-card p-4 detail-grid">
+              <h3 className="mb-2 font-semibold">收件人及物流</h3>
               <DetailRow label="收货人名称" value={currentRecord.consignee} />
               <DetailRow label="收货人电话" value={currentRecord.consigneePhone} />
               <DetailRow label="收货人地址" value={currentRecord.consigneeAddress} />
               {currentRecord.status === 'shipped' && <DetailRow label="邮寄结算方式" value={getDictLabel(SHIPPING_FEE_MAP, currentRecord.shippingFee)} />}
               {currentRecord.status === 'shipped' && <DetailRow label="物流单号" value={currentRecord.trackingNumber} />}
+              <DetailRow label="是否需要出库" value={currentRecord.needsOutbound == null ? '—' : currentRecord.needsOutbound ? '是' : '否'} />
+              {currentRecord.outboundRecordId && <DetailRow label="出库记录" value={currentRecord.outboundRecordId} />}
+              {!!currentRecord.afterSaleReturns?.length && <DetailRow label="退货进度" value={orderReturnProgress(currentRecord.afterSaleReturns)} />}
+              {!!currentRecord.afterSaleReshipOrderIds?.length && <DetailRow label="换机补发" value={`${currentRecord.afterSaleReshipOrderIds.length} 单`} />}
+            </section>
+            <section className="glass-card p-4">
+              <h3 className="mb-2 font-semibold">备注与售后</h3>
               <DetailRow label="客服备注" value={currentRecord.customerRemark} />
               {/* 归还状态（租后发货/租后退货） */}
               {(currentRecord.orderType === 'postRentalShip' || currentRecord.orderType === 'postRentalReturn') && !isRental2ReshipOrder(currentRecord) && currentRecord.returnStatus && (
@@ -2632,7 +2674,15 @@ export function Orders() {
                 return null;
               })()}
             </section>
+            <section className="glass-card p-4">
+              <h3 className="mb-2 font-semibold">附件</h3>
+              {currentRecord.attachments?.length ? <>
+                <p>{currentRecord.attachments.map(item => item.fileName).join('、')}</p>
+                <Button variant="text" theme="primary" onClick={() => { closeDetail(); handleIntroduction(currentRecord); }}>简介与附件</Button>
+              </> : '无附件'}
+            </section>
           </div>
+          </OrderSplit>
         )}
       </Drawer>
 
@@ -3006,10 +3056,10 @@ export function Orders() {
           : addRental2TransferSource
             ? `创建${addRental2TransferSource.mode === 'partial' ? '部分' : '全部'}转租赁2订单（来源序号：${addRental2TransferSource.serialNumber}）`
             : (addCopySourceSerial === null ? '新增订单' : `复制订单（来源序号：${addCopySourceSerial}）`)}
-        className="order-form-dialog"
+        className="order-form-dialog wizard-dialog" placement="center" destroyOnClose
         visible={addVisible}
         onClose={handleRequestCloseAdd}
-        width="760px"
+        width="min(1180px, 96vw)"
         footer={
           <div className="flex justify-between">
             <div>
@@ -3018,9 +3068,9 @@ export function Orders() {
               )}
             </div>
             <div className="flex gap-2">
-              <Button onClick={handleRequestCloseAdd}>取消</Button>
+              <Button variant="outline" onClick={handleRequestCloseAdd}>取消</Button>
               {addStep < 6 ? (
-                <Button theme="primary" icon={<ChevronRight size={16} />} onClick={handleAddNext}>
+                <Button theme="primary" icon={<ChevronRight size={16} />} onClick={() => nextStep('add')}>
                   {addCopySourceSerial === null && !addRenewalSource && !addRental2TransferSource ? '下一步' : '确认并进入下一步'}
                 </Button>
               ) : (
@@ -3052,6 +3102,8 @@ export function Orders() {
           </div>
         )}
         <AddOrderWizard
+          issue={visibleIssue}
+          onBack={setAddStep}
           step={addStep}
           renewalDraft={!!addRenewalSource}
           archivePlan={archivePlan}
@@ -3074,10 +3126,10 @@ export function Orders() {
       {/* 编辑订单弹窗 — 6 步向导 */}
       <Dialog
         header="编辑订单"
-        className="order-form-dialog"
+        className="order-form-dialog wizard-dialog" placement="center" destroyOnClose
         visible={editVisible}
         onClose={requestCloseEdit}
-        width="760px"
+        width="min(1180px, 96vw)"
         footer={
           <div className="flex justify-between">
             <div>
@@ -3086,9 +3138,9 @@ export function Orders() {
               )}
             </div>
             <div className="flex gap-2">
-              <Button onClick={requestCloseEdit}>取消</Button>
+              <Button variant="outline" onClick={requestCloseEdit}>取消</Button>
               {editStep < 6 ? (
-                <Button theme="primary" icon={<ChevronRight size={16} />} onClick={handleEditNext}>下一步</Button>
+                <Button theme="primary" icon={<ChevronRight size={16} />} onClick={() => nextStep('edit')}>下一步</Button>
               ) : (
                 <Button theme="primary" loading={saving} icon={<Check size={16} />} onClick={handleEditSave}>保存修改</Button>
               )}
@@ -3098,6 +3150,8 @@ export function Orders() {
       >
         <AddOrderWizard
           mode="edit"
+          issue={visibleIssue}
+          onBack={setEditStep}
           step={editStep}
           form={editForm}
           attachFiles={editAttachFiles}
@@ -3390,8 +3444,10 @@ function OrderMoneyInput({ value, onChange, placeholder, unitPrice }: {
 
 /** 新增订单 6 步向导 */
 function AddOrderWizard({
-  step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft, hideReturnStatus = false,
+  issue, onBack, step, form, attachFiles, attachInputRef, onChange, onAttachFilesChange, dictionaries, productModelBrands, productModelLoading = false, productModelLoadError = '', mode = 'add', outboundDecision, onOutboundDecisionChange, autoOutbound, onAutoOutboundChange, archivePlan, renewalDraft, hideReturnStatus = false,
 }: {
+  issue: FieldIssue | null;
+  onBack: (step: number) => void;
   step: number;
   archivePlan?: OrderCustomerArchivePlan;
   renewalDraft?: boolean;
@@ -3653,31 +3709,27 @@ function AddOrderWizard({
     finally { setParsing(false); }
   }, [pasteText, onChange]);
 
-  const stepLabels = ['基础信息', '订单属性', '货品信息', '收件人信息', '备注 & 附件', '确认预览'];
   const endIdentityEditing = archivePlan?.endEditing;
   useEffect(() => { endIdentityEditing?.(); }, [step, endIdentityEditing]);
-
+  const errorFor = (field: string) => issue?.field === field && <FieldError issue={issue} />;
+  const hasProducts = form.products.some(item => item.productName);
+  const outboundLabel = virtualProductOrder ? '无需出库' :
+    mode === 'add' && outboundDecision == null ? '待确认' : needsOutboundForStep ? '需要出库' : '无需出库';
   return (
-    <div className="space-y-4">
-      {/* 步骤指示器 */}
-      <div className="flex items-center justify-center gap-0 mb-2">
-        {stepLabels.map((label, i) => (
-          <div key={i} className="flex items-center">
-            <div className="flex flex-col items-center">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                step > i + 1 ? 'bg-blue-500 text-white' : step === i + 1 ? 'bg-blue-500 text-white' : 'bg-gray-200 text-gray-500'
-              }`}>
-                {step > i + 1 ? <Check size={16} /> : i + 1}
-              </div>
-              <span className={`text-xs mt-1 ${step >= i + 1 ? 'text-blue-600 font-medium' : 'text-muted'}`}>{label}</span>
-            </div>
-            {i < stepLabels.length - 1 && (
-              <div className={`w-10 h-0.5 mx-1 mb-4 ${step > i + 1 ? 'bg-blue-500' : 'bg-gray-200'}`} />
-            )}
-          </div>
-        ))}
-      </div>
-
+    <WizardLayout step={step} onBack={onBack} summary={[
+      ['日期', form.date], ['客户名称', form.customerName || '待填写'], ['销售人员', form.salesperson],
+      ['订单来源', getDictLabel(ORDER_SOURCE_MAP, form.orderSource)],
+      ['订单类型', getDictLabel(ORDER_TYPE_MAP, form.orderType)],
+      ['订单属性', getDictLabel(ORDER_ATTRIBUTE_MAP, form.orderAttribute)],
+      ['销售渠道', getDictLabel(SALES_CHANNEL_MAP, form.salesChannel)],
+      ['货品数量', hasProducts ? String(getOrderTotalQuantity(form)) : '—'],
+      ['订单金额', hasProducts && shouldShowOrderPaymentSection(form) ? displayOrderAmount(form) : '—'],
+      ['收款', shouldShowOrderPaymentSection(form) ? splits.map((split, i) =>
+        <div key={i}>{split.account || '待选择'} ¥{split.amount.toFixed(2)}</div>) : '—'],
+      ['收件人', isCustomerPickup ? '客户自提' : needsOutboundForStep ? [form.consignee, form.consigneePhone, form.consigneeAddress].filter(Boolean).join(' · ') : '—'],
+      ['出库选项', outboundLabel],
+      ['自动出库单', !needsOutboundForStep || !autoOutbound ? '—' : autoOutbound.enabled == null ? '待确认' : autoOutbound.enabled ? '自动生成' : '暂不生成'],
+    ]}>
       {/* ========== Step 1：基础信息 ========== */}
       {step === 1 && (
         <div className="py-4">
@@ -3685,10 +3737,12 @@ function AddOrderWizard({
           <div className="order-basic-form-grid grid grid-cols-2 gap-3">
             <div className="order-basic-form-field">
               <label className="block text-xs text-gray-500 mb-1">日期 <span className="text-red-500">*</span></label>
+              {errorFor('date')}
               <input type="date" className="order-basic-date-input w-full px-3 border border-gray-300 text-sm focus:outline-none focus:border-blue-500"
                 value={form.date} onChange={e => updateField('date', e.target.value)} />
             </div>
             <div className="order-basic-form-field">
+              {errorFor('customerName')}
               <CustomerNameField value={form} salesChannel={form.salesChannel}
                 onEditingChange={editing => editing ? archivePlan?.beginEditing() : archivePlan?.endEditing()}
                 onChange={patch => onChange(prev => ({ ...prev,
@@ -3699,6 +3753,7 @@ function AddOrderWizard({
             </div>
             <div className="order-basic-form-field">
               <label className="block text-xs text-gray-500 mb-1">销售人员 <span className="text-red-500">*</span></label>
+              {errorFor('salesperson')}
               <Select placeholder="请选择" value={form.salesperson || ''} onChange={val => updateField('salesperson', val as string)} options={SALESPERSON_OPTIONS} />
             </div>
           </div>
@@ -3712,6 +3767,7 @@ function AddOrderWizard({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs text-gray-500 mb-1">订单来源 <span className="text-red-500">*</span></label>
+              {errorFor('orderSource')}
               <Select placeholder="请选择" value={form.orderSource || ''} onChange={val => {
                 const newSource = val as string;
                 onChange(prev => {
@@ -3729,6 +3785,7 @@ function AddOrderWizard({
             </div>
             <div>
               <label className="block text-xs text-gray-500 mb-1">订单属性 <span className="text-red-500">*</span></label>
+              {errorFor('orderAttribute')}
               <Select placeholder="请选择" disabled={renewalDraft} value={form.orderAttribute || ''} onChange={val => {
                 const newAttribute = val as string;
                 onChange(prev => {
@@ -3742,6 +3799,7 @@ function AddOrderWizard({
             </div>
             <div>
               <label className="block text-xs text-gray-500 mb-1">订单类型 <span className="text-red-500">*</span></label>
+              {errorFor('orderType')}
               <Select placeholder="请选择" value={form.orderType || ''} onChange={val => {
                 const newType = val as string;
                 if (mode === 'add' && newType !== form.orderType) onOutboundDecisionChange?.(null);
@@ -3764,6 +3822,7 @@ function AddOrderWizard({
             </div>
             <div>
               <label className="block text-xs text-gray-500 mb-1">销售渠道 <span className="text-red-500">*</span></label>
+              {errorFor('salesChannel')}
               <Select placeholder="请选择" value={form.salesChannel || ''} onChange={val => {
                 const channel = val as string;
                 const category = calcChannelCategory(channel, SALES_CHANNEL_MAP);
@@ -3779,6 +3838,7 @@ function AddOrderWizard({
             {form.channelCategory === 'platform' && (
               <div>
                 <label className="block text-xs text-gray-500 mb-1">网店订单号 <span className="text-red-500">*</span></label>
+                {errorFor('onlineOrderNumber')}
                 <Input placeholder="请填写网店订单号"
                   value={form.onlineOrderNumber} onChange={val => updateField('onlineOrderNumber', val as string)} />
               </div>
@@ -3789,7 +3849,7 @@ function AddOrderWizard({
 
       {/* ========== Step 3：货品信息 ========== */}
       {step === 3 && (
-        <div className="py-4 max-h-[55vh] overflow-auto px-1">
+        <div className="py-4 px-1">
           {(productModelLoading || productModelLoadError || brandOptions.length <= 1) && (
             <div className={`mb-3 rounded border px-3 py-2 text-sm ${
               productModelLoadError ? 'border-red-200 bg-red-50 text-red-600' : 'border-amber-200 bg-amber-50 text-amber-700'
@@ -3800,6 +3860,7 @@ function AddOrderWizard({
             </div>
           )}
           <div className="flex items-center justify-between mb-2">
+            {errorFor('products')}
             <h4 className="text-sm font-medium text-gray-600">填写货品信息</h4>
             <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={addProduct}>添加货品</Button>
           </div>
@@ -3817,24 +3878,28 @@ function AddOrderWizard({
                   <div className="grid grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">品牌 <span className="text-red-500">*</span></label>
+                      {errorFor(`brand-${idx}`)}
                       <Select placeholder="请选择品牌" value={product.brand || ''}
                         onChange={val => updateProduct(idx, { brand: val as string, productName: '', specification: '' })}
                         options={brandOptions} filterable disabled={productModelLoading || !!productModelLoadError || brandOptions.length <= 1} />
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">货品名称 <span className="text-red-500">*</span></label>
+                      {errorFor(`productName-${idx}`)}
                       <Select placeholder="请先选择品牌" value={product.productName || ''}
                         onChange={val => updateProduct(idx, { productName: val as string, specification: '' })}
                         options={productOptionsMap[product.brand] || [PLACEHOLDER_OPTION]} filterable />
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">规格 <span className="text-red-500">*</span></label>
+                      {errorFor(`specification-${idx}`)}
                       <Select placeholder="请先选择货品" value={product.specification || ''}
                         onChange={val => updateProduct(idx, { specification: val as string })}
                         options={specOptionsMap[`${product.brand}|${product.productName}`] || [PLACEHOLDER_OPTION]} />
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">数量 <span className="text-red-500">*</span></label>
+                      {errorFor(`quantity-${idx}`)}
                       <Input type="number" placeholder="数量"
                         value={product.quantity ? String(product.quantity) : ''} onChange={val => {
                           const q = Math.max(0, Number(val));
@@ -3844,6 +3909,7 @@ function AddOrderWizard({
                     {shouldShowPaymentFields && (
                       <div>
                         <label className="block text-xs text-gray-500 mb-1">单价 <span className="text-red-500">*</span></label>
+                        {errorFor(`unitPrice-${idx}`)}
                         <OrderMoneyInput placeholder="单价" unitPrice value={product.unitPrice}
                           onChange={price => updateProduct(idx, { unitPrice: price, amount: calculateProductAmount(product.quantity, price) })} />
                       </div>
@@ -3867,6 +3933,7 @@ function AddOrderWizard({
                 <Button size="small" variant="outline" icon={<Plus size={14} />}
                   onClick={() => changeDiscounts([...form.discounts, { amount: 0, remark: '' }])}>添加优惠</Button>
               </div>
+              {errorFor('discounts')}
               {form.discounts.length > 0 && (
                 <table className="w-full mt-2 text-left text-xs" aria-label="订单优惠记录">
                   <thead className="text-muted">
@@ -3896,9 +3963,10 @@ function AddOrderWizard({
                 <h4 className="text-sm font-medium text-gray-600">订单收款 <span className="text-red-500">*</span></h4>
                 <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={addOrderPaymentSplit}>添加收款</Button>
               </div>
+              {errorFor('payment')}
               {splits.map((split, splitIndex) => {
                 return (
-                  <div key={splitIndex} className="grid grid-cols-[1fr_160px_36px] items-center gap-2 mb-2">
+                  <div key={splitIndex} className="grid grid-cols-[minmax(0,1fr)_minmax(80px,28%)_36px] items-center gap-2 mb-2">
                     <Select placeholder="请选择收款账户" value={split.account || ''}
                       onChange={val => {
                         const nextSplits = [...splits];
@@ -3911,7 +3979,7 @@ function AddOrderWizard({
                         nextSplits[splitIndex] = { ...nextSplits[splitIndex], amount };
                         updateOrderPaymentSplits(nextSplits);
                       }} />
-                    <Button size="small" variant="text" theme="danger" icon={<Minus size={14} />} disabled={splits.length <= 1} onClick={() => removeOrderPaymentSplit(splitIndex)} />
+                    <Button size="small" variant="text" theme="danger" icon={<Minus size={14} />} title="删除这笔收款" aria-label="删除这笔收款" disabled={splits.length <= 1} onClick={() => removeOrderPaymentSplit(splitIndex)} />
                     {splitIndex === splits.length - 1 && (
                       <div className={`col-span-3 text-xs ${diffCents === 0 ? 'text-muted' : 'text-red-500'}`}>
                         收款合计 ¥{(splitCents / 100).toFixed(2)}，应收金额 ¥{(dueCents / 100).toFixed(2)}{diffCents !== 0 ? `，差额 ¥${(diffCents / 100).toFixed(2)}` : ''}
@@ -3927,7 +3995,7 @@ function AddOrderWizard({
           {hasTransferProduct && (
             <div className="mt-4 pt-4 border-t-2 border-blue-200">
               <div className="flex items-center justify-between mb-3">
-                <h4 className="text-sm font-medium text-blue-600">📦 转租赁2 信息（选填）</h4>
+                <h4 className="text-sm font-medium text-blue-600">转租赁2 信息（选填）</h4>
                 <Button size="small" variant="outline" icon={<Plus size={14} />} onClick={addTransferProduct}>添加一组</Button>
               </div>
               {getTransferRows(form.transferProducts).map((tp, tIdx) => (
@@ -3990,6 +4058,7 @@ function AddOrderWizard({
                     {virtualProductOrder ? '虚拟货品单固定为无需出库' : '请主动选择，不会根据订单类型自动确认'}
                   </div>
                 </div>
+                {errorFor('outbound')}
                 {virtualProductOrder ? (
                   <div className="mt-3 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-500">无需出库（订单状态：不用发货）</div>
                 ) : (
@@ -4033,6 +4102,7 @@ function AddOrderWizard({
               {mode === 'add' && (
                 <div className="mb-3">
                   <label className="block text-xs text-gray-500 mb-1">快递方式 <span className="text-red-500">*</span></label>
+                  {errorFor('shippingFee')}
                   <Select placeholder="请选择快递方式" value={form.shippingFee || ''}
                     onChange={val => handleShippingFeeChange(val as string)}
                     options={SHIPPING_FEE_OPTIONS} />
@@ -4047,7 +4117,7 @@ function AddOrderWizard({
                 <>
                   <div className="mb-3 p-3 bg-blue-50/50 rounded-lg border border-blue-100">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="text-xs text-blue-600 font-medium">🧠 粘贴识别</span>
+                      <span className="text-xs text-blue-600 font-medium">粘贴识别</span>
                       <span className="text-xs text-muted">粘贴包含姓名、电话、地址的文本，AI 自动识别填入</span>
                     </div>
                     <div className="flex gap-2">
@@ -4060,16 +4130,19 @@ function AddOrderWizard({
                     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) archivePlan?.endEditing(); }}>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">收货人名称 {mode === 'add' && <span className="text-red-500">*</span>}</label>
+                      {errorFor('consignee')}
                       <Input placeholder="收货人名称"
                         value={form.consignee} onChange={val => onChange(prev => ({ ...prev, consignee: val as string, recipientProfileId: '' }))} />
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">收货人电话 {mode === 'add' && <span className="text-red-500">*</span>}</label>
+                      {errorFor('consigneePhone')}
                       <Input placeholder="收货人电话"
                         value={form.consigneePhone} onChange={val => onChange(prev => ({ ...prev, consigneePhone: val as string, recipientProfileId: '' }))} />
                     </div>
                     <div className="col-span-2">
                       <label className="block text-xs text-gray-500 mb-1">收货人地址 {mode === 'add' && <span className="text-red-500">*</span>}</label>
+                      {errorFor('consigneeAddress')}
                       <Input placeholder="收货人地址"
                         value={form.consigneeAddress} onChange={val => onChange(prev => ({ ...prev, consigneeAddress: val as string, recipientProfileId: '' }))} />
                     </div>
@@ -4081,6 +4154,7 @@ function AddOrderWizard({
               {mode === 'add' && autoOutbound && onAutoOutboundChange && (
                 outboundDetailsComplete ? (
                   <div className="mt-4 p-3 rounded-lg border border-gray-200 bg-gray-50">
+                    {errorFor('autoOutbound')}
                     <div className="text-sm text-gray-700">第二步：是否自动生成出库单？ <span className="text-red-500">*</span></div>
                     <div className="text-xs text-muted mt-0.5">自动生成时将复用上方选择的快递方式</div>
                     <div className="mt-3 grid grid-cols-2 gap-2">
@@ -4130,10 +4204,11 @@ function AddOrderWizard({
           {/* 归还状态：租后发货/租后退货时显示 */}
           {showReturnStatus && (
             <div className="mb-4 p-3 bg-orange-50/50 rounded-lg border border-orange-200">
-              <h4 className="text-sm font-medium text-orange-600 mb-3">📦 归还状态</h4>
+              <h4 className="text-sm font-medium text-orange-600 mb-3">归还状态</h4>
               <div className="space-y-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">归还状态 <span className="text-red-500">*</span></label>
+                  {errorFor('returnStatus')}
                   <Select placeholder="请选择归还状态" value={form.returnStatus || ''}
                     onChange={val => updateField('returnStatus', val as string)}
                     options={RETURN_STATUS_OPTIONS} />
@@ -4141,6 +4216,7 @@ function AddOrderWizard({
                 {form.returnStatus === 'inTransit' && (
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">归还物流单号 <span className="text-red-500">*</span></label>
+                    {errorFor('returnTrackingNumbers')}
                     <Input placeholder="多个单号请用逗号或空格分隔，如：SF1234567890, YT9876543210"
                       value={form.returnTrackingNumbers}
                       onChange={val => updateField('returnTrackingNumbers', val as string)} />
@@ -4161,7 +4237,7 @@ function AddOrderWizard({
                       <FileDown size={14} className="text-blue-400 flex-shrink-0" />
                       <span className="text-sm text-gray-700 truncate">{att.fileName}</span>
                     </div>
-                    <button type="button" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
+                    <button type="button" aria-label="移除附件" title="移除附件" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
                       onClick={() => onChange(prev => ({ ...prev, attachments: prev.attachments.filter((_, i) => i !== index) }))}>
                       <X size={14} />
                     </button>
@@ -4177,8 +4253,9 @@ function AddOrderWizard({
                 title="上传订单附件"
                 aria-label="上传订单附件"
                 onChange={(e) => {
-                  const files = e.target.files;
-                  if (files) onAttachFilesChange(prev => [...prev, ...Array.from(files)]);
+                  // Copy before clearing the input. FileList is live and React may defer the updater.
+                  const files = Array.from(e.currentTarget.files ?? []);
+                  if (files.length) onAttachFilesChange(prev => [...prev, ...files]);
                   if (attachInputRef.current) attachInputRef.current.value = '';
                 }} />
               <Button variant="outline" icon={<Upload size={16} />} onClick={() => attachInputRef.current?.click()}>
@@ -4195,7 +4272,7 @@ function AddOrderWizard({
                       <span className="text-sm text-gray-700 truncate">{file.name}</span>
                       <span className="text-xs text-muted flex-shrink-0">({(file.size / 1024).toFixed(1)}KB)</span>
                     </div>
-                    <button type="button" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
+                    <button type="button" aria-label="移除附件" title="移除附件" className="w-6 h-6 flex items-center justify-center text-muted hover:text-red-500 cursor-pointer flex-shrink-0"
                       onClick={() => onAttachFilesChange(prev => prev.filter((_, i) => i !== index))}>
                       <X size={14} />
                     </button>
@@ -4214,7 +4291,7 @@ function AddOrderWizard({
           {archivePlan && <div className="mb-3"><OrderCustomerArchiveOption plan={archivePlan}
             onChoice={createCustomerArchive => onChange(prev => ({ ...prev, createCustomerArchive }))}
             onSelect={patch => onChange(prev => ({ ...prev, ...patch }))} /></div>}
-          <div className="bg-gray-50 rounded-lg p-4 space-y-2 text-sm max-h-[50vh] overflow-auto">
+          <div className="bg-gray-50 rounded-lg p-4 space-y-2 text-sm">
             <PreviewSection title="基础信息">
               <PreviewItem label="日期" value={form.date} />
               <PreviewItem label="客户名称" value={form.customerName} />
@@ -4300,7 +4377,7 @@ function AddOrderWizard({
         </div>
       )}
 
-    </div>
+    </WizardLayout>
   );
 }
 
