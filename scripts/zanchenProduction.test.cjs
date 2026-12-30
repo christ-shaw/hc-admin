@@ -26,7 +26,7 @@ test('报表生产入口只允许已切换的授权公司和财务操作', async
   assert.deepEqual(scopes.data,{financeCompanies:['a'],calculateCompanies:[],siteId:binding.siteId});
 });
 
-test('报表授权仅使用正式公司清单，设置页和原设备权限不能查询报表', async () => {
+test('赞晨按页面和功能授权，旧角色名单不参与判断，不能跨公司查询或操作', async () => {
   const fs=require('node:fs');
   const code=fs.readFileSync(require.resolve('../cloud_functions/manageZanchenTransactions/index.js'),'utf8');
   const role={_id:'auditor',pagePermissions:['/finance/zanchen-transactions'],actionPermissions:['zanchen:read']};
@@ -36,11 +36,11 @@ test('报表授权仅使用正式公司清单，设置页和原设备权限不�
     if(name==='roles')return {doc:()=>({get:async()=>({data:role})})};
     throw Error('unexpected database access');
   }};
-  const env={ZANCHEN_REPORT_SCOPES:JSON.stringify([{companyId:'a',roleIds:['auditor']},
+  const env={ZANCHEN_REPORT_SCOPES:JSON.stringify([{companyId:'a',roleIds:['other']},
     {companyId:'b',roleIds:['other']}])};
   const prev=process.env.ZANCHEN_FINANCE_V2_COMPANIES;
   try {
-    process.env.ZANCHEN_FINANCE_V2_COMPANIES='["a","b"]';
+    process.env.ZANCHEN_FINANCE_V2_COMPANIES='["a"]';
     const api={}, identity={uid:'user',isAnonymous:false};
     const modules={'wx-server-sdk':{init(){},database:()=>db},
       '@cloudbase/node-sdk':{init:()=>({auth:()=>({getUserInfo:()=>identity})})},
@@ -48,22 +48,40 @@ test('报表授权仅使用正式公司清单，设置页和原设备权限不�
     new Function('require','exports','process',code)(name=>modules[name],api,{env});
     const scopes=()=>api.main({action:'scopes'});
     assert.deepEqual((await scopes()).data.financeCompanies,['a']);
+    for (const scope of [{companyId:'a'}, {companyId:'a',roleIds:[]}]) {
+      env.ZANCHEN_REPORT_SCOPES=JSON.stringify([scope,{companyId:'b',roleIds:['auditor']}]);
+      const {data}=await scopes();
+      assert.deepEqual(data.financeCompanies,['a']);
+      assert.deepEqual(data.calculateCompanies,[]);
+    }
     role.actionPermissions.push('zanchen:detail','zanchen:calculate');
+    assert.deepEqual((await scopes()).data.calculateCompanies,['a']);
     assert.equal((await scopes()).data.reviewCompanies,undefined);
     role.actionPermissions.push('mobileIncome:read');
     assert.equal((await scopes()).data.reviewCompanies,undefined);
     role.actionPermissions.push('zanchen:review');
     assert.deepEqual((await scopes()).data.reviewCompanies,['a']);
+    for (const action of ['summary','list','recalculate','calculationHistory','reviewOverlap']) {
+      assert.equal((await api.main({action,companyId:'b'})).success,false);
+    }
     role.actionPermissions=role.actionPermissions.filter(p=>p!=='zanchen:detail');
     assert.equal((await scopes()).data.reviewCompanies,undefined);
+    role.disabled=true;
+    assert.equal((await scopes()).success,false);
+    delete role.disabled;
+    process.env.ZANCHEN_FINANCE_V2_COMPANIES='["a","b"]';
+    assert.equal((await scopes()).success,false);
+    process.env.ZANCHEN_FINANCE_V2_COMPANIES='["a"]';
     role.pagePermissions=['/settings'];
     role.actionPermissions.push('zanchen:devices','zanchen:sync');
     assert.equal((await scopes()).success,false);
+    process.env.ZANCHEN_FINANCE_V2_COMPANIES='["a","b"]';
     role.actionPermissions=['*'];
     assert.deepEqual((await scopes()).data.financeCompanies,['a','b']);
     assert.deepEqual((await scopes()).data.reviewCompanies,['a','b']);
     identity.isAnonymous=true;
-    assert.equal((await scopes()).data.reviewCompanies,undefined);
+    assert.equal((await scopes()).success,false);
+    identity.isAnonymous=false;
     delete env.ZANCHEN_REPORT_SCOPES;
     assert.equal((await scopes()).success,false);
   } finally {

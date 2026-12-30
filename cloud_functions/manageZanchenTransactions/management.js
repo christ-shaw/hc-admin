@@ -13,8 +13,10 @@ function allowedCompanies(role, scopes, permission) {
   const pages = Array.isArray(role.pagePermissions) ? role.pagePermissions : [];
   if (!admin && (!pages.includes('/finance/zanchen-transactions') ||
       !actions.includes('zanchen:read') || !actions.includes(permission))) return [];
-  return scopes.filter(s => typeof s?.companyId === 'string' && /^[\w-]{1,80}$/.test(s.companyId)
-    && (admin || (Array.isArray(s.roleIds) && s.roleIds.includes(role._id)))).map(s => s.companyId);
+  // 角色没有公司归属。若有多个已启用的公司，不能默认向普通角色开放所有公司。
+  if (!admin && scopes.length !== 1) return [];
+  return scopes.filter(s => typeof s?.companyId === 'string' && /^[\w-]{1,80}$/.test(s.companyId))
+    .map(s => s.companyId);
 }
 
 async function manage(input, user, transact, clock = Date.now) {
@@ -34,21 +36,22 @@ async function manage(input, user, transact, clock = Date.now) {
 
 async function authorize(db, identity, scopes) {
   const id = identity?.uid || identity?.customUserId || identity?.openId;
-  if (!id) return null;
+  if (!id || identity.isAnonymous === true) return null;
   const config = (await db.collection('system_config').doc('permission_system').get()).data;
   if (config?.initialized !== true) return null;
   const assignments = (await db.collection('user_roles').where({ userId: id }).limit(2).get()).data;
   if (assignments.length !== 1 || !assignments[0].roleId) return null;
   const role = (await db.collection('roles').doc(assignments[0].roleId).get()).data;
   if (!role || role.disabled || role.enabled === false) return null;
-  const financeCompanies = allowedCompanies(role, scopes, 'zanchen:read');
   const enabled = JSON.parse(process.env.ZANCHEN_FINANCE_V2_COMPANIES || '[]');
-  const financeV2Companies = financeCompanies.filter(c => Array.isArray(enabled) && enabled.includes(c));
-  const calculateCompanies = allowedCompanies(role,scopes,'zanchen:calculate').filter(c=>financeV2Companies.includes(c));
-  const detailCompanies = allowedCompanies(role,scopes,'zanchen:detail').filter(c=>financeV2Companies.includes(c));
+  if (!Array.isArray(scopes) || !Array.isArray(enabled)) return null;
+  const active = scopes.filter(s => enabled.includes(s?.companyId));
+  const companies = permission => allowedCompanies(role, active, permission);
+  const financeCompanies = companies('zanchen:read');
+  const calculateCompanies = companies('zanchen:calculate');
+  const detailCompanies = companies('zanchen:detail');
   const reviewCompanies = identity.isAnonymous === false
-    ? allowedCompanies(role,scopes,'zanchen:review').filter(c=>detailCompanies.includes(c)) : [];
-  return {id,financeCompanies:financeV2Companies,financeV2Companies,calculateCompanies,
-    detailCompanies,reviewCompanies};
+    ? companies('zanchen:review').filter(c=>detailCompanies.includes(c)) : [];
+  return {id, financeCompanies, financeV2Companies:financeCompanies, calculateCompanies, detailCompanies, reviewCompanies};
 }
 module.exports = { manage, authorize, allowedCompanies };

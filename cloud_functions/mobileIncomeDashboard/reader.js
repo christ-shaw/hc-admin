@@ -18,8 +18,6 @@ function reportScopes(env) {
         s.label.length <= 60 &&
         typeof s.merchant === 'string' &&
         /^[1-9]\d{0,30}$/.test(s.merchant) &&
-        Array.isArray(s.roleIds) &&
-        s.roleIds.every((v) => typeof v === 'string' && v) &&
         !ids.has(s.id) &&
         !merchants.has(s.merchant),
       'CONFIG',
@@ -27,7 +25,8 @@ function reportScopes(env) {
     ids.add(s.id);
     merchants.add(s.merchant);
   }
-  return scopes;
+  // Only the server-side data binding belongs to a merchant. Permissions come from the role.
+  return scopes.map(({ id, companyId, merchant, label }) => ({ id, companyId, merchant, label }));
 }
 
 async function getRole(db, user) {
@@ -52,7 +51,7 @@ async function getRole(db, user) {
     pagePermissions: true,
   });
   if (!role || role.disabled || role.enabled === false || !Array.isArray(role.actionPermissions)) return null;
-  return { roleId, role };
+  return role;
 }
 
 async function readPage(store, scope, day, version, source, page, total) {

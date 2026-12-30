@@ -625,6 +625,20 @@ async function requirePermission(actionPermission) {
 
 前端收到 `ACCESS_DENIED` 后展示无权限提示，不应自动重试或改用更高权限。
 
+### 6.4 财务报表的角色权限和数据范围
+
+在后台角色管理中，普通角色需要同时勾选对应页面和查看权限。同一角色下的所有账号共享授权。云函数每次请求都重新读取角色，忽略旧配置中的 `roleIds`。
+
+| 页面 | 查看汇总所需功能权限 | 额外操作 |
+| --- | --- | --- |
+| 租金收支（赞晨） | `zanchen:read` | 明细 `zanchen:detail`、重算 `zanchen:calculate`。确认或撤销收款核对需同时具备明细和 `zanchen:review` |
+| 人人租收支 | `rrzu:read` | 流水及账单 `rrzu:detail`、核算重试 `rrzu:calculate` |
+| 收入看板 | `mobileIncome:read` | 只读汇总，可单独授权 |
+
+公司、商户绑定仍由服务端决定。赞晨取 `ZANCHEN_REPORT_SCOPES` 中已在 `ZANCHEN_FINANCE_V2_COMPANIES` 启用的公司。人人租通过 `RRZU_FINANCE_SCOPES` 将所选范围映射到公司和商户。收入看板只读取预设的一对一绑定。
+
+当前角色没有公司或商户归属。若赞晨有多家启用的公司，或人人租有多个商户范围，对应收支报表会拒绝普通角色访问。扩展到多个范围前需先明确账号的数据归属。具有 `*` 功能权限的管理员仍仅可访问服务端配置的范围。
+
 ---
 
 ## 7. 路由与权限集成

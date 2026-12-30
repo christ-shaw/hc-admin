@@ -16,7 +16,6 @@ const scope = {
   id: 'shop',
   merchant: '42',
   companyId: 'demo',
-  roleIds: ['finance'],
   label: '测试商户',
   detail: true,
   calculate: true,
@@ -316,6 +315,40 @@ test('role code is data, including the HC administrator role', async () => {
     .set({ ...role, disabled: true });
   assert.deepEqual(await access(), []);
 });
+test('人人租角色无需商户白名单，明细和重算独立授权，不允许伪造或扩大商户范围', async () => {
+  const f = fakeDB();
+  const put = (name, id, row) => f.db.collection(name).doc(id).set(row);
+  await put('system_config', 'permission_system', { initialized: true });
+  await put('user_roles', 'u', { userId: 'u', roleId: 'business' });
+  const role = { pagePermissions: ['/finance/rrzu-transactions'], actionPermissions: ['rrzu:read'] };
+  const access = (entries) => authorize(f.db, { uid: 'u', isAnonymous: false },
+    config({ ...env, RRZU_FINANCE_SCOPES: JSON.stringify(entries) }));
+  await put('roles', 'business', role);
+  for (const binding of [scope, { ...scope, roleIds: [] }, { ...scope, roleIds: ['other'] }]) {
+    const allowed = await access([binding]);
+    assert.deepEqual(allowed, [{ ...scope, detail: false, calculate: false }]);
+    const query = { action:'summary', scope:scope.id, start:day, end:day, grain:'day' };
+    assert.equal((await manage(f.store, allowed, query)).total.covered, 0);
+    for (const override of [{scope:'other'}, {merchant:'43'}, {companyId:'other'}]) {
+      await assert.rejects(manage(f.store, allowed, { ...query, ...override }), /DENIED/);
+    }
+  }
+  for (const action of ['rrzu:detail', 'rrzu:calculate']) {
+    await put('roles', 'business', { ...role, actionPermissions:['rrzu:read',action] });
+    const [item] = await access([scope]);
+    assert.equal(item.detail, action==='rrzu:detail');
+    assert.equal(item.calculate, action==='rrzu:calculate');
+  }
+  const multiple=[scope, { ...scope, id:'other', merchant:'43' }];
+  assert.deepEqual(await access(multiple), []);
+  await put('roles', 'business', { ...role, actionPermissions:['*'] });
+  assert.equal((await access(multiple)).length, 2);
+  await put('roles', 'business', { ...role, pagePermissions:[] });
+  assert.deepEqual(await access([scope]), []);
+  await put('roles', 'business', { ...role, actionPermissions:['rrzu:detail','rrzu:calculate'] });
+  assert.deepEqual(await access([scope]), []);
+});
+
 test('disabled by default, distinct roles and server-only merchant mapping', async () => {
   for (const patch of [
     { RRZU_FINANCE_ENABLED: '0' },

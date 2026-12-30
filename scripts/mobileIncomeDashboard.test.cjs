@@ -11,7 +11,7 @@ const { siteId, dayId, rawDayId, calc, days } = require('../cloud_functions/zanc
 const { summary } = local('./report');
 const companyId = 'hongchenggzj',
   merchant = '12345';
-const scope = { companyId, id: companyId, merchant, label: '人人租', roleIds: [] };
+const scope = { companyId, id: companyId, merchant, label: '人人租' };
 const env = {
   SCF_NAMESPACE: 'fixture',
   MOBILE_INCOME_ENV: 'fixture',
@@ -229,7 +229,7 @@ test('独立只读函数忽略请求中伪造的身份，默认关闭', async ()
   assert.ok(!api.reads.includes(days));
 });
 
-test('看板要求公司、页面、查看权限同时匹配，财务和业务仅获汇总', async () => {
+test('看板保留公司和商户绑定，角色只需看板页面和查看权限且仅获汇总', async () => {
   const config = { ZANCHEN_REPORT_SCOPES: JSON.stringify([{ companyId, roleIds: ['finance', 'sales'] }]) };
   const roleData = (roleId) => {
     const d = dataset();
@@ -237,7 +237,15 @@ test('看板要求公司、页面、查看权限同时匹配，财务和业务�
     d.roles[0] = { _id: roleId, actionPermissions: ['mobileIncome:read'], pagePermissions: ['/finance/mobile-income'] };
     return d;
   };
-  for (const roleId of ['finance', 'sales']) {
+  for (const binding of [{companyId}, {companyId,roleIds:[]}]) {
+    const api = client(roleData('unlisted'), {config:{
+      ZANCHEN_REPORT_SCOPES:JSON.stringify([binding]),
+      RRZU_FINANCE_SCOPES:JSON.stringify([{...scope,roleIds:['other']}]),
+    }});
+    assert.equal((await ok(api)).total.combined.actualRentCents, 1098367);
+    assert.equal((await api.run({...query,companyId:'other'})).code,'DENIED');
+  }
+  for (const roleId of ['finance', 'sales', 'unlisted']) {
     const api = client(roleData(roleId), { config });
     assert.deepEqual((await api.run({ action: 'scopes' })).data.companies, [companyId]);
     assert.equal((await ok(api)).total.combined.actualRentCents, 1098367);
@@ -247,7 +255,6 @@ test('看板要求公司、页面、查看权限同时匹配，财务和业务�
   for (const change of [
     (d) => { d.roles[0].pagePermissions = []; },
     (d) => { d.roles[0].actionPermissions = ['zanchen:review','zanchen:read']; },
-    (d) => { d.roles[0]._id = d.user_roles[0].roleId = 'unlisted'; },
     (d) => { d.roles[0].enabled = false; },
   ]) {
     const d = roleData('finance');

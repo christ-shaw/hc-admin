@@ -42,14 +42,12 @@ function binding(env) {
       companies.filter((s) => s?.companyId === scope.companyId).length === 1,
     'DISABLED',
   );
-  // Dashboard access is company-scoped and independent of the RRZU detail API.
-  const company = companies.find((s) => s?.companyId === scope.companyId);
-  return { scope, dashboardRoles: Array.isArray(company.roleIds) ? company.roleIds : [] };
+  return scope;
 }
 
 exports.main = async (event) => {
   try {
-    const { scope, dashboardRoles } = binding(process.env);
+    const scope = binding(process.env);
     check(event && ['scopes', 'summary'].includes(event.action), 'DENIED');
     const allowed = ['action', 'userInfo', 'tcbContext'];
     if (event.action === 'summary') allowed.push('companyId', 'start', 'end', 'granularity');
@@ -60,12 +58,10 @@ exports.main = async (event) => {
 
     const app = sdk.init({ env: process.env.SCF_NAMESPACE });
     const db = app.database();
-    const assignment = await getRole(db, app.auth().getUserInfo());
-    const role = assignment?.role;
+    const role = await getRole(db, app.auth().getUserInfo());
     check(
       role && (role.actionPermissions.includes('*') ||
-        (dashboardRoles.includes(assignment.roleId) &&
-          Array.isArray(role.pagePermissions) &&
+        (Array.isArray(role.pagePermissions) &&
           role.pagePermissions.includes('/finance/mobile-income') &&
           role.actionPermissions.includes('mobileIncome:read'))),
       'DENIED',

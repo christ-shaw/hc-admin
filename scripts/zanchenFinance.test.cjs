@@ -5,10 +5,12 @@ const ts = require('typescript');
 const { allowedCompanies } = require('../cloud_functions/manageZanchenTransactions/management');
 
 test('租金收支角色仅可查询授权公司，明细另行授权，不开放设备管理与补采', () => {
-  const company = [{companyId:'a', roleIds:['r']}, {companyId:'b', roleIds:['other']}];
+  const company = [{companyId:'a'}];
   const role = { _id:'r', pagePermissions:['/finance/zanchen-transactions'], actionPermissions:['zanchen:read'] };
   const grants = (permission,override={})=>allowedCompanies({...role,...override},company,permission);
   assert.deepEqual(grants('zanchen:read'), ['a']);
+  assert.deepEqual(grants('zanchen:read',{actionPermissions:['zanchen:detail']}), []);
+  assert.deepEqual(allowedCompanies(role,[{companyId:'a'},{companyId:'b'}],'zanchen:read'), []);
   assert.deepEqual(grants('zanchen:read',{pagePermissions:['/settings']}), []);
   assert.deepEqual(grants('zanchen:read',{pagePermissions:['/invoices']}), []);
   assert.deepEqual(grants('zanchen:read',{pagePermissions:[]}), []);

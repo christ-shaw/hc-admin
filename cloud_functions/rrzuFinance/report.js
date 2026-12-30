@@ -23,8 +23,6 @@ function config(env) {
         s.label.length <= 60 &&
         typeof s.merchant === 'string' &&
         /^[1-9]\d{0,30}$/.test(s.merchant) &&
-        Array.isArray(s.roleIds) &&
-        s.roleIds.every((v) => typeof v === 'string' && v) &&
         !ids.has(s.id) &&
         !merchants.has(s.merchant),
       'CONFIG',
@@ -32,7 +30,8 @@ function config(env) {
     ids.add(s.id);
     merchants.add(s.merchant);
   }
-  return scopes;
+  // Only the server-side data binding belongs to a merchant. Permissions come from the role.
+  return scopes.map(({ id, companyId, merchant, label }) => ({ id, companyId, merchant, label }));
 }
 async function authorize(db, user, scopes) {
   const uid = user?.uid;
@@ -63,9 +62,9 @@ async function authorize(db, user, scopes) {
     (!Array.isArray(role.pagePermissions) || !role.pagePermissions.includes(route) || !can('rrzu:read'))
   )
     return [];
-  return scopes
-    .filter((s) => admin || s.roleIds.includes(roleId))
-    .map((s) => ({ ...s, detail: admin || can('rrzu:detail'), calculate: admin || can('rrzu:calculate') }));
+  // HC roles have no merchant identity. Adding a second merchant must not grant it to every reader.
+  if (!admin && scopes.length !== 1) return [];
+  return scopes.map((s) => ({ ...s, detail: admin || can('rrzu:detail'), calculate: admin || can('rrzu:calculate') }));
 }
 
 function totals(period) {
@@ -169,7 +168,7 @@ async function details(store, scope, { day, version, source, page }) {
   return { rows: data.rows, page, total, pageSize };
 }
 async function manage(store, scopes, input, now = Date.now()) {
-  check(scopes.length && input, 'DENIED');
+  check(scopes.length && input && !Object.hasOwn(input, 'merchant') && !Object.hasOwn(input, 'companyId'), 'DENIED');
   if (input.action === 'scopes')
     return scopes.map(({ id, label, detail, calculate }) => ({ id, label, detail, calculate }));
   const scope = scopes.find((s) => s.id === input.scope);
