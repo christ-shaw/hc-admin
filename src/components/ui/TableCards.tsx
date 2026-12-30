@@ -24,7 +24,7 @@ export function DataTableCard({ children, pagination, toolbar }: { children: Rea
     <section className="glass-card order-table min-w-0 overflow-hidden">
       {toolbar && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">{toolbar}</div>}
       <div className="min-w-0">{children}</div>
-      <footer className="flex flex-wrap items-center justify-center gap-2 border-t border-line px-3 py-2.5">
+      <footer className="pagination-footer flex flex-wrap items-center justify-center gap-2 border-t border-line px-3 py-2.5">
         {pagination}
       </footer>
     </section>

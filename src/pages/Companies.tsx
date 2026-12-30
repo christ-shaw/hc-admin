@@ -291,7 +291,7 @@ export function Companies() {
           >
             下一页
           </Button>
-          <span className="text-sm text-muted">共 {companies.totalRecords} 条</span>
+          <span className="page-total text-sm text-muted">共 {companies.totalRecords} 条</span>
         </>}>
         <Table size="small" data={displayRecords} columns={mayWrite ? columns : columns.filter(c => c.colKey !== 'op')}
           loading={companies.loading} rowKey="_id" tableLayout="fixed" hover stripe />

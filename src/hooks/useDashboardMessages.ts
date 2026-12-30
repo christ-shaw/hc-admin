@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { startVisiblePolling } from '../utils/visiblePolling';
 import { callFunction } from '../lib/cloudbase';
 import { OrderRecord } from '../types';
 
@@ -11,7 +12,7 @@ export interface DashboardMessageSummary {
   unreceived: Category;
 }
 
-export function useDashboardMessages() {
+export function useDashboardMessages(enabled = true) {
   const [summary, setSummary] = useState<DashboardMessageSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,13 +49,12 @@ export function useDashboardMessages() {
 
   useEffect(() => {
     active.current = true;
-    void refresh();
-    const timer = window.setInterval(refresh, 60000);
+    const stop = enabled ? startVisiblePolling(refresh) : undefined;
     return () => {
       active.current = false;
-      window.clearInterval(timer);
+      stop?.();
     };
-  }, [refresh]);
+  }, [refresh, enabled]);
 
   return { summary, loading, error, refresh };
 }

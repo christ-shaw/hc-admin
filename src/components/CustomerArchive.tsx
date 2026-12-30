@@ -35,6 +35,7 @@ export function CustomerArchive({ onChanged }: { onChanged: () => void }) {
   const [displayName, setDisplayName] = useState(''), [reason, setReason] = useState('');
   const [addAlias, setAddAlias] = useState(false), [aliasName, setAliasName] = useState(''), [channel, setChannel] = useState('');
   const [addRecipient, setAddRecipient] = useState(false), [recipient, setRecipient] = useState({ consignee: '', phone: '', address: '', label: '' });
+  const confirmTrigger = useRef<HTMLElement | null>(null);
   const [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [progress, setProgress] = useState<ArchiveProgress | null>(null);
   const [requests, setRequests] = useState<ArchiveRequestSummary[]>([]), [tasks, setTasks] = useState<ArchiveScan[]>([]);
   const [preview, setPreview] = useState<ArchiveScan | null>(null), [scanBusy, setScanBusy] = useState(false), [scanConfirm, setScanConfirm] = useState(false);
@@ -193,7 +194,7 @@ export function CustomerArchive({ onChanged }: { onChanged: () => void }) {
         const next = list.data.find(row => row._id !== quickGroup._id && row.pendingCount > 0);
         if (next) setQuickGroup(next); else { setQuickGroup(null); MessagePlugin.success('没有其它待处理组'); }
       }} />}
-    <Dialog header="候选订单归档" visible={!!group} className="order-form-dialog" width="min(1100px, 94vw)" top="4vh" footer={false} onClose={() => { if (!busy) setGroup(null); }}>
+    <Dialog header="候选订单归档" visible={!!group} closeOnEscKeydown={!confirm && !busy} className="order-form-dialog" width="min(1100px, 94vw)" top="4vh" footer={false} onClose={() => { if (!busy) setGroup(null); }}>
       {group && <div className="max-h-[70vh] overflow-auto space-y-4 pr-2">
         <div className="rounded bg-gray-50 p-3"><strong>{group.observedIdentity.customerName || '未填写名称'}</strong><p>{group.observedIdentity.consignee} · {group.observedIdentity.phone} · {group.observedIdentity.address}</p><p className="text-sm text-gray-500">{matchStates[group.matchStatus]}</p></div>
         <div className="flex gap-3 items-center"><label>订单状态 <select aria-label="归档订单状态" className="border rounded p-1" disabled={busy} value={memberFilter} onChange={e => { setMemberFilter(e.target.value); setMemberPage(1); }}><option value="pending">待处理</option><option value="all">全部</option></select></label><span>已选 {selected.size} 条（最多 100 条）</span>{canWrite && <><Button size="small" disabled={busy || memberLoading} onClick={() => members.filter(row => row.status === 'pending').forEach(row => toggle(row, true))}>选择本页待处理订单</Button><Button size="small" disabled={busy} variant="text" onClick={() => setSelected(new Map())}>清空选择</Button></>}</div>
@@ -214,12 +215,17 @@ export function CustomerArchive({ onChanged }: { onChanged: () => void }) {
           </div>}
           {['ignore', 'reject'].includes(mode) && <label className="block">处理原因<Textarea aria-label="归档处理原因" value={reason} maxlength={1000} onChange={value => setReason(String(value))} /></label>}
           <p className="text-sm text-gray-500">只处理明确勾选的订单，原订单中的名称和收货信息保持原样。</p>
-          <Button theme="primary" disabled={!selected.size || memberLoading} loading={busy} onClick={() => { const message = validate(); if (message) MessagePlugin.warning(message); else setConfirm(true); }}>核对并确认处理 {selected.size} 条</Button>
+          <Button theme="primary" disabled={!selected.size || memberLoading} loading={busy} onClick={event => {
+            const message = validate();
+            if (message) return MessagePlugin.warning(message);
+            confirmTrigger.current = event.currentTarget as HTMLElement;
+            setConfirm(true);
+          }}>核对并确认处理 {selected.size} 条</Button>
         </fieldset>}
         {progress && <div className="rounded bg-blue-50 p-3 text-sm" role="status"><p>已处理 {progress.next} / {progress.total} 条</p>{progress.results.filter(row => row.status === 'conflict').map(row => <p key={row.memberId} className="text-red-600">订单 {row.orderId}：{customerArchiveConflict(row.code)}</p>)}</div>}
       </div>}
     </Dialog>
-    <Dialog header="确认归档处理" visible={confirm} onClose={() => setConfirm(false)} onConfirm={() => perform()} confirmBtn="确认处理"><p>将对已勾选的 {selected.size} 条订单执行“{modes[mode]}”。</p>{['link', 'create', 'reject'].includes(mode) && <p>客户：{mode === 'create' ? displayName : target?.displayName}</p>}{['ignore', 'reject'].includes(mode) && <p>原因：{reason}</p>}<p>确认后逐单处理；发生冲突的订单会跳过并显示原因。</p></Dialog>
+    <Dialog header="确认归档处理" visible={confirm} onClosed={() => requestAnimationFrame(() => confirmTrigger.current?.focus({ preventScroll: true }))} onClose={() => setConfirm(false)} onConfirm={() => perform()} confirmBtn="确认处理"><p>将对已勾选的 {selected.size} 条订单执行“{modes[mode]}”。</p>{['link', 'create', 'reject'].includes(mode) && <p>客户：{mode === 'create' ? displayName : target?.displayName}</p>}{['ignore', 'reject'].includes(mode) && <p>原因：{reason}</p>}<p>确认后逐单处理；发生冲突的订单会跳过并显示原因。</p></Dialog>
     <Dialog header="生成历史订单待归档候选" visible={scanConfirm} onClose={() => setScanConfirm(false)} onConfirm={() => scan(false)} confirmBtn="开始扫描"><p>从头检查历史订单，本次最多检查 {ARCHIVE_SCAN_CLICK_LIMIT} 条，筛选待归档的租赁订单。仅生成或更新候选，不修改订单归属；可在扫描记录中继续扫描后续订单。</p></Dialog>
   </div>;
 }

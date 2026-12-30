@@ -1,5 +1,6 @@
+import { formatCents as money } from '../utils/format';
 import { useState } from 'react';
-import { displayTime, money, paymentChannel, request, type Overlap, type Report } from '../lib/zanchen';
+import { displayTime, paymentChannel, request, type Overlap, type Report } from '../lib/zanchen';
 
 const labels = { pending:'待核对', refunded:'线上已全退', duplicate:'已排除线下收款', independent:'独立收款' };
 const actions = { duplicate:'确认重复', independent:'确认独立收款', reset:'撤销确认' };

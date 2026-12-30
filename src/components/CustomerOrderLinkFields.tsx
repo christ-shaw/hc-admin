@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Button, Dialog, Input, MessagePlugin, Select } from 'tdesign-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Input, MessagePlugin, Select } from 'tdesign-react';
 import type { CustomerOrderSelection, CustomerSelectionItem } from '../types';
 import { useCustomers } from '../hooks/useCustomers';
 import { usePermission } from '../contexts/PermissionContext';
@@ -26,7 +26,15 @@ function PageButtons({ page, total, disabled, onChange }: {
   </div>;
 }
 
-export function CustomerOrderLinkFields({ value, salesChannel, onChange, readOnly = false }: {
+export type CustomerWriteMode = 'create' | 'alias' | 'recipient' | null;
+
+export function CustomerOrderLinkFields({
+  value, salesChannel, onChange, readOnly = false, writeMode, setWriteMode, writing, setWriting,
+}: {
+  writeMode: CustomerWriteMode;
+  setWriteMode: (mode: CustomerWriteMode) => void;
+  writing: boolean;
+  setWriting: (busy: boolean) => void;
   readOnly?: boolean;
   value: CustomerOrderLinkValue;
   salesChannel: string;
@@ -47,9 +55,19 @@ export function CustomerOrderLinkFields({ value, salesChannel, onChange, readOnl
   const [aliasPage, setAliasPage] = useState(1);
   const [recipientPage, setRecipientPage] = useState(1);
   const [retry, setRetry] = useState(0);
-  const [writeMode, setWriteMode] = useState<'create' | 'alias' | 'recipient' | null>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const previousMode = useRef<CustomerWriteMode>(null);
+  useEffect(() => {
+    if (writeMode) {
+      const panel = editor.current;
+      (panel?.querySelector('input') ?? panel)?.focus();
+    } else if (previousMode.current) {
+      actions.current?.querySelector<HTMLButtonElement>(`[data-action="${previousMode.current}"]`)?.focus();
+    }
+    previousMode.current = writeMode;
+  }, [writeMode]);
   const [writeName, setWriteName] = useState('');
-  const [writing, setWriting] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -144,6 +162,21 @@ export function CustomerOrderLinkFields({ value, salesChannel, onChange, readOnl
     <div className="mt-1 text-xs text-gray-500">普通编辑保留当前客户归属及关联时间。修改本次收件信息只影响订单快照。</div>
   </div>;
 
+  if (writeMode) return (
+    <div ref={editor} tabIndex={-1} className="space-y-3">
+      <p className="text-sm text-gray-500">此次确认会单独保存客户资料；取消录单也会保留已保存的资料。</p>
+      {writeMode !== 'create' && <p>所属客户：{detail?.displayName || value.customerName}</p>}
+      {writeMode === 'recipient' ? <div className="space-y-2 break-words">
+        <p>收件人：{value.consignee}</p><p>电话：{value.consigneePhone}</p><p>地址：{value.consigneeAddress}</p>
+      </div> : <Input aria-label={writeMode === 'create' ? '客户主名称' : '客户别名'} value={writeName} disabled={writing} onChange={text => setWriteName(String(text))} />}
+      {writeMode === 'alias' && <p className="text-sm">渠道：{salesChannel || '未指定'}</p>}
+      <div className="flex justify-end gap-2">
+        <Button variant="outline" disabled={writing} onClick={() => setWriteMode(null)}>取消</Button>
+        <Button theme="primary" loading={writing} onClick={saveArchive}>确认保存客户资料</Button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="col-span-2 rounded-lg border border-blue-100 bg-blue-50/40 p-3">
       <div className="mb-2 flex items-center justify-between">
@@ -190,25 +223,13 @@ export function CustomerOrderLinkFields({ value, salesChannel, onChange, readOnl
           <PageButtons page={recipientPage} total={detail?.recipientTotal || 0} disabled={detailLoading} onChange={setRecipientPage} />
         </div>
       </div>
-      {can('customers:write') && <div className="mt-3 flex flex-wrap gap-2">
-        <Button size="small" variant="outline" onClick={() => { setWriteName(value.customerName); setWriteMode('create'); }}>快捷新建客户</Button>
-        <Button size="small" variant="outline" disabled={!detail || detailLoading} onClick={() => { setWriteName(value.customerName); setWriteMode('alias'); }}>将名称保存为别名</Button>
-        <Button size="small" variant="outline" disabled={!detail || detailLoading || !value.consignee || !value.consigneePhone || !value.consigneeAddress}
+      {can('customers:write') && <div ref={actions} className="mt-3 flex flex-wrap gap-2">
+        <Button data-action="create" size="small" variant="outline" onClick={() => { setWriteName(value.customerName); setWriteMode('create'); }}>快捷新建客户</Button>
+        <Button data-action="alias" size="small" variant="outline" disabled={!detail || detailLoading} onClick={() => { setWriteName(value.customerName); setWriteMode('alias'); }}>将名称保存为别名</Button>
+        <Button data-action="recipient" size="small" variant="outline" disabled={!detail || detailLoading || !value.consignee || !value.consigneePhone || !value.consigneeAddress}
           onClick={() => setWriteMode('recipient')}>将收件信息保存为档案</Button>
       </div>}
       <div className="mt-2 text-xs text-gray-500">本次临时修改收件信息不会更新客户档案。填写收件信息后，可返回此步骤单独保存档案。</div>
-      <Dialog visible={!!writeMode} zIndex={3100} header={writeMode === 'create' ? '快捷新建客户' : writeMode === 'alias' ? '保存客户别名' : '保存收货档案'}
-        onClose={() => { if (!writing) setWriteMode(null); }} onConfirm={saveArchive}
-        confirmBtn={{ content: '确认保存客户资料', loading: writing }} cancelBtn={{ content: '取消', disabled: writing }}>
-        <div className="space-y-3">
-          <p className="text-sm text-gray-500">此次确认会单独保存客户资料；取消录单也会保留已保存的资料。</p>
-          {writeMode !== 'create' && <p>所属客户：{detail?.displayName || value.customerName}</p>}
-          {writeMode === 'recipient' ? <div className="space-y-2 break-words">
-            <p>收件人：{value.consignee}</p><p>电话：{value.consigneePhone}</p><p>地址：{value.consigneeAddress}</p>
-          </div> : <Input aria-label={writeMode === 'create' ? '客户主名称' : '客户别名'} value={writeName} disabled={writing} onChange={text => setWriteName(String(text))} />}
-          {writeMode === 'alias' && <p className="text-sm">渠道：{salesChannel || '未指定'}</p>}
-        </div>
-      </Dialog>
     </div>
   );
 }

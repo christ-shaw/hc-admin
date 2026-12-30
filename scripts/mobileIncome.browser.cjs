@@ -192,7 +192,7 @@ test('收入看板使用管理权限和只读接口，按北京账日汇总并�
   assert.doesNotMatch(await rows.nth(1).innerText(), /0\.00/);
   assert.match(await rows.nth(2).innerText(), /暂计.*待核/s);
   assert.match(await rows.nth(4).innerText(), /0\.00.*已确认/s);
-  assert.match(await rows.nth(5).innerText(), /-350.00/);
+  assert.match(await rows.nth(5).innerText(), /-¥350\.00/);
   await p.locator('.recharts-bar-rectangle').first().waitFor();
   assert.equal(await p.locator('.mi-zero').count(), 2);
   await snap('daily');
@@ -203,7 +203,7 @@ test('收入看板使用管理权限和只读接口，按北京账日汇总并�
   await waitRows(3);
   await button('昨日').click();
   await waitRows(1);
-  assert.equal(await p.locator('.mi-card strong').first().innerText(), '10,983.67');
+  assert.equal(await p.locator('.mi-card strong').first().innerText(), '¥10,983.67');
   assert.equal(await p.locator('.mi-alert').count(), 0);
   assert.match(await p.locator('.mi-comparison').innerText(), /7,953.67.*3,030.00/s);
   await button('近30天').click();

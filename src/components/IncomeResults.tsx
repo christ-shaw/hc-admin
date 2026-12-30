@@ -1,3 +1,4 @@
+import { formatCents as money } from '../utils/format';
 import { useState } from 'react';
 import { AlertCircle, ChevronDown, CircleDollarSign, Landmark, ReceiptText, Wallet } from 'lucide-react';
 import {
@@ -19,8 +20,6 @@ const platforms = [
   { key: 'rrzu', label: '人人租', color: '#0d9986' },
 ] as const;
 const labels = { complete: '已确认', partial: '不完整', missing: '缺报', review: '待核' };
-const decimal = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const money = (n: number | null) => (n == null ? '—' : decimal.format(n / 100));
 const income = (m: IncomeMetrics) => (m.state === 'complete' ? m.actualRentCents : m.knownNetCents);
 // The HC reader can return zero candidates even if neither platform has reported.
 const offline = (m: IncomeMetrics) => (m.knownNetCents == null ? null : m.offlineRentCents);
@@ -113,7 +112,7 @@ function Coverage({ report }: { report: IncomeReport }) {
       </summary>
       {m.overlapCount > 0 && (
         <p className="mb-2">
-          疑似线上线下重复 {m.overlapCount} 笔，共 {money(m.overlapCents)} 元，仍包含在暂计收入中。
+          疑似线上线下重复 {m.overlapCount} 笔，共 {money(m.overlapCents)}，仍包含在暂计收入中。
         </p>
       )}
       <div className="max-h-56 overflow-auto">

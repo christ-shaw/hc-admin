@@ -4,6 +4,20 @@ import type { CalendarDay } from '../lib/paijitangWallet';
 const weekdays = ['日','一','二','三','四','五','六'];
 const money = new Intl.NumberFormat('zh-CN', {minimumFractionDigits:2, maximumFractionDigits:2});
 
+function describeDay(date:string, record?:CalendarDay) {
+  const balance=record?.close!==undefined ? record.close/100 : record?.balance ? Number(record.balance.amounts.总资金) : null;
+  const net=record?.net;
+  const direction=net===undefined ? record?.direction : Math.sign(net);
+  const tone=direction===undefined ? 'unknown' : direction>0 ? 'positive' : direction<0 ? 'negative' : 'neutral';
+  const label=record?.close!==undefined ? '日终推算' : '采集余额';
+  const balanceText=balance===null ? '—' : money.format(balance);
+  const change=net===undefined ? (direction===1?'增加':direction===-1?'减少':direction===0?'持平':null)
+    : net===0 ? '持平' : (net>0?'+':'')+money.format(net/100);
+  const accessible=[date,balance===null?'无余额记录':label+' '+balanceText+' 元',
+    change===null ? (record?'变动待核实':'') : net ? '净变动 '+change+' 元' : change].filter(Boolean).join(' · ');
+  return {balanceText, change, tone, accessible, filled:balance!==null || change!==null};
+}
+
 export function WalletCalendar({month, today, selected, entries, changeMonth, select}: {
   month:string; today:string; selected:string; entries:CalendarDay[];
   changeMonth:(month:string)=>void; select:(day:string)=>void;
@@ -29,26 +43,21 @@ export function WalletCalendar({month, today, selected, entries, changeMonth, se
       {Array.from({length:count},(_,i)=>{
         const n=i+1, date=month+'-'+String(n).padStart(2,'0');
         const record=records.get(date);
-        const balance=record?.close!==undefined ? record.close/100 : record?.balance ? Number(record.balance.amounts.总资金) : null;
-        const net=record?.net;
-        const direction=net===undefined ? record?.direction : Math.sign(net);
-        const tone=direction===undefined ? 'unknown' : direction>0 ? 'positive' : direction<0 ? 'negative' : 'neutral';
         const future=date>today;
-        const label=record?.close!==undefined ? '日终推算' : '采集余额';
-        const balanceText=balance===null ? '—' : money.format(balance);
-        const change=net===undefined ? (direction===1?'增加':direction===-1?'减少':direction===0?'持平':null)
-          : net===0 ? '持平' : (net>0?'+':'')+money.format(net/100);
-        const accessible=[date,balance===null?'无余额记录':label+' '+balanceText+' 元',
-          change===null ? (record?'变动待核实':'') : net ? '净变动 '+change+' 元' : change].filter(Boolean).join(' · ');
+        const {balanceText,change,tone,accessible,filled}=describeDay(date,record);
         return <button type="button" key={date} aria-pressed={selected===date} disabled={future}
-          aria-label={accessible} title={accessible} data-tone={tone} data-filled={balance!==null || change!==null}
+          aria-label={accessible} title={accessible} data-tone={tone} data-filled={filled}
           onClick={()=>select(date)} className="wallet-day">
           <span>{date===today?'今':n}</span>
           {!future && <small>{balanceText}</small>}
-          {!future && (change!==null || balance!==null) && <em>{change ?? '变动待核实'}</em>}
+          {!future && filled && <>
+            <em className="wallet-delta">{change ?? '变动待核实'}</em>
+            <em className="wallet-mark" aria-hidden>{tone==='positive'?'↑':tone==='negative'?'↓':tone==='neutral'?'·':'?'}</em>
+          </>}
         </button>;
       })}
     </div>
-    <footer><span>账户余额（元）<span className="wallet-legend"><i>红 ↑ 增加</i><i>绿 ↓ 减少</i><i>灰 · 持平</i></span></span><button onClick={()=>select(today)}>回到今天</button></footer>
+    {records.has(selected) && <p className="wallet-selected">{describeDay(selected,records.get(selected)).accessible}</p>}
+    <footer><span>账户余额（元）<span className="wallet-legend"><i data-tone="positive">↑ 增加</i><i data-tone="negative">↓ 减少</i><i>· 持平</i></span></span><button onClick={()=>select(today)}>回到今天</button></footer>
   </section>;
 }

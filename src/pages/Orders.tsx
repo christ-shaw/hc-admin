@@ -13,7 +13,7 @@ import { groupedColumns, useOrderView, OrderSplit } from '../components/orders/O
 import { getImportOutcome, type ImportOutcome } from '../utils/orderImportResult';
 import { useOrders } from '../hooks/useOrders';
 import { usePhoneModels } from '../hooks/usePhoneModels';
-import { formatCNY, formatDate, getTotalQuantity } from '../utils/format';
+import { formatCents, formatCNY, formatDate, getTotalQuantity } from '../utils/format';
 import { parseOrderExcel, exportOrderExcel } from '../utils/orderExcel';
 import { amountInCents, sumCents, getOrderPricing, displayOrderAmount, getOrderProducts, getOrderTotalAmount, getOrderTotalQuantity, getOrderPaymentSplits, hasUnreceivedPayment } from '../utils/orderProducts';
 import { getBrandLabel, getProductLabel } from '../data/dict';
@@ -556,7 +556,7 @@ function formatPaymentSplits(source: Pick<OrderRecord, 'paymentAccount' | 'amoun
   const splits = normalizePaymentSplits(source as ProductItem);
   if (splits.length === 0) return source.paymentAccount || '-';
   if (splits.length === 1) return splits[0].account || source.paymentAccount || '-';
-  return splits.map(split => `${split.account || '-'} ¥${split.amount || 0}`).join('；');
+  return splits.map(split => `${split.account || '-'} ${formatCNY(split.amount || 0)}`).join('；');
 }
 
 /** 保存时剥离货品级收款字段（收款在订单级） */
@@ -2509,7 +2509,7 @@ export function Orders() {
             onClick={handleNextPage}>
             下一页
           </Button>
-          {orders.loaded && <span className="text-sm tabular-nums text-muted">共 {orders.totalRecords} 条</span>}
+          {orders.loaded && <span className="page-total text-sm tabular-nums text-muted">共 {orders.totalRecords} 条</span>}
         </>}>
         <Table
           data={displayRecords}
@@ -2681,7 +2681,7 @@ export function Orders() {
                   ? '-'
                   : splits.length === 1
                     ? (splits[0].account || '-')
-                    : splits.map(split => `${split.account || '-'} ¥${split.amount || 0}`).join('；');
+                    : splits.map(split => `${split.account || '-'} ${formatCNY(split.amount || 0)}`).join('；');
                 return <DetailRow label="收款账户" value={text} />;
               })()}
             </section>
@@ -2733,7 +2733,7 @@ export function Orders() {
                       <DetailRow label="转租赁2货品名称" value={getProductLabel(t.productName)} />
                       <DetailRow label="转租赁2规格" value={t.specification} />
                       <DetailRow label="已交租期" value={t.paidPeriod || '-'} />
-                      <DetailRow label="已交租金" value={t.paidRent ? `¥${t.paidRent}` : '-'} />
+                      <DetailRow label="已交租金" value={t.paidRent ? formatCNY(t.paidRent) : '—'} />
                     </div>
                   ));
                 }
@@ -3497,9 +3497,9 @@ export function Orders() {
 function PricingSummary({ grossCents, discountCents, dueCents }: ReturnType<typeof getOrderPricing>) {
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-      <span>货品合计 ¥{(grossCents / 100).toFixed(2)}</span>
-      <span>优惠合计 −¥{(discountCents / 100).toFixed(2)}</span>
-      <strong className={dueCents > 0 ? 'text-ink' : 'text-red-500'}>应收金额 ¥{(dueCents / 100).toFixed(2)}</strong>
+      <span>货品合计 {formatCents(grossCents)}</span>
+      <span>优惠合计 {formatCents(-discountCents)}</span>
+      <strong className={dueCents > 0 ? 'text-ink' : 'text-red-500'}>应收金额 {formatCents(dueCents)}</strong>
     </div>
   );
 }
@@ -3509,7 +3509,7 @@ function DiscountDetails({ order }: { order: OrderRecord | OrderFormData }) {
   return (
     <div className="my-2 space-y-1 rounded bg-gray-50 p-2 text-xs">
       <h4 className="font-medium">订单优惠</h4>
-      {order.discounts.map((d, i) => <div key={i} className="break-words">−¥{d.amount.toFixed(2)} {d.remark}</div>)}
+      {order.discounts.map((d, i) => <div key={i} className="break-words">{formatCNY(-d.amount)} {d.remark}</div>)}
       <PricingSummary {...getOrderPricing(order)} />
     </div>
   );
@@ -3816,7 +3816,7 @@ function AddOrderWizard({
       ['货品数量', hasProducts ? String(getOrderTotalQuantity(form)) : '—'],
       ['订单金额', hasProducts && shouldShowOrderPaymentSection(form) ? displayOrderAmount(form) : '—'],
       ['收款', shouldShowOrderPaymentSection(form) ? splits.map((split, i) =>
-        <div key={i}>{split.account || '待选择'} ¥{split.amount.toFixed(2)}</div>) : '—'],
+        <div key={i}>{split.account || '待选择'} {formatCNY(split.amount)}</div>) : '—'],
       ['收件人', isCustomerPickup ? '客户自提' : needsOutboundForStep ? [form.consignee, form.consigneePhone, form.consigneeAddress].filter(Boolean).join(' · ') : '—'],
       ['出库选项', outboundLabel],
       ['自动出库单', !needsOutboundForStep || !autoOutbound ? '—' : autoOutbound.enabled == null ? '待确认' : autoOutbound.enabled ? '自动生成' : '暂不生成'],
@@ -4072,7 +4072,7 @@ function AddOrderWizard({
                     <Button size="small" variant="text" theme="danger" icon={<Minus size={14} />} title="删除这笔收款" aria-label="删除这笔收款" disabled={splits.length <= 1} onClick={() => removeOrderPaymentSplit(splitIndex)} />
                     {splitIndex === splits.length - 1 && (
                       <div className={`col-span-3 text-xs ${diffCents === 0 ? 'text-muted' : 'text-red-500'}`}>
-                        收款合计 ¥{(splitCents / 100).toFixed(2)}，应收金额 ¥{(dueCents / 100).toFixed(2)}{diffCents !== 0 ? `，差额 ¥${(diffCents / 100).toFixed(2)}` : ''}
+                        收款合计 {formatCents(splitCents)}，应收金额 {formatCents(dueCents)}{diffCents !== 0 ? `，差额 ${formatCents(diffCents)}` : ''}
                       </div>
                     )}
                   </div>
@@ -4401,7 +4401,7 @@ function AddOrderWizard({
                 return (
                   <div key={i} className="text-xs text-gray-600 ml-2 border-l-2 border-blue-200 pl-2 mb-1">
                     货品{i + 1}：{p.brand ? getBrandLabel(p.brand) : '-'} / {p.productName ? getProductLabel(p.productName) : '-'} / {p.specification || '-'}，
-                    数量 {p.quantity || 0}{shouldShowPaymentFields ? `，单价 ¥${p.unitPrice || 0}，金额 ¥${p.amount || 0}` : ''}
+                    数量 {p.quantity || 0}{shouldShowPaymentFields ? `，单价 ${formatCNY(p.unitPrice || 0)}，金额 ${formatCNY(p.amount || 0)}` : ''}
                   </div>
                 );
               })}
@@ -4420,7 +4420,7 @@ function AddOrderWizard({
                   <div key={i} className="text-xs text-gray-600 ml-2 border-l-2 border-blue-200 pl-2 mb-1">
                     {transferItems.length > 1 && <span className="text-blue-500 font-medium">第{i + 1}组：</span>}
                     {t.brand ? getBrandLabel(t.brand) : '-'} / {t.productName ? getProductLabel(t.productName) : '-'} / {t.specification || '-'}，
-                    已交租期 {t.paidPeriod || '-'}，已交租金 {t.paidRent ? `¥${t.paidRent}` : '-'}
+                    已交租期 {t.paidPeriod || '-'}，已交租金 {t.paidRent ? formatCNY(t.paidRent) : '—'}
                   </div>
                 ))}
               </PreviewSection>

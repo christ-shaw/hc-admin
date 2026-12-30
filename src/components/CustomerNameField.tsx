@@ -4,7 +4,7 @@ import { ChevronDown, Check, Search, X } from 'lucide-react';
 import { useCustomers } from '../hooks/useCustomers';
 import { usePermission } from '../contexts/PermissionContext';
 import type { CustomerOrderSelection, CustomerSuggestion } from '../types';
-import { CustomerOrderLinkFields, type CustomerOrderLinkValue } from './CustomerOrderLinkFields';
+import { CustomerOrderLinkFields, type CustomerOrderLinkValue, type CustomerWriteMode } from './CustomerOrderLinkFields';
 
 type Alias = CustomerOrderSelection['aliases'][number];
 type Recipient = CustomerOrderSelection['recipients'][number];
@@ -25,6 +25,9 @@ export function CustomerNameField({ value, salesChannel, onChange, onEditingChan
   const [error, setError] = useState('');
   const [results, setResults] = useState<CustomerSuggestion[]>([]);
   const [linked, setLinked] = useState<{ id: string; name: string } | null>(null);
+  const [writeMode, setWriteMode] = useState<CustomerWriteMode>(null);
+  const [writing, setWriting] = useState(false);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
   const [more, setMore] = useState(false);
   const [addressTarget, setAddressTarget] = useState<CustomerSuggestion | null>(null);
   const [addressPage, setAddressPage] = useState(1);
@@ -111,7 +114,11 @@ export function CustomerNameField({ value, salesChannel, onChange, onEditingChan
   return <div ref={root} className="relative" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setOpen(false); onEditingChange?.(false); }
   }} onKeyDown={event => {
-    if (event.key === 'Escape') { input.current?.focus(); setOpen(false); }
+    if (event.key === 'Escape' && show) {
+      event.stopPropagation();
+      input.current?.focus();
+      setOpen(false);
+    }
     if (event.key === 'ArrowDown' && event.target === input.current && show) {
       const first = root.current?.querySelector<HTMLButtonElement>('[data-customer-option]');
       if (first) { event.preventDefault(); first.focus(); }
@@ -134,7 +141,7 @@ export function CustomerNameField({ value, salesChannel, onChange, onEditingChan
         {canSelect && <button type="button" className="ml-1 text-blue-600 hover:underline" onClick={() => {
           onChange({ customerSelectionMode: 'none', customerId: '', customerAliasId: '', recipientProfileId: '' }); setOpen(false); onEditingChange?.(false);
         }}>取消关联</button>}</> : <span>可直接填写，选择推荐后关联客户</span>}
-      {canSelect && <button type="button" className="ml-auto inline-flex items-center text-gray-500 hover:text-blue-600" onClick={() => { setOpen(false); setMore(true); onEditingChange?.(false); }}>更多操作<ChevronDown size={12} /></button>}
+      {canSelect && <button type="button" ref={moreTrigger} className="ml-auto inline-flex items-center text-gray-500 hover:text-blue-600" onClick={() => { setOpen(false); setMore(true); onEditingChange?.(false); }}>更多操作<ChevronDown size={12} /></button>}
     </div>
     {show && <div id={`${id}-suggestions`} role="region" aria-label="客户推荐" className="mt-2 w-full min-w-0 rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
       <div className="flex justify-between items-center px-3 py-2 bg-gray-50 text-xs text-gray-500"><span>推荐客户 · 最多 3 位</span><button type="button" aria-label="关闭推荐" onClick={() => { setOpen(false); onEditingChange?.(false); }}><X size={14} /></button></div>
@@ -155,8 +162,18 @@ export function CustomerNameField({ value, salesChannel, onChange, onEditingChan
       <button type="button" className="w-full border-t border-gray-100 py-2 text-xs text-gray-500 hover:bg-gray-50" onClick={() => { setOpen(false); onEditingChange?.(false); }}>继续使用输入名称</button>
     </div>}
     {/* 订单 Dialog 的默认层级为 2500，客户子弹窗需要显示在其上方。 */}
-    <Dialog visible={more} zIndex={3000} header="更多客户操作" footer={false} onClose={() => { setMore(false); cache.current.clear(); }} width={760}>
-      {more && <CustomerOrderLinkFields value={value} salesChannel={salesChannel} onChange={patch => { setLinked(null); onChange(patch); }} />}
+    <Dialog visible={more} zIndex={3000} width={760} footer={false} closeOnOverlayClick={!writeMode}
+      header={writeMode === 'create' ? '快捷新建客户' : writeMode === 'alias' ? '保存客户别名' : writeMode === 'recipient' ? '保存收货档案' : '更多客户操作'}
+      onClose={() => {
+        if (writing) return;
+        if (writeMode) return setWriteMode(null);
+        setMore(false);
+        cache.current.clear();
+      }}
+      onClosed={() => requestAnimationFrame(() => moreTrigger.current?.focus({ preventScroll: true }))}>
+      {more && <CustomerOrderLinkFields value={value} salesChannel={salesChannel}
+        writeMode={writeMode} setWriteMode={setWriteMode} writing={writing} setWriting={setWriting}
+        onChange={patch => { setLinked(null); onChange(patch); }} />}
     </Dialog>
     <Dialog visible={!!addressTarget && !pendingAddress} zIndex={3000} header={`${addressTarget?.displayName || ''}的客户资料`} footer={false} onClose={() => setAddressTarget(null)} width={560}>
       {addressLoading ? <p>正在加载客户资料…</p> : addressError ? <p role="alert">{addressError}</p> : <div className="space-y-3">

@@ -13,8 +13,8 @@ let browser;
 before(async () => { browser = await chromium.launch({channel:'msedge'}); });
 after(async () => { await browser?.close(); });
 
-async function screen(t, path, respond, search = '') {
-  const page = await browser.newPage({viewport:{width:1366,height:768},locale:'zh-CN'});
+async function screen(t, path, respond, search = '', viewport = {width:1366,height:768}) {
+  const page = await browser.newPage({viewport,locale:'zh-CN'});
   const errors = [];
   page.on('pageerror',err => errors.push(err.message));
   page.setDefaultTimeout(6000);

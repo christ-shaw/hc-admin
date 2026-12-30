@@ -1,7 +1,8 @@
+import { formatCents as money } from '../utils/format';
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
-import { columns, displayTime, hcReasons, money, pageSize, paymentChannel, readDetails, type Detail,
+import { columns, displayTime, hcReasons, pageSize, paymentChannel, readDetails, type Detail,
   type DetailFilter, type Report, type Selection, type Source } from '../lib/zanchen';
 
 const tabs = {trade:'交易流水',bill:'技术服务费',hc:'线下订单'} as const;

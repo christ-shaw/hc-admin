@@ -1,7 +1,8 @@
+import { formatCents as money } from '../utils/format';
 import { useEffect, useState } from 'react';
 import { CalendarDays, RefreshCw } from 'lucide-react';
 import { callFunction } from '../lib/cloudbase';
-import { beijingRange, money } from '../lib/zanchen';
+import { beijingRange } from '../lib/zanchen';
 
 type Scope = { id: string; label: string; detail: boolean; calculate: boolean };
 type Day = {
@@ -83,7 +84,8 @@ const reasons: Record<string, string> = {
 const reason = (s: string) => reasons[s] || s;
 const control = 'h-9 rounded-md border border-gray-300 bg-white px-3 text-sm';
 const link = 'text-primary hover:underline disabled:opacity-50';
-const cell = 'whitespace-nowrap px-3 py-3 text-right tabular-nums';
+const cell = 'whitespace-nowrap px-3 py-3 text-left';
+const numeric = 'whitespace-nowrap px-3 py-3 text-right tabular-nums';
 const amount = (n: number | null) => (n == null ? '—' : money(n));
 async function request<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
   const r = await callFunction<{ success: boolean; data: T; errMsg?: string }>('rrzuFinance', {
@@ -275,7 +277,7 @@ function Report({ scope }: { scope: Scope }) {
                 <div className="text-muted">
                   {query.start} 至 {query.end} · 含券净入账
                 </div>
-                <strong className="text-2xl tabular-nums text-primary">
+                <strong className={'text-2xl tabular-nums ' + (total.net < 0 ? 'text-danger' : 'text-primary')}>
                   {total.covered ? amount(total.net) : '—'}
                 </strong>
               </div>
@@ -290,24 +292,24 @@ function Report({ scope }: { scope: Scope }) {
                 <thead className="bg-canvas text-muted">
                   <tr>
                     <th className={cell}>期间</th>
-                    <th className={cell}>已发布天数</th>
+                    <th className={numeric}>已发布天数</th>
                     {Object.values(cols).map((c) => (
-                      <th key={c} className={cell}>
+                      <th key={c} className={numeric}>
                         {c}
                       </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
-                  {[...result.rows, total].map((r) => (
+                  {(query.grain === 'range' ? [total] : [...result.rows, total]).map((r) => (
                     <tr
                       key={r.period}
                       className={'border-t ' + (r === total ? 'bg-canvas font-semibold' : '')}
                     >
                       <td className={cell}>{r.period}</td>
-                      <td className={cell}>{r.covered}</td>
+                      <td className={numeric}>{r.covered}</td>
                       {(Object.keys(cols) as (keyof typeof cols)[]).map((k) => (
-                        <td key={k} className={cell + (k === 'net' ? ' font-semibold text-primary' : '')}>
+                        <td key={k} className={numeric + (k === 'net' ? (r.net < 0 ? ' font-semibold text-danger' : ' font-semibold text-primary') : '')}>
                           {r.covered ? amount(r[k]) : '—'}
                         </td>
                       ))}
@@ -327,7 +329,7 @@ function Report({ scope }: { scope: Scope }) {
           <section className="glass-card overflow-hidden">
             <div className="flex justify-between gap-3 p-4">
               <h2 className="font-semibold">账日核对</h2>
-              <label className="inline-flex items-center gap-2">
+              <label className="rrzu-exceptions inline-flex items-center gap-2">
                 <input
                   type="checkbox"
                   checked={exceptions}
@@ -347,7 +349,7 @@ function Report({ scope }: { scope: Scope }) {
                       '规则版本',
                       '操作',
                     ].map((c) => (
-                      <th key={c} className={cell}>
+                      <th key={c} className={c === '已发布净额' ? numeric : cell}>
                         {c}
                       </th>
                     ))}
@@ -363,7 +365,7 @@ function Report({ scope }: { scope: Scope }) {
                           {status[d.status]} {d.reason && reason(d.reason)}
                           {d.version && d.status !== 'published' ? ' · 保留原版' : ''}
                         </td>
-                        <td className={cell}><span className="text-muted sm:hidden">已发布净额　</span>{amount(d.net)}</td>
+                        <td className={numeric + (d.net != null && d.net < 0 ? ' text-danger' : '')}><span className="text-muted sm:hidden">已发布净额　</span>{amount(d.net)}</td>
                         <td className={cell}><span className="text-muted sm:hidden">规则版本　</span>{d.rule || '—'}</td>
                         <td className={cell + ' space-x-3'}>
                           {scope.detail &&
@@ -437,6 +439,7 @@ function Detail({
     };
   }, [scope, day, version, source, page]);
   const ledger = source === 'ledger';
+  const isAmount = (i: number) => ledger ? i === 6 : i >= 3 && i <= 6;
   const columns = ledger
     ? ['生成时间', '收支 ID', '订单号', '期次', '账户', '交易说明', '收支金额', '关联账单 ID', '核对提示']
     : ['账单 ID', '订单号', '期次', '账单金额', '用户实付', '原结算', '累计退款', '支付状态', '退款状态'];
@@ -481,8 +484,8 @@ function Detail({
             <table className="w-full">
               <thead className="bg-canvas">
                 <tr>
-                  {columns.map((c) => (
-                    <th className={cell} key={c}>
+                  {columns.map((c, i) => (
+                    <th className={isAmount(i) ? numeric : cell} key={c}>
                       {c}
                     </th>
                   ))}
@@ -515,7 +518,7 @@ function Detail({
                           r.refundStatus,
                         ]
                     ).map((v, i) => (
-                      <td key={i} className={cell}>
+                      <td key={i} className={isAmount(i) ? numeric : cell}>
                         {v || '—'}
                       </td>
                     ))}

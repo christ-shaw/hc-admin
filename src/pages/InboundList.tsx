@@ -350,7 +350,7 @@ export function InboundList() {
             >
               下一页
             </Button>
-            <span className="text-sm tabular-nums text-muted">{paginationTotalText}</span>
+            <span className="page-total text-sm tabular-nums text-muted">{paginationTotalText}</span>
           </>
         }
       >
@@ -379,6 +379,7 @@ export function InboundList() {
 
       {/* 详情抽屉 */}
       <RecordDetail
+        deleteConfirmVisible={deleteConfirmVisible}
         visible={detailVisible}
         record={currentRecord}
         type="inbound"

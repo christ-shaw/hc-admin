@@ -1,3 +1,4 @@
+import { formatCents as amount } from '../utils/format';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
@@ -6,8 +7,6 @@ import {
 } from '../lib/paijitangWallet';
 
 const inputStyle = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm';
-const money = new Intl.NumberFormat('zh-CN', {style:'currency', currency:'CNY'});
-const amount = (value:number) => Number.isFinite(value) ? money.format(value / 100) : '—';
 const columns = ['入账日期', '付款/退款时间', '下单时间', '交易类型', '订单号', '商品名称', '物品编号', 'IMEI', '物品金额', '交易服务费', '合计'];
 
 export function PaijitangPurchases() {
@@ -42,9 +41,11 @@ export function PaijitangPurchases() {
   }, [request]);
 
   function edit(field:keyof PurchaseQuery, value:string) {
-    setRequest(null);
-    setResult(null);
-    setError('');
+    if (field === 'company') {
+      setRequest(null);
+      setResult(null);
+      setError('');
+    }
     setForm(current => ({...current, [field]:value}));
   }
   function search(page:number) {
@@ -57,6 +58,8 @@ export function PaijitangPurchases() {
     search(1);
   }
 
+  const dirty = request && (request.query.model !== form.model.trim() ||
+    request.query.start !== form.start || request.query.end !== form.end);
   const loading = Boolean(request && !result && !error);
   return <section className="space-y-4">
     <PageHeader title="采购记录查询" summary="按拍机堂账单入账日期查询已同步的买入和退款明细。" />
@@ -70,6 +73,7 @@ export function PaijitangPurchases() {
       <button className="rounded-md bg-blue-600 px-5 py-2 text-sm text-white disabled:opacity-50" disabled={loading || !form.company || !form.model.trim()}>查询</button>
     </form>
     {companyError && <p role="alert" className="text-red-700">{companyError} <button className="underline" onClick={()=>setRetry(n=>n+1)}>重新加载公司</button></p>}
+    {dirty && <p role="status" className="query-draft">条件已修改，点击查询后更新。上次查询为 {request.query.model} · {request.query.start} 至 {request.query.end}</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     {loading && <p role="status">正在查询采购记录…</p>}
     {result && <div className="space-y-3 glass-card p-4">
@@ -81,9 +85,9 @@ export function PaijitangPurchases() {
             {[r.day,r.time,r.purchaseDate,r.type,r.orderId,r.name,r.product,r.imei,amount(r.price),amount(r.service),amount(r.net)].map((v,j)=><td key={j}>{v || '—'}</td>)}
           </tr>)}</tbody></table></div>}
       {result.total > result.pageSize && <nav aria-label="采购记录分页" className="flex items-center justify-end gap-4 text-sm">
-        <button className="text-blue-700 disabled:text-slate-400" disabled={result.page <= 1} onClick={()=>search(result.page-1)}>上一页</button>
+        <button className="text-blue-700 disabled:text-slate-400" disabled={!!dirty || result.page <= 1} onClick={()=>search(result.page-1)}>上一页</button>
         <span>{result.page} / {Math.ceil(result.total/result.pageSize)}</span>
-        <button className="text-blue-700 disabled:text-slate-400" disabled={result.page*result.pageSize >= result.total} onClick={()=>search(result.page+1)}>下一页</button>
+        <button className="text-blue-700 disabled:text-slate-400" disabled={!!dirty || result.page*result.pageSize >= result.total} onClick={()=>search(result.page+1)}>下一页</button>
       </nav>}
     </div>}
   </section>;

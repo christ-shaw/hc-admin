@@ -328,7 +328,7 @@ export function TabWorkspace() {
                       </ConfigProvider>
                     </div>
                     <footer className="hc-footer">
-                      Copyright 2026 Hongcheng. All Rights Reserved
+                      © {new Date().getFullYear()} 鸿城 · 租赁综合管理系统
                     </footer>
                   </div>
                 </section>

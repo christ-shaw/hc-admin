@@ -40,9 +40,9 @@ test('日志续页失败保留首屏并按已提交条件重试', async t => {
   await operator.fill('未查询');
   await button(p,'加载更多').click();
   await p.getByText(/模拟续页失败/).waitFor();
-  await text(p,'测试日志20').waitFor();
+  await text(p.getByRole('table'),'测试日志20').waitFor();
   await button(p,'重试').click();
-  await text(p,'测试日志21').waitFor();
+  await text(p.getByRole('table'),'测试日志21').waitFor();
   assert.equal(await p.locator('tbody tr').count(),21);
   assert.equal(await button(p,'加载更多').count(),0);
   for(const r of requests.slice(-2)) assert.deepEqual(r,{limit:20,cursor:20,operator:'仓库甲'});
@@ -95,10 +95,10 @@ test('采购列表部分退货和全退显示净应付和原值',async t=>{
     payableQuantity:5-q,payableAmount:(5-q)*7800,paymentStatus:q===5?'no_payment':'pending',
     brand:'品牌',model:'机型',specification:'规格',supplier:'供应商',owner:'甲',date:'2026-12-30',
   }))));
-  for(const [q,amount] of [[2,'¥23,400'],[5,'¥0']]){
+  for(const [q,amount] of [[2,'¥23,400.00'],[5,'¥0.00']]){
     const row=p.locator('.purchase-row').filter({hasText:'TEST-'+q});
     await text(row,amount).waitFor();
-    await text(row,'原 ¥39,000').waitFor();
+    await text(row,'原 ¥39,000.00').waitFor();
     await text(row,'原 5 · 退 '+q).waitFor();
   }
 });

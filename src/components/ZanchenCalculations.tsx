@@ -1,6 +1,7 @@
+import { formatCents as money } from '../utils/format';
 import { Fragment, useState } from 'react';
 import { ChevronDown, RefreshCw } from 'lucide-react';
-import { displayTime, hcReasons, money, request, type Calculation } from '../lib/zanchen';
+import { displayTime, hcReasons, request, type Calculation } from '../lib/zanchen';
 
 const fieldNames:Record<string,string>={
   amountCents:'金额',serviceFeeCents:'服务费',channelType:'渠道',orderNo:'订单号',tradeNo:'交易号',description:'交易说明',

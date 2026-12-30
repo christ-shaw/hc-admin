@@ -16,7 +16,6 @@ export const hcReasons: Record<string,string> = {
   invalidProducts:'货品异常', invalidAmount:'金额异常', splitMismatch:'拆分不符', unpaid:'未收款',
   partialUnpaid:'部分未收款', missingSerial:'缺少序号', serialConflict:'序号冲突', invalidTime:'时间异常',
 };
-export const money = (n:number) => (n / 100).toLocaleString('zh-CN', { style:'currency', currency:'CNY' });
 export const columns = [
   ['rentReceivedCents','租金收款'], ['rentRefundCents','租金退款'],
   ['platformRentCents','平台收租金'], ['offlineRentCents','线下收租金'], ['paymentCostCents','支付服务费支出'],

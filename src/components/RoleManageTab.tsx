@@ -116,6 +116,15 @@ function toggleValue(values: string[], value: string) {
   return values.includes(value) ? values.filter(item => item !== value) : [...values, value];
 }
 
+const permissionModules: Record<string, string> = {
+  '*': '全部功能权限', '': '工作台', miniapp: '小程序',
+  orders: '订单管理', customers: '客户管理', sf: '顺丰快递', directSf: '顺丰快递', 'direct-shipping': '顺丰快递',
+  inbound: '入库', outbound: '出库', inventory: '库存', models: '型号管理',
+  purchases: '采购管理', paijitang: '拍机堂', invoices: '开票管理', companies: '公司信息',
+  finance: '财务看板', mobileIncome: '收入看板', zanchen: '租金收支', rrzu: '人人租收支',
+  stats: '统计分析', logs: '操作日志', settings: '系统设置', announcements: '公告管理',
+};
+
 function PermissionCheckboxList({
   options,
   values,
@@ -125,18 +134,44 @@ function PermissionCheckboxList({
   values: string[];
   onChange: (values: string[]) => void;
 }) {
+  const groups = new Map<string, typeof options>();
+  for (const option of options) {
+    const name = option.value.replace(/^\//, '').split(/[/:]/)[0];
+    const label = permissionModules[name] ?? name;
+    const group = groups.get(label) ?? [];
+    group.push(option);
+    groups.set(label, group);
+  }
+
   return (
-    <div className="grid grid-cols-2 gap-2">
-      {options.map(option => (
-        <label key={option.value} className="flex items-center gap-2 rounded-lg border border-gray-100 bg-white px-3 py-2 text-sm text-gray-700">
-          <input
-            type="checkbox"
-            checked={values.includes(option.value)}
-            onChange={() => onChange(toggleValue(values, option.value))}
-          />
-          <span>{option.label}</span>
-        </label>
-      ))}
+    <div className="space-y-2">
+      {Array.from(groups, ([label, items]) => {
+        const keys = items.map(item => item.value);
+        const count = keys.filter(key => values.includes(key)).length;
+        const all = count === items.length;
+        return <fieldset key={label} className="permission-group">
+          <legend className="sr-only">{label}</legend>
+          {items.length > 1 && <div className="mb-2 flex items-center justify-between gap-2">
+            <strong className="text-sm font-medium">{label} <span className="text-xs text-muted">{count}/{items.length}</span></strong>
+            <button type="button" className="text-xs text-primary hover:underline"
+              aria-label={label + (all ? '取消全选' : '全选')}
+              onClick={() => onChange(all
+                ? values.filter(value => !keys.includes(value))
+                : [...new Set([...values, ...keys])])}>
+              {all ? '取消全选' : '全选'}
+            </button>
+          </div>}
+          <div className="grid gap-1 sm:grid-cols-2">
+            {items.map(option => (
+              <label key={option.value} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-blue-50">
+                <input type="checkbox" checked={values.includes(option.value)}
+                  onChange={() => onChange(toggleValue(values, option.value))} />
+                <span>{option.label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>;
+      })}
     </div>
   );
 }
@@ -313,7 +348,7 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
         onClose={() => setDialogVisible(false)}
         onConfirm={handleSave}
         confirmBtn={{ content: '保存', loading: saving }}
-        width="760px"
+        width="min(1000px, 96vw)" placement="center" className="role-editor" dialogClassName="role-editor-panel"
       >
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
@@ -330,7 +365,7 @@ export function RoleManageTab({ onChanged }: { onChanged?: () => void }) {
             <label className="block text-sm text-gray-600 mb-1">描述</label>
             <Textarea value={form.description} onChange={val => setForm(prev => ({ ...prev, description: val as string }))} />
           </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-[2fr_3fr] gap-4">
             <div>
               <h4 className="text-sm font-medium text-gray-700 mb-2">页面权限</h4>
               <PermissionCheckboxList

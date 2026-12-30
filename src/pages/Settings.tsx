@@ -73,24 +73,9 @@ export function SettingsPage() {
   const [aiModel, setAiModel] = useState<AIModelConfig>(getAIModelConfig);
   const [activeTab, setActiveTab] = useState('general');
 
-  const AI_MODEL_SELECT_OPTIONS = [
-    { label: '─ DeepSeek 系列 ─', value: '__header_ds__' },
-    ...AI_MODEL_OPTIONS.filter(o => o.label.includes('DeepSeek')).map(o => ({
-      label: o.label, value: `${o.group}|${o.model}`,
-    })),
-    { label: '─ 混元系列 ─', value: '__header_hy__' },
-    ...AI_MODEL_OPTIONS.filter(o => o.label.includes('混元')).map(o => ({
-      label: o.label, value: `${o.group}|${o.model}`,
-    })),
-    { label: '─ GLM 系列 ─', value: '__header_glm__' },
-    ...AI_MODEL_OPTIONS.filter(o => o.label.includes('GLM')).map(o => ({
-      label: o.label, value: `${o.group}|${o.model}`,
-    })),
-    { label: '─ Kimi 系列 ─', value: '__header_kimi__' },
-    ...AI_MODEL_OPTIONS.filter(o => o.label.includes('Kimi')).map(o => ({
-      label: o.label, value: `${o.group}|${o.model}`,
-    })),
-  ];
+  const AI_MODEL_SELECT_OPTIONS = AI_MODEL_OPTIONS.map(option => ({
+    label: option.label, value: `${option.group}|${option.model}`,
+  }));
 
   const currentAiModelValue = `${aiModel.group}|${aiModel.model}`;
   const SF_ENV_OPTIONS = [
@@ -100,7 +85,6 @@ export function SettingsPage() {
 
   const handleAiModelChange = (val: unknown) => {
     const selectedValue = String(val);
-    if (selectedValue.startsWith('__')) return; // 跳过分组标题
     const [group, model] = selectedValue.split('|');
     const match = AI_MODEL_OPTIONS.find(o => o.group === group && o.model === model);
     if (match) {

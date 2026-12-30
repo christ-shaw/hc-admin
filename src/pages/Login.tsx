@@ -1,6 +1,6 @@
 import { useRef, useState, FormEvent } from 'react';
 import { Button, MessagePlugin } from 'tdesign-react';
-import { Eye, EyeOff, Package } from 'lucide-react';
+import { Eye, EyeOff, Layers } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { signIn, callFunction, getCurrentPermissionUserPayload } from '../lib/cloudbase';
 import { usePermission } from '../contexts/PermissionContext';
@@ -74,7 +74,7 @@ export function Login() {
       <form onSubmit={handleLogin} className="w-full max-w-[400px] rounded-2xl border border-line bg-white p-8 shadow-[0_12px_36px_rgba(15,23,42,0.06)]">
         <div className="text-center mb-8">
           <div className="w-14 h-14 bg-primary rounded-xl flex items-center justify-center mx-auto mb-4">
-            <Package size={28} className="text-white" />
+            <Layers size={28} className="text-white" />
           </div>
           <h1 className="text-2xl font-bold text-ink">租赁综合管理系统</h1>
           <p className="text-muted text-sm mt-2">请使用账号密码登录</p>
@@ -111,7 +111,7 @@ export function Login() {
           </Button>
         </div>
       </form>
-      <footer className="text-xs text-muted">© 2026 Hongcheng. All rights reserved.</footer>
+      <footer className="text-xs text-muted">© {new Date().getFullYear()} 鸿城 · 租赁综合管理系统</footer>
     </main>
   );
 }

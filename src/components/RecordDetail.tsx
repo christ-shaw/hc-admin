@@ -17,6 +17,7 @@ interface RecordDetailProps {
   onEdit?: () => void;
   onViewLinkedOrders?: () => void;
   onDelete?: () => void;
+  deleteConfirmVisible?: boolean;
 }
 
 export function getNormalizedOutboundStatus(record: Pick<OutboundRecord, 'outboundStatus'>): 'pending' | 'completed' | 'cancelled' {
@@ -29,11 +30,17 @@ export function getOutboundStatusPillTheme(status: 'pending' | 'completed' | 'ca
   return 'success';
 }
 
-export function RecordDetail({ visible, record, type, onClose, onEdit, onViewLinkedOrders, onDelete }: RecordDetailProps) {
+export function RecordDetail({ visible, record, type, onClose, onEdit, onViewLinkedOrders, onDelete, deleteConfirmVisible }: RecordDetailProps) {
   const { fetchRecordHistory } = useLogs();
   const dictionaries = useDictionaries();
   const [imageUrls, setImageUrls] = useState<Record<string, string | null>>({});
   const [imagesLoading, setImagesLoading] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (deleteConfirmVisible || !deleteTrigger.current) return;
+    if (visible) deleteTrigger.current.focus();
+    deleteTrigger.current = null;
+  }, [deleteConfirmVisible, visible]);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -157,7 +164,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onViewLin
       <Drawer
         header={isInbound ? '入库记录详情' : '出库记录详情'}
         visible={visible}
-        closeOnEscKeydown={!historyVisible && !previewVisible}
+        closeOnEscKeydown={!historyVisible && !previewVisible && !deleteConfirmVisible}
         onClose={onClose}
         size="min(580px, 92vw)"
         footer={
@@ -177,7 +184,7 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onViewLin
                 </Button>
               )}
               {onDelete && (
-                <Button theme="danger" variant="outline" className="h-9 rounded-lg" onClick={onDelete}>
+                <Button theme="danger" variant="outline" className="h-9 rounded-lg" onClick={event => { deleteTrigger.current = event.currentTarget as HTMLButtonElement; onDelete(); }}>
                   删除
                 </Button>
               )}

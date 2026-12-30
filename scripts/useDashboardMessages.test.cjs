@@ -44,14 +44,21 @@ function renderMessages(handler) {
   const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
+  const events = new EventTarget();
+  const clock = { setInterval(fn) { timer = fn; return 1; }, clearInterval() { timer = null; } };
+  const polling = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/utils/visiblePolling.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText, { window:clock, document:events, exports:polling });
   const module = { exports: {} };
   vm.runInNewContext(source, {
     exports: module.exports,
     module,
     Error,
-    window: { setInterval(fn) { timer = fn; return 1; }, clearInterval() { timer = null; } },
+    window: clock,
     console: { error() {} },
     require(id) {
+      if (id === '../utils/visiblePolling') return polling;
       if (id === 'react') return react;
       if (id === '../utils/constants') return { PAGE_SIZE: 20 };
       if (id === '../lib/cloudbase') return {
@@ -67,7 +74,8 @@ function renderMessages(handler) {
   useDashboardMessages = module.exports.useDashboardMessages;
   render();
   for (const effect of effects) cleanup = effect();
-  return { get current() { return current; }, calls, tick: () => timer(), unmount: () => cleanup() };
+  return { get current() { return current; }, calls, tick: () => timer?.(),
+    hide(hidden) { events.hidden = hidden; events.dispatchEvent(new Event('visibilitychange')); }, unmount: () => cleanup() };
 }
 
 
@@ -116,4 +124,21 @@ test('response after unmount does not update state', async () => {
   finish(result);
   await flush();
   assert.equal(hook.current.summary, null);
+});
+
+test('隐藏页面停止刷新，恢复前台只补一次，卸载后取消监听', async () => {
+  const hook = renderMessages(() => result);
+  await flush();
+  hook.hide(true);
+  hook.tick();
+  await flush();
+  assert.equal(hook.calls.length, 1);
+  hook.hide(false);
+  await flush();
+  assert.equal(hook.calls.length, 2);
+  hook.unmount();
+  hook.hide(false);
+  hook.tick();
+  await flush();
+  assert.equal(hook.calls.length, 2);
 });

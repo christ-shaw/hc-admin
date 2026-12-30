@@ -51,7 +51,7 @@ function page(signIn, refreshPermissions = async () => true, from) {
    useRef(initial) { const i=cursor++; return slots[i] ||= {current:initial}; }
   };
   if(id === 'tdesign-react') return {Input:'input',Button:'button', MessagePlugin: Object.fromEntries(['warning','error','success'].map(key=>[key,message=>messages.push({key,message})]))};
-  if(id === 'lucide-react') return {Package:'icon'};
+  if(id === 'lucide-react') return {Layers:'icon'};
   if(id === 'react-router-dom') return {useNavigate:()=> (...args)=>navigations.push(args),useLocation:()=>({state:{from}})};
   if(id === '../contexts/PermissionContext') return {usePermission:()=>({refreshPermissions})};
   if(id === '../utils/loginErrors') return errors;

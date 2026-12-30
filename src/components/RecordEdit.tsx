@@ -46,7 +46,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
   const [channelType, setChannelType] = useState('');
   const [shopName, setShopName] = useState('');
   const [trackingNumber, setTrackingNumber] = useState('');
-  const [phoneModels, setPhoneModels] = useState<Array<{ model: string; quantity: number }>>([]);
+  const [phoneModels, setPhoneModels] = useState<Array<{ model: string; quantity: number | string }>>([]);
   const [drafts, setDrafts] = useState<Partial<Record<PhotoField, PhotoDraft[]>>>({});
   const uploaded = useRef(new WeakMap<File, string>());
 
@@ -142,7 +142,7 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
 
   const updateModelRow = (index: number, field: 'model' | 'quantity', value: string | number) => {
     setPhoneModels(prev => prev.map((item, i) =>
-      i === index ? { ...item, [field]: field === 'quantity' ? Number(value) || 1 : value } : item
+      i === index ? { ...item, [field]: field === 'quantity' && /^[1-9]\d*$/.test(String(value)) ? Number(value) : value } : item
     ));
   };
 
@@ -158,6 +158,10 @@ export function RecordEdit({ visible, record, type, onClose, onSave, onDirtyChan
     const validModels = phoneModels.filter(m => m.model);
     const modelsChanged = !isOrderLinkedOutbound && JSON.stringify(phoneModels) !== JSON.stringify(record.phoneModels || [{ model: '', quantity: 1 }]);
     if (customerName !== (record.customerName || '')) updateData.customerName = customerName;
+    if (modelsChanged && validModels.some(m => typeof m.quantity !== 'number' || !Number.isSafeInteger(m.quantity) || m.quantity < 1)) {
+      MessagePlugin.warning('数量请输入正整数');
+      return;
+    }
     if (modelsChanged) updateData.phoneModels = validModels;
     if (trackingNumber !== (record.trackingNumber || '')) updateData.trackingNumber = trackingNumber;
     if (isInbound) {

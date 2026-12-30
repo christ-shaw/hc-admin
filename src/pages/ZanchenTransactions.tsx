@@ -1,7 +1,8 @@
+import { formatCents as money } from '../utils/format';
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronDown, CircleAlert, Search } from 'lucide-react';
 import { usePermission } from '../contexts/PermissionContext';
-import { beijingRange, columns, displayTime, metricSource, money, request,
+import { beijingRange, columns, displayTime, metricSource, request,
   type Grain, type Period, type Report, type Selection } from '../lib/zanchen';
 import { RentDetails } from '../components/RentDetails';
 import { ZanchenCalculations } from '../components/ZanchenCalculations';
@@ -115,11 +116,13 @@ function RentReport({companyId,allowDetails,canCalculate,canReview}:{canCalculat
           })}
         </div>
       </form>
-      {invalid || dirty || query.granularity!==grain ? <p className="px-5 pb-5 text-muted">{invalid || '日期已修改，请点击查询。'}</p> :
-        error ? <p role="alert" className="px-5 pb-5 text-danger">{error}</p> :
+      {(invalid || dirty || query.granularity !== grain) && <p role="status" className="query-draft mx-5 mb-4">
+        {invalid || '日期已修改，请点击查询。'} 上次查询为 {query.start} 至 {query.end}
+      </p>}
+      {error ? <p role="alert" className="px-5 pb-5 text-danger">{error}</p> :
         !report ? <p className="p-6 text-center text-muted" role="status">正在读取已发布租金…</p> : <>
           <Coverage total={report.total} />
-          <Summary report={report} onSelect={canDrill ? openDetail : undefined}/>
+          <Summary report={report} onSelect={canDrill && !invalid && !dirty && grain===query.granularity ? openDetail : undefined}/>
           <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line px-5 py-3 text-xs text-muted">
             <span>平台收租金 = 租金收款 − 租金退款</span>
             <span>实收租金 = 平台收租金 + 线下收租金 − 支付服务费支出 − 大订单服务费</span>
@@ -178,9 +181,9 @@ function Summary({report,onSelect}:{report:Report;onSelect?:(next:Selection)=>vo
         const split=key==='rentReceivedCents'||key==='rentRefundCents';
         const count=key==='rentReceivedCents'?row.rentReceivedCount:row.rentRefundCount;
         const value=amount==null ? (split && row.coveredDays?'未拆分':'—') : money(amount);
-        return <td key={key} className={'px-5 py-3 '+(key==='actualRentCents'?'font-semibold text-ink':'')}>
+        return <td key={key} className={'px-5 py-3 '+(key==='actualRentCents'?'font-semibold ':'')+(amount != null && amount < 0 ? 'text-danger' : '')}>
           {onSelect && amount!=null && key!=='actualRentCents' ?
-            <button className="text-primary hover:underline" aria-label={row.period+' '+title+' '+value}
+            <button className={amount < 0 ? 'text-danger hover:underline' : 'text-primary hover:underline'} aria-label={row.period+' '+title+' '+value}
               onClick={()=>onSelect({source:metricSource[key],metric:key,period:sum?undefined:row.period})}>{value}</button> : value}
           {split && count!=null && <div className="text-xs font-normal text-muted">{count} 笔</div>}
         </td>;

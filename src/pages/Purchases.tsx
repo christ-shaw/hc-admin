@@ -1,3 +1,4 @@
+import { StatusPill } from '../components/ui/StatusPill';
 import { LoadError } from '../components/ui/LoadError';
 import { PageHeader } from '../components/ui/PageHeader';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -11,6 +12,7 @@ import { useSuppliers } from '../hooks/useSuppliers';
 import { usePurchases, type PurchaseRecord, type PurchaseType } from '../hooks/usePurchases';
 import { useDictionaries } from '../contexts/DictionaryContext';
 import { DICT_CODES } from '../data/dict';
+import { formatCNY as formatMoney } from '../utils/format';
 import { useTabDirty } from '../contexts/TabWorkspaceContext';
 import { exportPurchaseRecordsExcel } from '../utils/purchaseExcel';
 
@@ -39,10 +41,6 @@ function localDateValue() {
   const now = new Date();
   const offset = now.getTimezoneOffset() * 60_000;
   return new Date(now.getTime() - offset).toISOString().slice(0, 10);
-}
-
-function formatMoney(value: number) {
-  return `¥${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value || 0)}`;
 }
 
 function formatDateTime(value: string) {
@@ -138,7 +136,6 @@ export function Purchases() {
     endDate: exportDateEnd,
     suppliers: exportSuppliers,
     owners: exportOwners,
-    step: exportStep,
   });
 
   const createDirty = createOpen && !!createInitialRef.current && JSON.stringify(form) !== createInitialRef.current;
@@ -349,7 +346,6 @@ export function Purchases() {
       endDate,
       suppliers: [],
       owners: [],
-      step: 1,
     });
     setExportVisible(true);
   };
@@ -630,9 +626,10 @@ export function Purchases() {
                 </div>
                 <div>{record.supplier}<small>{record.owner}</small></div>
                 <div>
-                  <span className={`rounded-full px-2 py-1 text-[11.5px] ${record.paymentStatus === 'paid' ? 'bg-[#E8F8F2] text-[#168267]' : record.paymentStatus === 'no_payment' ? 'bg-[#F0F1F3] text-[#6B7280]' : 'bg-[#FFF3E0] text-[#B56700]'}`}>
-                    {record.paymentStatus === 'paid' ? '已付款' : record.paymentStatus === 'no_payment' ? '无需付款' : '待付款'}
-                  </span>
+                  <StatusPill
+                    theme={record.paymentStatus === 'paid' ? 'success' : record.paymentStatus === 'no_payment' ? 'default' : 'warning'}
+                    label={record.paymentStatus === 'paid' ? '已付款' : record.paymentStatus === 'no_payment' ? '无需付款' : '待付款'}
+                  />
                 </div>
                 <div className="flex flex-wrap items-center gap-0.5">
                   <button type="button" onClick={() => setDetail(record)} className="rounded px-1.5 py-1 text-[12.5px] text-[#2563EB] hover:bg-[#F0F4FE]">详情</button>
@@ -973,7 +970,7 @@ export function Purchases() {
                       {paymentForm.splits.map((split, index) => (
                         <div key={index} className="grid grid-cols-[minmax(0,1fr)_140px_28px] gap-2">
                           <select value={split.account} disabled={paymentTarget.paymentStatus === 'paid'} onChange={event => setPaymentForm(prev => ({ ...prev, splits: prev.splits.map((item, itemIndex) => itemIndex === index ? { ...item, account: event.target.value } : item) }))} className={fieldClass}>
-                            <option value="">请选择收款账户</option>
+                            <option value="">请选择付款账户</option>
                             {split.account && !paymentAccountOptions.some(item => item.value === split.account) && <option value={split.account}>{split.account}（历史账户）</option>}
                             {paymentAccountOptions.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
                           </select>

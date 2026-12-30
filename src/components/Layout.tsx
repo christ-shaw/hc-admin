@@ -16,6 +16,7 @@ import { usePermission } from '../contexts/PermissionContext';
 import { appNavigation } from '../routes/appRoutes';
 import { useTabWorkspace } from '../contexts/TabWorkspaceContext';
 
+import { startVisiblePolling } from '../utils/visiblePolling';
 import { JumpMenu } from './ui/JumpMenu';
 
 const { Header, Content, Aside } = TLayout;
@@ -99,16 +100,23 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const sidebarToggleLabel = (mobile ? !open : collapsed) ? '展开侧边栏' : '收起侧边栏';
   const tabsRef = useRef<HTMLDivElement>(null);
+  const activeTabButton = useRef<HTMLButtonElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
   useEffect(() => {
     const observe = (el: HTMLElement | null, horizontal: boolean) => {
       if (!el) return;
       const update = () => {
         const pos = horizontal ? el.scrollLeft : el.scrollTop;
         const end = horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+        if (horizontal) setOverflowing(end > 1);
         el.classList.toggle('fade-start', pos > 1);
         el.classList.toggle('fade-end', end - pos > 1);
       };
-      const observer = new ResizeObserver(update);
+      const observer = new ResizeObserver(() => {
+        // 窗口、侧栏或右侧工具宽度变化后，仍可看到当前标签和关闭按钮。
+        if (horizontal) activeTabButton.current?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        update();
+      });
       observer.observe(el);
       Array.from(el.children).forEach(child => observer.observe(child));
       el.addEventListener('scroll', update, { passive: true });
@@ -121,9 +129,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     const stopNav = observe(navRef.current, false);
     const stopTabs = observe(tabsRef.current, true);
     return () => { stopNav?.(); stopTabs?.(); };
-  }, [tabs, collapsed, mobile]);
+  }, [tabs, collapsed, mobile, permissionStatus, open]);
 
-  const activeTabButton = useRef<HTMLButtonElement>(null);
   const [currentUser, setCurrentUser] = useState<{ id?: string; user_metadata?: { username?: string; nickName?: string } } | null>(null);
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [invoiceStatus, setInvoiceStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
@@ -163,16 +170,15 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       }
     };
     refreshInvoices.current = refresh;
-    void refresh();
+    const stop = startVisiblePolling(refresh);
     window.addEventListener('hc:invoices-changed', refresh);
-    const timer = window.setInterval(refresh, 60000);
-    return () => { active = false; refreshInvoices.current = undefined; window.clearInterval(timer); window.removeEventListener('hc:invoices-changed', refresh); };
+    return () => { active = false; refreshInvoices.current = undefined; stop(); window.removeEventListener('hc:invoices-changed', refresh); };
   }, [canViewInvoices]);
 
   useEffect(() => {
     navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
-    activeTabButton.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activePath, slim, permissionStatus]);
+    activeTabButton.current?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activePath, slim, permissionStatus, tabs.length]);
 
   const handleLogout = async () => {
     const dirty = tabs.filter(tab => isTabDirty(tab.path)).map(tab => tab.title);
@@ -311,6 +317,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
               );
             })}
           </div>
+          {overflowing && <Dropdown trigger="click" placement="bottom-right" maxHeight={360}
+            options={tabs.map(tab => ({
+              value: tab.path,
+              content: <span className={tab.path === activePath ? 'font-semibold text-primary' : ''}>
+                {tab.title}{isTabDirty(tab.path) ? ' · 未保存' : ''}
+              </span>,
+            }))}
+            onClick={option => openTab(String(option.value))}>
+            <button className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-blue-50"
+              aria-label="已打开的标签页" title="已打开的标签页"><ChevronDown size={16} /></button>
+          </Dropdown>}
           <JumpMenu groups={visibleGroups} go={openPage} disabled={open || !!tabMenu} />
           {canViewInvoices && (invoiceStatus === 'failed' ? (
             <button className="invoice-chip invoice-stale shrink-0 rounded-lg" onClick={() => refreshInvoices.current?.()}

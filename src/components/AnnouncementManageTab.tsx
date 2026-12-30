@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Dialog, Input, MessagePlugin, Select, Table, Tag, Textarea } from 'tdesign-react';
+import { Button, Dialog, Input, MessagePlugin, Select, Table, Textarea } from 'tdesign-react';
+import { StatusPill } from './ui/StatusPill';
 import { Archive, Edit2, Plus, Send } from 'lucide-react';
 import { callFunction } from '../lib/cloudbase';
 import { formatDate } from '../utils/format';
@@ -158,7 +159,7 @@ export function AnnouncementManageTab() {
       width: 100,
       cell: ({ row }: { row: FeatureAnnouncement }) => {
         const meta = STATUS_META[row.status] || STATUS_META.draft;
-        return <Tag theme={meta.theme} variant="light">{meta.label}</Tag>;
+        return <StatusPill theme={meta.theme} label={meta.label} />;
       },
     },
     {
@@ -244,7 +245,7 @@ export function AnnouncementManageTab() {
         visible={dialogVisible}
         onClose={() => setDialogVisible(false)}
         onConfirm={handleSave}
-        confirmBtn={{ content: '保存草稿', loading: saving }}
+        confirmBtn={{ content: editing?.status === 'published' ? '保存修改' : '保存草稿', loading: saving }}
         width="680px"
       >
         <div className="space-y-4">

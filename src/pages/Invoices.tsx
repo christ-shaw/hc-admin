@@ -883,9 +883,9 @@ export function Invoices() {
                     <div key={`${item.model}-${index}`} className="flex items-center justify-between gap-4 rounded-lg bg-gray-50 px-3 py-2">
                       <div className="min-w-0">
                         <div className="font-medium text-gray-800 truncate">{index + 1}. {item.model || '-'}</div>
-                        <div className="text-xs text-gray-500 mt-0.5">{item.quantity} 台 × ¥{item.unitPrice}</div>
+                        <div className="text-xs text-gray-500 mt-0.5">{item.quantity} 台 × {formatCNY(item.unitPrice)}</div>
                       </div>
-                      <span className="font-medium text-gray-800 whitespace-nowrap">¥{item.amount}</span>
+                      <span className="font-medium text-gray-800 whitespace-nowrap">{formatCNY(item.amount)}</span>
                     </div>
                   ))}
                 </div>
@@ -1098,7 +1098,7 @@ export function Invoices() {
                       <div><span className="text-muted">总数量：</span><span className="text-gray-700">{addForm.phoneQuantity || 0} 台</span></div>
                     </>
                   )}
-                  <div><span className="text-muted">金额：</span><span className="text-gray-700 font-medium">¥{addForm.invoiceAmount || 0}</span></div>
+                  <div><span className="text-muted">金额：</span><span className="text-gray-700 font-medium">{formatCNY(addForm.invoiceAmount || 0)}</span></div>
                 </div>
               </div>
             </div>
@@ -1168,7 +1168,7 @@ export function Invoices() {
                   {addForm.entryMode !== 'linkedOrders' && addForm.invoiceCategory === '二手手机' && (
                     <div><span className="text-muted">手机货品：</span><span className="text-gray-700">{getInvoicePhoneProducts(addForm).length} 项 / {addForm.phoneQuantity || 0} 台</span></div>
                   )}
-                  <div><span className="text-muted">金额：</span><span className="text-gray-700 font-medium">¥{addForm.invoiceAmount || 0}</span></div>
+                  <div><span className="text-muted">金额：</span><span className="text-gray-700 font-medium">{formatCNY(addForm.invoiceAmount || 0)}</span></div>
                   <div><span className="text-muted">附件：</span><span className="text-gray-700">{addAttachFiles.length + (addForm.attachments?.length ?? 0)}个文件</span></div>
                 </div>
               </div>
@@ -1210,7 +1210,7 @@ export function Invoices() {
       </Dialog>
 
       <Dialog header="关联发票详情" visible={!!relatedInvoice} onClose={() => setRelatedInvoice(null)} width="680px" footer={null}>
-        {relatedInvoice && <div className="space-y-3"><DetailRow label="公司名称" value={relatedInvoice.companyName} /><DetailRow label="申请日期" value={relatedInvoice.applyDate} /><DetailRow label="开票类目" value={relatedInvoice.invoiceCategory} /><DetailRow label="开票状态" value={getDictLabel(INVOICE_STATUS_MAP, relatedInvoice.status)} /><DetailRow label="开票金额" value={`¥${relatedInvoice.invoiceAmount}`} /><DetailRow label="备注" value={<span className="whitespace-pre-wrap break-words">{relatedInvoice.remark || '-'}</span>} /><InvoiceOrderSummary form={relatedInvoice} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} /></div>}
+        {relatedInvoice && <div className="space-y-3"><DetailRow label="公司名称" value={relatedInvoice.companyName} /><DetailRow label="申请日期" value={relatedInvoice.applyDate} /><DetailRow label="开票类目" value={relatedInvoice.invoiceCategory} /><DetailRow label="开票状态" value={getDictLabel(INVOICE_STATUS_MAP, relatedInvoice.status)} /><DetailRow label="开票金额" value={relatedInvoice.invoiceAmount != null ? formatCNY(relatedInvoice.invoiceAmount) : '—'} /><DetailRow label="备注" value={<span className="whitespace-pre-wrap break-words">{relatedInvoice.remark || '-'}</span>} /><InvoiceOrderSummary form={relatedInvoice} renderAttachments={files => <InvoiceAttachmentPreview files={files} />} /></div>}
       </Dialog>
       {/* 删除确认弹窗 */}
       <Dialog className="order-form-dialog"
@@ -1383,7 +1383,7 @@ function PhoneProductEditor({ products, onChange }: {
               </div>
             </div>
             <div className="text-right text-xs text-gray-500 mt-2">
-              小计 <span className="font-medium text-gray-800">¥{item.amount.toFixed(2)}</span>
+              小计 <span className="font-medium text-gray-800">{formatCNY(item.amount)}</span>
             </div>
           </div>
         ))}
@@ -1391,7 +1391,7 @@ function PhoneProductEditor({ products, onChange }: {
 
       <div className="flex items-center justify-between border-t border-gray-200 mt-3 pt-3">
         <span className="text-xs text-gray-500">共 {currentProducts.length} 项，{currentProducts.reduce((sum, item) => sum + item.quantity, 0)} 台</span>
-        <span className="text-sm text-gray-600">开票金额 <strong className="text-base text-blue-600 ml-2">¥{total.toFixed(2)}</strong></span>
+        <span className="text-sm text-gray-600">开票金额 <strong className="text-base text-blue-600 ml-2">{formatCNY(total)}</strong></span>
       </div>
     </div>
   );

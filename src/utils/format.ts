@@ -80,5 +80,11 @@ export function getChannelTypeText(channelType: string | undefined): string {
 
 const yuan = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export function formatCNY(value: number) {
-  return Number.isFinite(value) ? '¥' + yuan.format(value) : '—';
+  if (!Number.isFinite(value)) return '—';
+  return (value < 0 ? '-¥' : '¥') + yuan.format(Math.abs(value));
+}
+
+/** 金额字段以分存储时仅在展示层折算。 */
+export function formatCents(cents: number | null | undefined) {
+  return typeof cents === 'number' ? formatCNY(cents / 100) : '—';
 }

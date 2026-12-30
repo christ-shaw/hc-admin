@@ -29,6 +29,13 @@ const origin = `http://127.0.0.1:${port}`;
   const react = (await import('@vitejs/plugin-react')).default;
   const server = await createServer({ configFile: false, root, cacheDir: path.join(root, 'tmp/full-local-vite'),
     plugins: [react(), { name: 'full-local-api',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        // 同目录导入也必须经过本地模拟服务，避免财务页连接线上 SDK。
+        if (id === './cloudbase' && importer && path.dirname(importer) === path.join(root, 'src/lib')) {
+          return path.join(__dirname, 'full-cloudbase.ts');
+        }
+      },
       transformIndexHtml(html) {
         return html.replace('</body>', '<div style="position:fixed;bottom:0;left:0;right:0;z-index:99999;background:#fff3cd;color:#664d03;text-align:center;font-size:12px;padding:5px;pointer-events:none">完整前端 · 本地售后联调 · 示例数据，仅存本机内存；不连接生产云服务</div></body>');
       },

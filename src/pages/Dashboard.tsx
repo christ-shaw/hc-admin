@@ -18,6 +18,7 @@ import { callFunction } from '../lib/cloudbase';
 import { OrderRecord } from '../types';
 import { formatDate } from '../utils/format';
 import { displayOrderAmount } from '../utils/orderProducts';
+import { useTabWorkspace } from '../contexts/TabWorkspaceContext';
 import { useDashboardMessages } from '../hooks/useDashboardMessages';
 import { usePermission } from '../contexts/PermissionContext';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -201,15 +202,18 @@ export function Dashboard() {
           <button key={stat.title} disabled={!canAccessPage(stat.path)} onClick={() => navigate(stat.path)} className="stat-card text-left enabled:hover:border-primary/40">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-500">{stat.title}</p>
+                <p className="metric-label">{stat.title}</p>
+                {stats?.startDate && stats.endDate && <p className="mt-0.5 text-xs text-muted tabular-nums">
+                  {stats.startDate.slice(5)} 至 {stats.endDate.slice(5)}
+                </p>}
                 {dailyStatsLoading ? (
                   <div className="mt-3 h-10 w-24 animate-pulse rounded-md bg-gray-100" />
                 ) : (
-                  <p className="text-[26px] font-bold tabular-nums mt-1 text-ink">{stats?.[stat.metric] ?? '—'}
-                    <span className="ml-1 text-xs font-normal text-muted">{stat.metric.includes('Phones') ? '台' : '条'}</span></p>
+                  <p className="metric-value text-[26px] font-bold tabular-nums mt-1 text-ink">{stats?.[stat.metric] ?? '—'}
+                    {stats?.[stat.metric] != null && <span className="ml-1 text-xs font-normal text-muted">{stat.metric.includes('Phones') ? '台' : '条'}</span>}</p>
                 )}
               </div>
-              <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${stat.bgColor} ${stat.color}`}>
+              <div className={`metric-icon shrink-0 flex items-center justify-center ${stat.bgColor} ${stat.color}`}>
                 {stat.icon}
               </div>
             </div>
@@ -222,7 +226,7 @@ export function Dashboard() {
           <div className="glass-card p-4">
             <div className="mb-4">
               <h2 className="text-lg font-semibold text-gray-800">近 7 日发货统计</h2>
-              <div className="flex gap-4 text-xs text-muted mt-2"><span><span className="text-primary">●</span> 发货数量（条）</span><span><span className="text-[#118777]">●</span> 发货台数（台）</span></div>
+              <div className="flex gap-4 text-xs text-muted mt-2"><span><span className="text-primary">●</span> 发货单数（单）</span><span><span className="text-[#118777]">●</span> 发货台数（台）</span></div>
               <p className="sr-only">{statsRangeText}</p>
             </div>
             {dailyStatsLoading ? (
@@ -236,13 +240,13 @@ export function Dashboard() {
                   <XAxis dataKey="date" fontSize={12} tickLine={false} axisLine={false} />
                   <YAxis fontSize={12} tickLine={false} axisLine={false} />
                   <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#E7EAF0' }} />
-                  <Bar dataKey="发货数量" fill="var(--hc-primary)" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                  <Bar dataKey="发货数量" name="发货单数" fill="var(--hc-primary)" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                   <Bar dataKey="发货台数" fill="#22b39e" maxBarSize={22} radius={[4, 4, 0, 0]} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             )}
             {!!shipmentTrend.length && <details className="text-xs text-muted"><summary className="cursor-pointer">查看每日明细</summary>
-              {shipmentTrend.map(item => <p className="mt-1" key={item.date}>{item.date} · {item.发货数量} 条 · {item.发货台数} 台</p>)}</details>}
+              {shipmentTrend.map(item => <p className="mt-1" key={item.date}>{item.date} · {item.发货数量} 单 · {item.发货台数} 台</p>)}</details>}
           </div>
 
           <div className="glass-card p-4">
@@ -283,7 +287,8 @@ export function Dashboard() {
 function OrderTasks() {
   const navigate = useNavigate();
   const [category, setCategory] = useState<'all' | MessageType>('all');
-  const { summary, loading: messagesLoading, error: messagesError, refresh: loadDynamicMessages } = useDashboardMessages();
+  const { activePath } = useTabWorkspace();
+  const { summary, loading: messagesLoading, error: messagesError, refresh: loadDynamicMessages } = useDashboardMessages(activePath === '/');
   const returnMessages = (summary?.unreturned.orders || [])
     .map((order): DynamicMessage => ({
       id: `${order._id}-return`,

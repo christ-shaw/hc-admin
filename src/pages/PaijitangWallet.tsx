@@ -1,3 +1,4 @@
+import { formatCents as yuan, formatCNY } from '../utils/format';
 import { useEffect, useRef, useState } from 'react';
 import { WalletCalendar } from '../components/WalletCalendar';
 import '../styles/paijitang-wallet.css';
@@ -5,8 +6,6 @@ import { Filter, RefreshCw } from 'lucide-react';
 import { usePermission } from '../contexts/PermissionContext';
 import { listWalletCompanies, readWalletMonth, readWallet, type CalendarDay, shanghaiDay, syncWallet, saveWalletSnapshot, type WalletView, type WalletSnapshot, type Balance, type WalletDay, type Movement } from '../lib/paijitangWallet';
 
-const money = new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY'});
-const yuan = (cents:number) => money.format(cents/100);
 const panel = 'rounded-xl border border-gray-200 bg-white p-5';
 const table = 'w-full text-left text-sm [&_th]:whitespace-nowrap [&_th]:bg-gray-50 [&_th]:font-medium [&_td]:whitespace-nowrap [&_td]:border-b [&_td]:border-gray-100 [&_td]:p-2 [&_th]:p-2';
 
@@ -14,7 +13,7 @@ function Metric({label,value}:{label:string;value:string}) {
   return <div className={panel}><div className="text-sm text-gray-500">{label}</div><strong className="mt-2 block text-2xl tabular-nums">{value}</strong></div>;
 }
 function BalancePanel({balance}:{balance:Balance}) {
-  const value = (key:string) => money.format(Number(balance.amounts[key]));
+  const value = (key:string) => formatCNY(Number(balance.amounts[key]));
   return <>
     <div className="grid gap-3 sm:grid-cols-3">{['总资金','总可用资金','总不可用资金'].map(key=><Metric key={key} label={key} value={value(key)}/>)}</div>
     <div className={panel+' overflow-auto'}><table className={table}><thead><tr>{['账户','资金','可用资金','冻结资金'].map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>
@@ -210,7 +209,7 @@ export function PaijitangWallet() {
       </div> : <>
         <div className="grid gap-3 sm:grid-cols-3">
           <Metric label={entry.close!==undefined?'日终余额（推算）':'采集时余额'}
-            value={entry.close!==undefined ? yuan(entry.close) : entry.balance ? money.format(Number(entry.balance.amounts.总资金)) : '待核实'}/>
+            value={entry.close!==undefined ? yuan(entry.close) : entry.balance ? formatCNY(Number(entry.balance.amounts.总资金)) : '待核实'}/>
           {mayReadMovement && <>
             <Metric label="当日收入" value={billMoney(report?.source==='transactionBill' ? flow?.income : null)}/>
             <Metric label="当日净变动" value={billMoney(billNet(flow))}/>

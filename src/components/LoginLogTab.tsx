@@ -36,10 +36,10 @@ function formatDateTime(iso: string): string {
 /** 截取 UserAgent 关键信息 */
 function formatUA(ua: string): string {
   if (!ua) return '-';
+  if (/Edg(e|A|iOS)?\//.test(ua)) return 'Edge';
   if (ua.includes('Chrome')) return 'Chrome';
   if (ua.includes('Firefox')) return 'Firefox';
   if (ua.includes('Safari')) return 'Safari';
-  if (ua.includes('Edge')) return 'Edge';
   return ua.slice(0, 20);
 }
 
