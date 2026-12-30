@@ -92,8 +92,15 @@ export function useOrders() {
   const latestQuery = useRef(0);
   const fetchRecords = useCallback(async (cursor?: string | null, filters?: OrderFilters) => {
     const requestId = ++latestQuery.current;
-    setState(prev => ({ ...prev, loading: true }));
     const currentFilters = { ...(filters ?? state.filters) };
+    // 切换出库单时先清除旧结果，避免加载中或查询失败时误认其他订单。
+    if (!cursor && currentFilters.outboundRecordId && currentFilters.outboundRecordId !== state.filters.outboundRecordId) {
+      setLoaded(false);
+      setFailed(null);
+      setState({ records: [], cursor: null, hasMore: false, currentPage: 1, totalRecords: 0, filters: currentFilters, loading: true });
+    } else {
+      setState(prev => ({ ...prev, loading: true }));
+    }
 
     const requestData: Record<string, unknown> = {
       limit: PAGE_SIZE,

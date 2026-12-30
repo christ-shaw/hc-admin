@@ -15,6 +15,26 @@ cloud.init({
 const db = cloud.database();
 const _ = db.command;
 
+// 历史单可能只在一侧记录关联。仅使用业务关联字段，不按姓名或共用运单号推断。
+async function outboundOrdersCondition(id) {
+  if (!id) throw new Error('缺少出库记录编号');
+  const result = await db.collection('outbound_records').where({ _id: id })
+    .field({ orderIds: true, orderLines: true, orderId: true, linkedOrderId: true, outboundNumber: true })
+    .limit(1).get();
+  const record = result.data[0] || {};
+  const ids = new Set([
+    ...(Array.isArray(record.orderIds) ? record.orderIds : []),
+    ...(Array.isArray(record.orderLines) ? record.orderLines.map(line => line?.orderId) : []),
+    record.orderId, record.linkedOrderId,
+  ].filter(value => typeof value === 'string').map(value => value.trim()).filter(Boolean));
+  const links = [{ outboundRecordId: id }, { linkedOutboundId: id }];
+  if (ids.size) links.push({ _id: _.in([...ids]) });
+  if (typeof record.outboundNumber === 'string' && record.outboundNumber.trim()) {
+    links.push({ linkedOutboundNumber: record.outboundNumber.trim() });
+  }
+  return _.or(links);
+}
+
 exports.main = async (event, context) => {
   const data = event.data || {};
   const {
@@ -113,10 +133,6 @@ exports.main = async (event, context) => {
       });
     }
 
-    if (outboundRecordId) {
-      conditions.outboundRecordId = String(outboundRecordId).trim();
-    }
-
     // 日期范围筛选
     if (startDate || endDate) {
       const dateCondition = {};
@@ -144,6 +160,12 @@ exports.main = async (event, context) => {
           { 'products.paymentSplits.account': '未收款' },
         ]),
       ]);
+    }
+
+    if (outboundRecordId) {
+      const linked = await outboundOrdersCondition(String(outboundRecordId).trim());
+      finalCondition = Object.keys(conditions).length || abnormalStatus === 'unreceived'
+        ? _.and([finalCondition, linked]) : linked;
     }
 
     // 构建查询

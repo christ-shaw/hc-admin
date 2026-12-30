@@ -1007,6 +1007,7 @@ export function Orders() {
     }
     if (stateFilter.outboundRecordId) {
       initialFilters.outboundRecordId = stateFilter.outboundRecordId.trim();
+      initialFilters.cancellationState = 'all';
     }
     if (stateFilter.abnormalStatus) {
       initialFilters.abnormalStatus = stateFilter.abnormalStatus;
@@ -1020,6 +1021,10 @@ export function Orders() {
     void orders.fetchRecords(null, initialFilters).then(result => {
       if (cancelled || !result) return;
       handledLocationKeysRef.current.add(location.key);
+      if (initialFilters.outboundRecordId) {
+        if (result.records.length === 1 && !result.hasMore) handleDetail(result.records[0]);
+        return;
+      }
       if (!state?.focusOrderId) return;
       const target = result?.records.find(record => record._id === state.focusOrderId);
       if (target) {
@@ -2320,7 +2325,11 @@ export function Orders() {
           const failure = orders.failed;
           if (!failure) return;
           const result = await orders.fetchRecords(failure.cursor, failure.filters);
-          if (!result || !failure.filters.orderId) return;
+          if (!result) return;
+          if (failure.filters.outboundRecordId && !failure.cursor && result.records.length === 1 && !result.hasMore) {
+            handleDetail(result.records[0]);
+          }
+          if (!failure.filters.orderId) return;
           const target = result.records.find(row => row._id === failure.filters.orderId);
           if (target) handleDetail(target);
           else MessagePlugin.warning('未找到对应的关联订单');
@@ -2346,7 +2355,7 @@ export function Orders() {
             <span>
               {filters.orderId
                 ? '当前显示指定订单。'
-                : '当前显示合并出库记录的全部关联订单。'}
+                : '仅显示该出库记录的关联订单。'}
             </span>
             <Button size="small" variant="text" theme="primary" onClick={handleReset}>退出关联查看</Button>
           </div>
@@ -2455,7 +2464,7 @@ export function Orders() {
         </>}>
         <Table
           data={displayRecords}
-          empty={orders.failed ? '查询失败，请重试' : '暂无订单'}
+          empty={orders.failed ? '查询失败，请重试' : filters.outboundRecordId ? '未找到符合条件的关联订单' : '暂无订单'}
           columns={columns}
           size="small"
           loading={orders.loading}

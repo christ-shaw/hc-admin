@@ -15,6 +15,7 @@ interface RecordDetailProps {
   type: 'inbound' | 'outbound';
   onClose: () => void;
   onEdit?: () => void;
+  onViewLinkedOrders?: () => void;
   onDelete?: () => void;
 }
 
@@ -28,7 +29,7 @@ export function getOutboundStatusPillTheme(status: 'pending' | 'completed' | 'ca
   return 'success';
 }
 
-export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete }: RecordDetailProps) {
+export function RecordDetail({ visible, record, type, onClose, onEdit, onViewLinkedOrders, onDelete }: RecordDetailProps) {
   const { fetchRecordHistory } = useLogs();
   const dictionaries = useDictionaries();
   const [imageUrls, setImageUrls] = useState<Record<string, string | null>>({});
@@ -216,7 +217,14 @@ export function RecordDetail({ visible, record, type, onClose, onEdit, onDelete 
 
           {/* 基本信息 */}
           <section className="glass-card p-4">
-            <h3 className="mb-2 text-sm font-semibold text-ink">基本信息</h3>
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-ink">基本信息</h3>
+              {!isInbound && onViewLinkedOrders && (
+                <Button size="small" variant="outline" theme="primary" onClick={onViewLinkedOrders}>
+                  查看关联订单
+                </Button>
+              )}
+            </div>
             <DetailRow
               label={isInbound ? '入库时间' : '出库时间'}
               value={<span className="tabular-nums">{formatDate(isInbound ? (record as InboundRecord).inboundDate : (record as OutboundRecord).outboundDate, 'record')}</span>}

@@ -45,6 +45,7 @@ export function OutboundList() {
   const logs = useLogs();
   const { can, canAccessPage } = usePermission();
   // 与 updateRecord 和 deleteOutboundRecord 的 Web 端页面权限回退保持一致。
+  const canViewOrders = canAccessPage('/orders');
   const canEditRecord = can('outbound:update') || canAccessPage('/outbound');
   const canDeleteRecord = can('outbound:delete') || canAccessPage('/outbound');
   const deletingRef = useRef(false);
@@ -116,6 +117,17 @@ export function OutboundList() {
   const handleDetail = (record: OutboundRecord) => {
     setCurrentRecord(record);
     setDetailVisible(true);
+  };
+
+  const viewLinkedOrders = (record: OutboundRecord) => {
+    if (!canViewOrders) return;
+    const outboundRecordId = record._id?.trim();
+    if (!outboundRecordId) {
+      MessagePlugin.warning('出库记录缺少编号，无法查询关联订单');
+      return;
+    }
+    setDetailVisible(false);
+    openTab('/orders', { state: { filter: { outboundRecordId } } });
   };
 
   const handleEdit = () => {
@@ -218,11 +230,16 @@ export function OutboundList() {
       ),
     },
     {
-      colKey: 'op', title: '操作', width: 80, fixed: 'right' as const,
+      colKey: 'op', title: '操作', width: canViewOrders ? 160 : 80, fixed: 'right' as const,
       cell: ({ row }: { row: OutboundRecord }) => (
-        <Button variant="text" theme="primary" size="small" onClick={(e: React.MouseEvent) => { e.stopPropagation(); handleDetail(row); }}>
-          详情
-        </Button>
+        <div className="flex items-center" onClick={e => e.stopPropagation()}>
+          <Button variant="text" theme="primary" size="small" onClick={() => handleDetail(row)}>详情</Button>
+          {canViewOrders && (
+            <Button variant="text" theme="primary" size="small" onClick={() => viewLinkedOrders(row)}>
+              查看关联订单
+            </Button>
+          )}
+        </div>
       ),
     },
   ];
@@ -376,6 +393,7 @@ export function OutboundList() {
         record={currentRecord}
         type="outbound"
         onClose={() => setDetailVisible(false)}
+        onViewLinkedOrders={canViewOrders && currentRecord ? () => viewLinkedOrders(currentRecord) : undefined}
         onEdit={allowEdit ? handleEdit : undefined}
         onDelete={allowDelete ? () => setDeleteConfirmVisible(true) : undefined}
       />
@@ -401,23 +419,7 @@ export function OutboundList() {
           }
           return result;
         }}
-        onEditLinkedOrders={() => {
-          if (!currentRecord?._id || !currentRecord.orderIds?.length) return;
-          const linkedOrderIds = currentRecord.orderIds.filter(Boolean);
-          const focusOrderId = linkedOrderIds.length === 1 ? linkedOrderIds[0] : '';
-          if (!canAccessPage('/orders')) {
-            MessagePlugin.warning('当前账号无权查看订单');
-            return;
-          }
-          openTab('/orders', {
-            state: {
-              filter: focusOrderId
-                ? { orderId: focusOrderId }
-                : { outboundRecordId: currentRecord._id },
-              focusOrderId,
-            },
-          });
-        }}
+        onEditLinkedOrders={canViewOrders && currentRecord ? () => viewLinkedOrders(currentRecord) : undefined}
       />
 
       {/* 删除确认 */}

@@ -78,7 +78,7 @@ function workbook(value, withEmptySheet=false) {
         data:Array.from({length:data.cursor?1:limit},(_,i)=>({_id:String(i),companyName:data.cursor?'末页公司':'模拟公司'+i}))};
     }
     if(name==='queryOrders') {
-      const list=deleted && data.orderId?[]:rows.filter(row=>!data.orderId || row._id===data.orderId);
+      const list=deleted && data.orderId?[]:rows.filter(row=>(!data.orderId || row._id===data.orderId) && (!data.outboundRecordId || (data.outboundRecordId==='out1' && row._id==='B')));
       json=data.action==='dynamicMessages'?{success:true,data:{unreturned:{total:1,orders:[rows[0]]},unreceived:{total:1,orders:[rows[1]]}}}:
         failOrder?{success:false,errMsg:'模拟订单失败'}:{success:true,data:list,total:list.length,cursor:null,hasMore:false};
     }

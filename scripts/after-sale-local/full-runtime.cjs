@@ -29,6 +29,7 @@ async function createFullRuntime() {
   const names = ['manageOrderCancellation', 'manageAfterSaleOrders', 'saveOrders', 'updateOrder', 'deleteOrder', 'updateRecord', 'deleteInboundRecord', 'deleteOutboundRecord', 'generateOutboundFromOrders', 'completeOutbound', 'importOrderFromAssist'];
   const handlers = Object.fromEntries(names.map(name => [name, endpoint(name, app)]));
   const queryRecords = endpoint('queryRecords', app);
+  const queryOrders = endpoint('queryOrders', app);
   const pages = ['/', '/orders', '/inbound', '/outbound', '/inventory', '/stats', '/logs', '/models', '/customers', '/sf-express', '/purchases', '/invoices', '/companies', '/settings'];
   function paginate(rows, data) {
     const offset = Math.max(0, Number(data.cursor) || 0), limit = Math.min(1000, Math.max(1, Number(data.limit) || 20));
@@ -72,6 +73,7 @@ async function createFullRuntime() {
       };
     }
     if (name === 'queryOrders') {
+      if (data.outboundRecordId) return queryOrders({ data });
       let rows = Object.values(app.tables.orders);
       if (!data.orderId && data.cancellationState !== 'all') {
         rows = rows.filter(row => ['cancelled', 'cancelling'].includes(data.cancellationState)
