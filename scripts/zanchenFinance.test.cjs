@@ -95,3 +95,45 @@ test('跨页查单、排除项、重合只筛明细，快照漂移和取消时�
   await assert.rejects(interrupted.read({keyword:'TEST'}),{name:'AbortError'});
   assert.equal(interrupted.calls.length,1);
 });
+
+test('赞晨导出权限按公司独立授予，快照到期、复核变化或下载前撤权均中止',async()=>{
+  const {setup,bizDate,companyId,now}=require('./zanchenCalculationFixture.cjs');
+  const f=setup();
+  assert.equal(await f.run(await f.upload()),'published');
+  const role={pagePermissions:['/finance/zanchen-transactions'],actionPermissions:['zanchen:read','rrzu:export']};
+  const companies=()=>allowedCompanies(role,[{companyId}],'zanchen:export');
+  assert.deepEqual(companies(),[]);
+  role.actionPermissions.push('zanchen:export');
+  const user={...f.user,exportCompanies:companies(),reviewCompanies:[companyId]};
+  const query={start:bizDate,end:bizDate,granularity:'day'};
+  const reader={...user,detailCompanies:[]};
+  const summary=(await f.call('summary',query,reader)).data;
+  assert.equal(summary.snapshotId,undefined);
+  const basic={...query,exportKey:summary.exportKey,withDetails:false};
+  assert.ok(basic.exportKey);
+  const {snapshotId,exportKey}=(await f.call('summary',query,user)).data;
+  const full={...query,snapshotId,exportKey,withDetails:true};
+  for(const action of ['exportStart','exportFinish']) {
+    assert.equal((await f.call(action,basic,reader)).success,true);
+    assert.equal((await f.call(action,full,user)).success,true);
+    assert.equal((await f.call(action,full,reader)).success,false);
+    assert.equal((await f.call(action,full,f.user)).success,false);
+    assert.equal((await f.call(action,{...full,companyId:'other'},user)).success,false);
+    assert.equal((await f.call(action,{...full,granularity:'month'},user)).success,false);
+  }
+  const page={snapshotId,exportKey,source:'trade',withDetails:true,page:1,pageSize:100};
+  for(const source of ['trade','bill','hc']){
+    const result=await f.call('exportPage',{...page,source},user);
+    assert.ok(result.success && result.data.total>0);
+    assert.equal(result.data.rows.length,result.data.total);
+  }
+  for(const u of [reader,f.user,{...user,id:'other'}]) assert.equal((await f.call('exportPage',page,u)).success,false);
+  assert.equal((await f.call('exportPage',{...page,metric:'platformRentCents'},user)).success,false);
+  f.options.clock=()=>now+1800001;
+  assert.equal((await f.call('exportPage',page,user)).success,false);
+  assert.equal((await f.call('exportFinish',full,user)).success,false);
+  f.options.clock=()=>now;
+  assert.ok((await f.call('reviewOverlap',{snapshotId,bizDate,orderId:'a',decision:'duplicate',note:'核对凭证'},user)).success);
+  assert.equal((await f.call('exportFinish',full,user)).success,false);
+  assert.equal((await f.call('exportFinish',basic,reader)).success,false);
+});

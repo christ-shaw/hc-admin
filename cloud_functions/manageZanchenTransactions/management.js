@@ -6,7 +6,7 @@ const { review } = require('./review');
 const forbidden = () => ({success:false,errMsg:'未授权或不支持该报表操作'});
 
 function allowedCompanies(role, scopes, permission) {
-  if (!['zanchen:read','zanchen:detail','zanchen:calculate','zanchen:review'].includes(permission)) return [];
+  if (!['zanchen:read','zanchen:detail','zanchen:calculate','zanchen:review','zanchen:export'].includes(permission)) return [];
   const actions = role?.actionPermissions;
   if (!Array.isArray(actions) || !Array.isArray(scopes)) return [];
   const admin = actions.includes('*');
@@ -30,7 +30,9 @@ async function manage(input, user, transact, clock = Date.now) {
   if (!user.financeV2Companies.includes(companyId)) return forbidden();
   if (action === 'reviewOverlap') return review(input,user,transact,clock);
   if (action === 'recalculate' || action === 'calculationHistory') return calculations(input,user,transact,clock);
-  if (action === 'summary' || action === 'list') return finance(input,user,transact,clock);
+  if (['summary','list','exportStart','exportPage','exportFinish'].includes(action)) {
+    return finance(input,user,transact,clock);
+  }
   return forbidden();
 }
 
@@ -52,6 +54,6 @@ async function authorize(db, identity, scopes) {
   const detailCompanies = companies('zanchen:detail');
   const reviewCompanies = identity.isAnonymous === false
     ? companies('zanchen:review').filter(c=>detailCompanies.includes(c)) : [];
-  return {id, financeCompanies, financeV2Companies:financeCompanies, calculateCompanies, detailCompanies, reviewCompanies};
+  return {id, exportCompanies:companies('zanchen:export'), financeCompanies, financeV2Companies:financeCompanies, calculateCompanies, detailCompanies, reviewCompanies};
 }
 module.exports = { manage, authorize, allowedCompanies };

@@ -102,3 +102,51 @@ for (const [name, path, read, label] of reports) {
     }
   });
 }
+
+test('角色编辑器保存两个独立的财务导出权限，保留原有查看权限', async t => {
+  const original = ['rrzu:read','zanchen:read','zanchen:detail'];
+  let current = { _id:'staff', name:'财务人员', actionPermissions:original, pagePermissions:reports.slice(0,2).map(r=>r[1]) };
+  const page = await screen(t, 'settings', (name, data) => {
+    if (name !== 'manageRoles') return;
+    if (data.action === 'list') return {success:true,data:[current]};
+    assert.equal(data.action,'update');
+    current = {...current,...data};
+    return {success:true,data:current};
+  }, '', desktop);
+  const dialog = page.locator('.role-editor-panel:visible');
+  const rrzu = dialog.getByRole('checkbox',{name:'人人租收支 · 导出 Excel'});
+  const zanchen = dialog.getByRole('checkbox',{name:'赞晨租金收支 · 导出 Excel'});
+  for (const granted of ['rrzu:export','zanchen:export']) {
+    await page.getByText('角色管理',{exact:true}).first().click();
+    await button(page,'编辑').click();
+    assert.equal(await rrzu.isChecked(),granted==='zanchen:export');
+    assert.equal(await zanchen.isChecked(),false);
+    await rrzu.click();
+    if (granted==='zanchen:export') await zanchen.click();
+    await button(dialog,'保存').click();
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(current.actionPermissions,[...original,granted]);
+  }
+});
+
+for (const [name, path, read] of reports.slice(0,2)) {
+  test(name+' 仅汇总导出经过云函数授权，页面仍打开时撤权也不能下载', async t => {
+    const grant=read.replace(':read',':export');
+    const permissions=role(['/',path],[read,grant]);
+    const main=handler(name,permissions.data);
+    const page=await screen(t,path.slice(1),(fn,data)=>{
+      if (fn==='getUserRole') return permissions;
+      if (fn===name) return main(data);
+    },'',desktop);
+    const dialog=page.getByRole('dialog',{name:'导出 Excel'});
+    await button(page,'导出 Excel').click();
+    assert.equal(await dialog.getByRole('radio').count(),1);
+    const file=page.waitForEvent('download');
+    await button(dialog,'继续导出').click();
+    assert.match((await file).suggestedFilename(),/仅汇总\.xlsx$/);
+    await button(page,'导出 Excel').click();
+    permissions.data.actionPermissions.pop();
+    await button(dialog,'继续导出').click();
+    await dialog.getByRole('alert').filter({hasText:/未授权|无租金导出权限/}).waitFor();
+  });
+}

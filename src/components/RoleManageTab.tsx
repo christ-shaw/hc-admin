@@ -124,10 +124,12 @@ const ACTION_PERMISSION_OPTIONS = [
   { label: '查看赞晨租金汇总和核对金额', value: 'zanchen:read' },
   { label: '发起赞晨租金重算', value: 'zanchen:calculate' },
   { label: '查看赞晨租金明细', value: 'zanchen:detail' },
+  { label: '赞晨租金收支 · 导出 Excel', value: 'zanchen:export' },
   { label: '确认及撤销赞晨重复或独立收款', value: 'zanchen:review' },
   ...(rrzuEnabled ? [
     { label: '查看人人租收支汇总', value: 'rrzu:read' },
     { label: '查看人人租流水与租金账单', value: 'rrzu:detail' },
+    { label: '人人租收支 · 导出 Excel', value: 'rrzu:export' },
     { label: '重试人人租财务核算', value: 'rrzu:calculate' },
   ] : []),
   { label: '采购查询', value: 'purchases:read' },

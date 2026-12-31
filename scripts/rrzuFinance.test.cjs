@@ -309,7 +309,7 @@ test('role code is data, including the HC administrator role', async () => {
     return c;
   };
   const access = () => authorize(db, { uid: 'u', isAnonymous: false }, config(env));
-  assert.deepEqual(await access(), [{ ...scope, detail: true, calculate: true }]);
+  assert.deepEqual(await access(), [{ ...scope, detail: true, calculate: true, exportActor: 'u' }]);
   await collection('roles')
     .doc('root')
     .set({ ...role, disabled: true });
@@ -333,11 +333,12 @@ test('人人租角色无需商户白名单，明细和重算独立授权，不�
       await assert.rejects(manage(f.store, allowed, { ...query, ...override }), /DENIED/);
     }
   }
-  for (const action of ['rrzu:detail', 'rrzu:calculate']) {
+  for (const action of ['rrzu:detail', 'rrzu:calculate', 'rrzu:export']) {
     await put('roles', 'business', { ...role, actionPermissions:['rrzu:read',action] });
     const [item] = await access([scope]);
     assert.equal(item.detail, action==='rrzu:detail');
     assert.equal(item.calculate, action==='rrzu:calculate');
+    assert.equal(item.exportActor, action==='rrzu:export' ? 'u' : undefined);
   }
   const multiple=[scope, { ...scope, id:'other', merchant:'43' }];
   assert.deepEqual(await access(multiple), []);
@@ -680,4 +681,49 @@ integration('a different merchant has a separate report and cannot query this ve
     request(f, 'details', { day, version: f.pub().version, source: 'bill', page: 1 }, other),
     /STALE/,
   );
+});
+
+test('人人租导出独立授权，绑定账号、期间及已发布版本，下载前复核补账和撤权', async () => {
+  const f = fakeDB();
+  const reader = { ...scope, detail: false, exportActor: 'user' };
+  const query = { start: day, end: day, grain: 'day' };
+  const result = await request(f, 'summary', query, reader);
+  assert.ok(result.exportKey);
+  const input = { ...query, exportKey: result.exportKey, withDetails: false };
+  for (const action of ['exportStart', 'exportFinish']) {
+    assert.equal((await request(f, action, input, reader)).exportKey, result.exportKey);
+    await assert.rejects(request(f, action, input), /DENIED/);
+    await assert.rejects(request(f, action, { ...input, withDetails: true }, reader), /DENIED/);
+    await assert.rejects(request(f, action, input, { ...reader, exportActor:'b' }), /STALE/);
+    await assert.rejects(request(f, action, { ...input, end: '2026-12-28' }, reader), /STALE/);
+  }
+  await assert.rejects(request(f, 'exportPage', { withDetails: true }, reader), /DENIED/);
+  await assert.rejects(request(f, 'exportPage', { withDetails: true }), /DENIED/);
+  await f.db.collection(T.days).doc(scopeKey(scope,day)).set({
+    companyId:scope.companyId, merchant:scope.merchant, day, version:'a'.repeat(64),
+    summary:require('../cloud_functions/rrzuFinance/rules').blank(),
+  });
+  await assert.rejects(request(f, 'exportFinish', input, reader), /STALE/);
+  const fresh = await request(f, 'summary', query, reader);
+  f.pub().version = 'b'.repeat(64);
+  await assert.rejects(request(f, 'exportFinish', { ...input, exportKey: fresh.exportKey }, reader), /STALE/);
+});
+
+integration('人人租仅导出已发布版，核对两类明细，拒绝待核候选版', async () => {
+  const f = fakeDB(), actor = { ...scope, exportActor: 'u' };
+  await collect(f,sample());
+  assert.equal(await run(f),'published');
+  const version = f.pub().version;
+  for (const source of ['ledger','bill']) {
+    const input = { day, version, source, page:1, withDetails:true };
+    const batch = await request(f,'exportPage',input,actor);
+    assert.equal(batch.total, f.pub().summary[source+'Count']);
+    assert.equal(batch.version, version);
+    await assert.rejects(request(f,'exportPage',input,{ ...actor,detail:false }), /DENIED/);
+  }
+  f.offer().status = 'review';
+  f.pub().version = 'c'.repeat(64);
+  const candidate = { day, version, source:'ledger', page:1 };
+  assert.ok((await request(f,'details',candidate,actor)).rows.length);
+  await assert.rejects(request(f,'exportPage',{...candidate,withDetails:true},actor), /STALE/);
 });

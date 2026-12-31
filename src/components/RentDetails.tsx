@@ -2,15 +2,11 @@ import { formatCents as money } from '../utils/format';
 import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
-import { columns, displayTime, hcReasons, pageSize, paymentChannel, readDetails, type Detail,
+import { columns, displayTime, detailStatus as status, pageSize, paymentChannel, readDetails, type Detail,
   type DetailFilter, type Report, type Selection, type Source } from '../lib/zanchen';
 
 const tabs = {trade:'交易流水',bill:'技术服务费',hc:'线下订单'} as const;
 const border = 'rounded-md border border-gray-300 bg-white px-3 h-8 text-sm disabled:opacity-40';
-const status = (row:Detail) => !row.included ? '未计入 · '+(row.reason==='nonRent'?'非租金':hcReasons[row.reason || ''] || '已排除') :
-  ['已计入',row.flags?.includes('overlap') && '疑似重合',row.flags?.includes('refunded') && '线上已全退',
-    row.flags?.includes('independent') && '已确认独立收款',row.flags?.includes('unmarked') && '缺收款标记'].filter(Boolean).join(' · ');
-
 type Props = {
   companyId:string;
   report:Report;

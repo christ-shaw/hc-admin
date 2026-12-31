@@ -84,6 +84,12 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
           review: 1,
           pending: 0,
         };
+        if (actions.includes('rrzu:export')) {
+          Object.assign(total,{ledgerCount:1,billCount:21,review:0,missing:1,share:0,netShare:0,inflow:303000,settled:303000});
+          return ok({total,exportKey:'current',rows:[{...total,period:end.slice(0,7)}],dates:[
+            {day:input.start,status:'missing',net:null,version:null},{day:end,status:'published',net:303000,version:'ok'},
+          ]});
+        }
         return ok({
           total,
           rows: [{ ...total, period: end.slice(0, 7) }],
@@ -105,6 +111,15 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
             },
           ],
         });
+      }
+      if (action==='exportStart' || action==='exportFinish') return ok({exportKey:'current'});
+      if (action==='exportPage') {
+        const ledger=source==='ledger';
+        return ok({ day:input.day,version:input.version,source,page,pageSize:20,total:ledger?1:21,
+          rows: ledger ? [{id:'txn',createdAt:input.day+' 08:00:00',order:'001',description:'账单租金结算',
+            account:'租金账户',amount:303000,period:'1',problem:[]}] :
+            Array.from({length:page===1?20:1},(_,i)=>({id:'b'+((page-1)*20+i+1),order:'001',period:String(i+1),
+              billed:303000,paid:303000,settlement:303000,refunded:0,payStatus:'已支付',refundStatus:'无'})) });
       }
       assert.equal(scope, 'a');
       if (action === 'retry') return ok({ queued: true });
@@ -204,5 +219,12 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
       );
     }
   }
+  assert.equal(await p.getByRole('button',{name:'导出 Excel'}).count(),0);
+  const summaryOnly=await mount(['rrzu:read','rrzu:export']);
+  await summaryOnly.getByRole('button',{name:'导出 Excel'}).click();
+  assert.equal(await summaryOnly.getByRole('radio').count(),1);
+  await summaryOnly.close();
+  const exported=await mount(['rrzu:read','rrzu:detail','rrzu:export']);
+  await require('./financeExportBrowser.cjs').verifyDownloads(exported,'rrzu');
   assert.deepEqual(errors, []);
 });

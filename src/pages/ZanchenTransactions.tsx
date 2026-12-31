@@ -4,6 +4,8 @@ import { CalendarDays, ChevronDown, CircleAlert, Search } from 'lucide-react';
 import { usePermission } from '../contexts/PermissionContext';
 import { beijingRange, columns, displayTime, metricSource, request,
   type Grain, type Period, type Report, type Selection } from '../lib/zanchen';
+import { FinanceExport } from '../components/FinanceExport';
+import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
 import { RentDetails } from '../components/RentDetails';
 import { ZanchenCalculations } from '../components/ZanchenCalculations';
 import { RentOverlapReview } from '../components/RentOverlapReview';
@@ -55,6 +57,8 @@ export function ZanchenTransactions() {
 }
 
 function RentReport({companyId,allowDetails,canCalculate,canReview}:{canCalculate:boolean;companyId:string;allowDetails:boolean;canReview:boolean}) {
+  const {can} = usePermission();
+  const {getLabel} = useDictionaries();
   const [dates,setDates] = useState(()=>beijingRange('本月'));
   const [grain,setGrain] = useState<Grain>('month');
   const [query,setQuery] = useState(()=>({...dates,granularity:grain}));
@@ -107,6 +111,14 @@ function RentReport({companyId,allowDetails,canCalculate,canReview}:{canCalculat
             onChange={e=>setDates({...dates,end:e.target.value})} />
         </div>
         <button className={buttonStyle} disabled={!!invalid}><Search size={16}/>查询</button>
+        {can('zanchen:export') && (
+          <FinanceExport
+            data={report && !invalid && !dirty && grain===query.granularity && !error ? {
+              platform:'zanchen', companyId, report, merchantName:code=>getLabel(DICT_CODES.salesChannel,code),
+            } : undefined}
+            allowDetails={allowDetails && !!report?.snapshotId}
+          />
+        )}
         <div className="flex items-center gap-1">
           {presets.map(label=>{
             const range=beijingRange(label);

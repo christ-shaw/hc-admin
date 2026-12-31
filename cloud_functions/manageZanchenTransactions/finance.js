@@ -1,5 +1,5 @@
 const { statuses } = require('./calculations');
-const { days, tables, siteId, random, validId, validContent, detailDigest, byId } = require('./financeBinding');
+const { days, tables, siteId, digest, random, validId, validContent, detailDigest, byId } = require('./financeBinding');
 const { reconcilePublished, logs } = require('./overlap');
 const { revision } = require('./review');
 const amounts = ['platformRentCents','offlineRentCents','paymentCostCents','bigOrderCostCents','actualRentCents'];
@@ -80,11 +80,29 @@ async function summary(input,user,transact,clock) {
         ({orderId,state,fingerprint,revision}))});
   }
   const data = {start,end,granularity,rows:[...groups.values()],total,calculations};
+  if (user.exportCompanies?.includes(companyId)) {
+    // Check the displayed amount, day coverage and revisions even for summary-only users.
+    data.exportKey = digest([
+      user.id, siteId, companyId, start, end, granularity, before,
+      refs.map(r=>[r.bizDate,r.version]),data.rows,total,
+    ]);
+  }
+  if (input.action==='exportStart' || input.action==='exportFinish') {
+    if (!data.exportKey || data.exportKey!==input.exportKey) return stale();
+    if (input.withDetails) {
+      if (!validId(input.snapshotId)) return stale();
+      const snap=await transact(tx=>tx.get(input.snapshotId,logs));
+      if (snap?.action!=='financeSnapshot' || snap.actorId!==user.id || snap.companyId!==companyId ||
+          snap.siteId!==siteId || snap.start!==start || snap.end!==end || !(snap.expiresAt>clock()) ||
+          snap.revision!==before || snap.exportKey!==data.exportKey) return stale();
+    }
+    return ok({exportKey:data.exportKey});
+  }
   if (user.detailCompanies?.includes(companyId)) {
     // Only version references are retained. No amounts or raw records are written to the audit collection.
     const snapshotId = random(16), now = clock(), expiresAt = new Date(now+1800000);
     await transact(tx=>tx.put(snapshotId,{action:'financeSnapshot',actorId:user.id,companyId,siteId,
-      start,end,refs,revision:before,createdAt:new Date(now),expiresAt},logs));
+      start,end,refs,revision:before,...(data.exportKey ? {exportKey:data.exportKey} : {}),createdAt:new Date(now),expiresAt},logs));
     const overlaps=resolved.items.map(({fingerprint,revision,note,...item})=>user.reviewCompanies?.includes(companyId)
       ? {...item,note} : item);
     Object.assign(data,{snapshotId,expiresAt,overlaps});
@@ -118,6 +136,7 @@ async function list(input,user,transact,clock) {
   const snapshot = await transact(tx=>tx.get(snapshotId,logs));
   if (snapshot?.action !== 'financeSnapshot' || snapshot.actorId !== user.id || snapshot.companyId !== companyId ||
       snapshot.siteId !== siteId || !(snapshot.expiresAt > clock())) return stale();
+  if (input.action==='exportPage' && (!snapshot.exportKey || input.exportKey!==snapshot.exportKey)) return stale();
   if (input.period !== undefined && (!['received','refund'].includes(countKey) ||
       typeof input.period !== 'string' || !/^\d{4}-\d{2}(-\d{2})?$/.test(input.period))) return fail('定位期间无效');
   const refs=input.period ? snapshot.refs.filter(r=>r.bizDate.startsWith(input.period)) : snapshot.refs;
@@ -156,10 +175,17 @@ async function list(input,user,transact,clock) {
 
 async function finance(input,user,transact,clock) {
   if (!user.financeCompanies?.includes(input.companyId)) return fail('无租金查询权限');
-  const allowed = input.action === 'summary' ? ['start','end','granularity'] : ['snapshotId','source','metric','period','page','pageSize'];
+  const exporting = ['exportStart','exportPage','exportFinish'].includes(input.action);
+  if (exporting && (!user.exportCompanies?.includes(input.companyId) || typeof input.withDetails!=='boolean' ||
+      (input.withDetails && !user.detailCompanies?.includes(input.companyId)) ||
+      (input.action==='exportPage' && !input.withDetails))) return fail('无租金导出权限');
+  const isList = input.action==='list' || input.action==='exportPage';
+  const allowed = isList ? ['snapshotId','source','page','pageSize'] : ['start','end','granularity'];
+  if (exporting) allowed.push('exportKey','withDetails','snapshotId');
+  else if (isList) allowed.push('metric','period');
   // CloudBase 会附带 userInfo 和 tcbContext。两者都不参与授权或业务筛选。
   const accepted = ['action','companyId','userInfo','tcbContext',...allowed];
   if (Object.keys(input).some(k=>!accepted.includes(k))) return fail('查询条件不支持，三渠道统一合并');
-  return input.action === 'summary' ? summary(input,user,transact,clock) : list(input,user,transact,clock);
+  return isList ? list(input,user,transact,clock) : summary(input,user,transact,clock);
 }
 module.exports = { finance, dayNumber };

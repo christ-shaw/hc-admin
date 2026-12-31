@@ -40,6 +40,7 @@ export type Overlap = {
   }[];
 };
 export type Report = {
+  exportKey?:string;
   overlaps?:Overlap[];
   calculations?:Calculation[];
   start:string; end:string; granularity:Grain; rows:Period[]; total:Period;
@@ -133,3 +134,7 @@ export async function readDetails(companyId:string, report:Report, filter:Detail
   }
   return {rows,total:rows.length,local:true};
 }
+
+export const detailStatus = (row:Detail) => !row.included ? '未计入 · '+(row.reason==='nonRent'?'非租金':hcReasons[row.reason || ''] || '已排除') :
+  ['已计入',row.flags?.includes('overlap') && '疑似重合',row.flags?.includes('refunded') && '线上已全退',
+    row.flags?.includes('independent') && '已确认独立收款',row.flags?.includes('unmarked') && '缺收款标记'].filter(Boolean).join(' · ');

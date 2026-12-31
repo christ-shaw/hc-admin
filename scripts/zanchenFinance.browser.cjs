@@ -78,6 +78,7 @@ test('财务角色入口、三类明细、缺口和失效快照均使用已发�
   await limited.getByRole('region',{name:'独立核算'}).waitFor();
   assert.equal(await limited.getByRole('button',{name:/创建任务|批量补采|重新核算/}).count(),0);
   assert.deepEqual(calls.map(c=>c.action),['scopes','summary']);
+  assert.equal(await limited.getByRole('button',{name:'导出 Excel'}).count(),0);
   await limited.close();
   calls.length=0;
   const page=await mount(route,['zanchen:read','zanchen:detail']);
@@ -109,6 +110,15 @@ test('财务角色入口、三类明细、缺口和失效快照均使用已发�
   const calc=setup();
   const original=await calc.upload();
   assert.equal(await calc.run(original),'published');
+  let revoked=false;
+  const exporter=await mount(route,['zanchen:read','zanchen:detail','zanchen:export'],input=>
+    manage(input,{...calc.user,exportCompanies:revoked && input.action==='exportFinish'?[]:['demo']},calc.options.transact));
+  await require('./financeExportBrowser.cjs').verifyDownloads(exporter,'zanchen');
+  revoked=true;
+  await exporter.getByRole('button',{name:'导出 Excel'}).click();
+  await exporter.getByRole('button',{name:'继续导出'}).click();
+  await exporter.getByRole('dialog').getByRole('alert').filter({hasText:'无租金导出权限'}).waitFor();
+  await exporter.close();
   const v2=await mount(route,['zanchen:read','zanchen:detail','zanchen:calculate'],
     input=>manage(input,calc.user,calc.options.transact));
   await v2.getByLabel('开始日期',{exact:true}).fill(bizDate);

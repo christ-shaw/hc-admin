@@ -64,7 +64,10 @@ async function authorize(db, user, scopes) {
     return [];
   // HC roles have no merchant identity. Adding a second merchant must not grant it to every reader.
   if (!admin && scopes.length !== 1) return [];
-  return scopes.map((s) => ({ ...s, detail: admin || can('rrzu:detail'), calculate: admin || can('rrzu:calculate') }));
+  return scopes.map((s) => ({
+    ...s, detail: admin || can('rrzu:detail'), calculate: admin || can('rrzu:calculate'),
+    ...(admin || can('rrzu:export') ? { exportActor: uid } : {}),
+  }));
 }
 
 function totals(period) {
@@ -121,9 +124,14 @@ async function summary(store, scope, { start, end, grain }, retry = true) {
       updatedAt: job?.updatedAt || null,
     });
   }
-  return { rows: [...groups.values()], total, dates };
+  const result = { rows: [...groups.values()], total, dates };
+  // Bind the displayed query to its actor and every published day, including gaps.
+  if (scope.exportActor) {
+    result.exportKey = digest([scope.exportActor, scope.id, scope.companyId, scope.merchant, start, end, grain, result]);
+  }
+  return result;
 }
-async function details(store, scope, { day, version, source, page }) {
+async function details(store, scope, { day, version, source, page }, publishedOnly = false) {
   check(
     scope.detail &&
       validDay(day) &&
@@ -135,7 +143,7 @@ async function details(store, scope, { day, version, source, page }) {
     'DENIED',
   );
   const pub = await store.get(T.days, scopeKey(scope, day));
-  const ticket = await store.get(T.inbox, headId(scope.merchant, day));
+  const ticket = !publishedOnly && await store.get(T.inbox, headId(scope.merchant, day));
   check(
     (pub?.version === version && pub.companyId === scope.companyId) ||
       (ticket?.status === 'review' && ticket.version === version && ticket.companyId === scope.companyId),
@@ -173,6 +181,18 @@ async function manage(store, scopes, input, now = Date.now()) {
     return scopes.map(({ id, label, detail, calculate }) => ({ id, label, detail, calculate }));
   const scope = scopes.find((s) => s.id === input.scope);
   check(scope, 'DENIED');
+  if (['exportStart', 'exportPage', 'exportFinish'].includes(input.action)) {
+    check(scope.exportActor && typeof input.withDetails === 'boolean' && (!input.withDetails || scope.detail), 'DENIED');
+    if (input.action === 'exportPage') {
+      check(input.withDetails, 'DENIED');
+      const { day, version, source } = input;
+      const batch = await details(store, scope, input, true);
+      return { ...batch, day, version, source };
+    }
+    const current = await summary(store, scope, input);
+    check(current.exportKey === input.exportKey, 'STALE');
+    return { exportKey: current.exportKey };
+  }
   if (input.action === 'summary') return summary(store, scope, input);
   if (input.action === 'details') return details(store, scope, input);
   check(input.action === 'retry' && scope.calculate && validDay(input.day), 'DENIED');
