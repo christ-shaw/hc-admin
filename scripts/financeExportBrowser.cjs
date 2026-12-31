@@ -4,6 +4,7 @@ const XLSX = require('xlsx');
 
 async function verifyDownloads(page, platform) {
   const rrzu = platform === 'rrzu';
+  const title = rrzu ? '人人租收支' : '赞晨租金收支';
   const names = rrzu ? ['收支汇总','收支流水','分期账单'] : ['租金汇总','交易流水','技术服务费','线下订单'];
   const button = page.getByRole('button',{ name:'导出 Excel' });
   const dialog = page.getByRole('dialog',{ name:'导出 Excel' });
@@ -24,6 +25,8 @@ async function verifyDownloads(page, platform) {
     await page.setViewportSize({width,height});
     await button.click();
     await dialog.getByText(/2026-12-14 至 2026-12-15/).waitFor();
+    await dialog.getByText(title,{exact:true}).waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/测试商户|demo|授权公司|授权商户/);
     if (details) await dialog.getByText('汇总＋全部明细',{exact:true}).click();
     assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().bottom<=innerHeight));
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -31,11 +34,13 @@ async function verifyDownloads(page, platform) {
     const next = page.waitForEvent('download');
     await dialog.getByRole('button',{name:'继续导出'}).click();
     const file = await next;
-    assert.match(file.suggestedFilename(),/20261214-20261215_按月_/);
+    assert.equal(file.suggestedFilename(),title+'_20261214-20261215_'+(details?'含明细':'仅汇总')+'.xlsx');
     if (process.env.CAPTURE_UI && width===1920) await file.saveAs('tmp/'+platform+'-test.xlsx');
     const wb = XLSX.readFile(await file.path(),{cellNF:true});
     assert.deepEqual(wb.SheetNames,details ? names : names.slice(0,1));
     const summary = XLSX.utils.sheet_to_json(wb.Sheets[names[0]],{header:1});
+    assert.deepEqual(summary[0],[title]);
+    assert.equal(summary[1][2],'按月');
     assert.ok(summary.some(row=>row[0]==='缺失日期' && row[1]==='2026-12-14'));
     assert.equal(summary.at(-1).at(-1),rrzu ? 3030 : 229);
     if (details) {

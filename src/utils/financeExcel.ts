@@ -40,7 +40,7 @@ export function saveFinanceExcel(data: FinanceQuery, details?: ExportRows) {
   const q = describeQuery(data);
   const book = XLSX.utils.book_new();
   const info: Row[] = [
-    [q.title, q.owner],
+    [q.title],
     ['统计期间', q.start + ' 至 ' + q.end, q.grouping],
     ['导出时间（北京时间）', displayTime(new Date().toISOString()), '金额单位（元）'],
     ['数据覆盖', q.coverage],
@@ -81,7 +81,6 @@ export function saveFinanceExcel(data: FinanceQuery, details?: ExportRows) {
           yuan(r.amountCents),detailStatus(r)]));
     }
   }
-  const owner = q.owner.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
   const dates = (q.start + '_' + q.end).replace(/-/g, '').replace('_', '-');
-  XLSX.writeFile(book, [q.title, owner, dates, q.grouping, details ? '含明细' : '仅汇总'].join('_') + '.xlsx');
+  XLSX.writeFile(book, [q.title, dates, details ? '含明细' : '仅汇总'].join('_') + '.xlsx');
 }

@@ -9,6 +9,7 @@ import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
 import { RentDetails } from '../components/RentDetails';
 import { ZanchenCalculations } from '../components/ZanchenCalculations';
 import { RentOverlapReview } from '../components/RentOverlapReview';
+import { singleFinanceScope } from '../lib/financeScope';
 
 const grains = { month:'按月', day:'按日', range:'区间合计' } as const;
 const labels = { month:'月份', day:'日期', range:'期间' };
@@ -18,7 +19,6 @@ const buttonStyle = 'inline-flex h-9 items-center justify-center gap-1.5 rounded
 
 export function ZanchenTransactions() {
   const { can } = usePermission();
-  const [companies,setCompanies] = useState<string[]>([]);
   const [calculate,setCalculate] = useState<string[]>([]);
   const [review,setReview] = useState<string[]>([]);
   const [companyId,setCompany] = useState('');
@@ -29,30 +29,20 @@ export function ZanchenTransactions() {
     setError('');
     request<{financeCompanies:string[];calculateCompanies?:string[];reviewCompanies?:string[]}>('scopes').then(data => {
       if (!live) return;
-      if (!data.financeCompanies?.length) throw new Error('当前账号没有可查询租金的授权公司');
+      setCompany(singleFinanceScope(data.financeCompanies, id => id));
       setCalculate(data.calculateCompanies || []);
       setReview(data.reviewCompanies || []);
-      setCompanies(data.financeCompanies);
-      setCompany(data.financeCompanies[0]);
     }).catch(e => { if (live) setError(e.message); });
     return () => { live = false; };
   },[retry]);
   return <div className="finance-report space-y-3 text-sm text-ink tabular-nums">
-    <header className="flex flex-wrap items-center gap-3">
-      <h1 className="text-xl font-semibold">赞晨租金收支</h1>
-      {companyId && <label className="ml-auto flex items-center gap-2 text-muted">授权公司
-        {companies.length === 1 ? <span className="text-ink">{companyId}</span> :
-          <select className={inputStyle} value={companyId} onChange={e=>setCompany(e.target.value)}>
-            {companies.map(id=><option key={id}>{id}</option>)}
-          </select>}
-      </label>}
-    </header>
+    <h1 className="text-xl font-semibold">赞晨租金收支</h1>
     {error ? <p role="alert" className="glass-card p-5 text-danger">{error}
       <button className="ml-3 text-primary" onClick={()=>setRetry(n=>n+1)}>重试</button></p> :
       companyId ? <RentReport key={companyId} companyId={companyId} allowDetails={can('zanchen:detail')}
         canReview={review.includes(companyId)}
         canCalculate={calculate.includes(companyId) && can('zanchen:calculate')} /> :
-      <p role="status">正在读取公司权限…</p>}
+      <p role="status">正在加载报表…</p>}
   </div>;
 }
 

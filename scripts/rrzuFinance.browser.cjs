@@ -44,7 +44,7 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
   t.after(() => browser.close());
   const errors = [],
     calls = [];
-  async function mount(actions) {
+  async function mount(actions, merchant = { id: 'a', label: '测试商户 A', detail: true, calculate: true }) {
     const p = await browser.newPage({ viewport: { width: 1320, height: 900 } });
     p.setDefaultTimeout(5000);
     p.on('pageerror', (e) => errors.push(e.message));
@@ -59,11 +59,8 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
       calls.push(input);
       const { action, scope, source, page, end } = input;
       const ok = (data) => ({ success: true, data });
-      if (action === 'scopes')
-        return ok([
-          { id: 'a', label: '测试商户 A', detail: true, calculate: true },
-          { id: 'b', label: '测试商户 B', detail: false, calculate: false },
-        ]);
+      if (action === 'scopes') return ok([merchant]);
+      assert.equal(scope, merchant.id);
       if (action === 'summary') {
         const total = {
           period: '合计',
@@ -121,7 +118,6 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
             Array.from({length:page===1?20:1},(_,i)=>({id:'b'+((page-1)*20+i+1),order:'001',period:String(i+1),
               billed:303000,paid:303000,settlement:303000,refunded:0,payStatus:'已支付',refundStatus:'无'})) });
       }
-      assert.equal(scope, 'a');
       if (action === 'retry') return ok({ queued: true });
       assert.equal(action, 'details');
       return ok({
@@ -188,16 +184,19 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
   await p.getByText('重试核算').click();
   await p.getByText('待核明细').waitFor();
   assert.ok(calls.some((c) => c.action === 'retry' && c.updatedAt === 2));
-  await p.getByLabel('授权商户').selectOption('b');
-  await p
+  assert.equal(await p.getByLabel('授权商户').count(), 0);
+  await p.close();
+  const restricted = await mount(['rrzu:read','rrzu:detail','rrzu:calculate'],
+    { id: 'b', label: '测试商户 B', detail: false, calculate: false });
+  await restricted
     .getByText(/3,030.00/)
     .first()
     .waitFor();
-  assert.equal(await p.getByText(/查看明细|待核明细|重试核算/).count(), 0);
-  assert.equal(await p.getByText(/R企业租|#101/).count(), 0);
-  await p.getByLabel('汇总方式').selectOption('day');
-  await p.getByRole('button', { name: '查询' }).click();
-  await p
+  assert.equal(await restricted.getByText(/查看明细|待核明细|重试核算/).count(), 0);
+  assert.equal(await restricted.getByText(/R企业租|#101/).count(), 0);
+  await restricted.getByLabel('汇总方式').selectOption('day');
+  await restricted.getByRole('button', { name: '查询' }).click();
+  await restricted
     .getByText(/3,030.00/)
     .first()
     .waitFor();
@@ -205,21 +204,21 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
   assert.equal(calls.at(-1).scope, 'b');
   if (process.env.HC_TEST_CSS) {
     for (const width of [1320, 390, 320]) {
-      await p.setViewportSize({ width, height: 880 });
+      await restricted.setViewportSize({ width, height: 880 });
       if (width === 390) {
-        const start = await p.getByLabel('开始日期').boundingBox();
-        const end = await p.getByLabel('结束日期').boundingBox();
+        const start = await restricted.getByLabel('开始日期').boundingBox();
+        const end = await restricted.getByLabel('结束日期').boundingBox();
         assert.equal(start.y, end.y);
-        assert.ok(await p.locator('.rrzu-days').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-        if (process.env.CAPTURE_UI) await p.screenshot({path:'tmp/人人租-390.png'});
+        assert.ok(await restricted.locator('.rrzu-days').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        if (process.env.CAPTURE_UI) await restricted.screenshot({path:'tmp/人人租-390.png'});
       }
       assert.ok(
-        await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        await restricted.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         'layout ' + width,
       );
     }
   }
-  assert.equal(await p.getByRole('button',{name:'导出 Excel'}).count(),0);
+  assert.equal(await restricted.getByRole('button',{name:'导出 Excel'}).count(),0);
   const summaryOnly=await mount(['rrzu:read','rrzu:export']);
   await summaryOnly.getByRole('button',{name:'导出 Excel'}).click();
   assert.equal(await summaryOnly.getByRole('radio').count(),1);

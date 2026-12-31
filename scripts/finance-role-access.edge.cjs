@@ -60,6 +60,32 @@ function handler(name, permissions) {
 }
 
 for (const [name, path, read, label] of reports) {
+  test(label + '没有唯一的数据范围时阻止查询，重试后按后台绑定读取', async t => {
+    const permissions = role(['/', path], [read]);
+    const main = handler(name, permissions.data);
+    const calls = [];
+    let ids = [];
+    const p = await screen(t, path.slice(1), (fn, data) => {
+      if (fn === 'getUserRole') return permissions;
+      if (fn !== name) return;
+      calls.push(data.action);
+      if (data.action !== 'scopes' || ids === null) return main(data);
+      const scopes = name === 'rrzuFinance' ? ids.map(id => ({ id, label: id })) :
+        name === 'mobileIncomeDashboard' ? { companies: ids } : { financeCompanies: ids };
+      return { success: true, data: scopes };
+    }, '', desktop);
+    // Keep the response stable during StrictMode's repeated mount requests.
+    for (const [message, next] of [[/暂无此报表的查看权限/, ['first', 'other']], [/报表数据范围配置异常/, null]]) {
+      await p.getByRole('alert').filter({ hasText: message }).waitFor();
+      assert.ok(calls.every(action => action === 'scopes'));
+      assert.equal(await button(p, '导出 Excel').count(), 0);
+      ids = next;
+      await button(p, '重试').click();
+    }
+    await p.locator('[aria-label="' + label + '"]:visible').first().waitFor();
+    assert.equal(calls.at(-1), 'summary');
+  });
+
   test(label + '只需本模块页面和查看权限，撤销后禁止访问', async t => {
     const permissions = role(['/', path], [read]);
     const main = handler(name, permissions.data);
@@ -68,6 +94,7 @@ for (const [name, path, read, label] of reports) {
       if (fn === 'getUserRole') return permissions;
       if (fn !== name) return;
       const result = await main(data);
+      if (data.action === 'summary') assert.equal(data.scope ?? data.companyId, 'hongchenggzj');
       calls.push({ action: data.action, success: result.success, error: result.errMsg });
       return result;
     }, '', desktop);
@@ -76,8 +103,19 @@ for (const [name, path, read, label] of reports) {
     for (const [width, height] of [[1920,1080], [1536,864], [2560,1440], [3840,2160]]) {
       await p.setViewportSize({ width, height });
       await p.locator('[aria-label="' + label + '"]:visible').first().waitFor();
+      assert.equal(await p.locator('h1:visible').count(), 1);
+      assert.doesNotMatch(await p.locator('body').innerText(), /授权公司|授权商户|hongchenggzj|测试商户/);
+      assert.equal(await p.getByLabel(/授权公司|授权商户/).count(), 0);
+      if (name === 'mobileIncomeDashboard') {
+        const header = p.locator('.mi-dashboard header');
+        assert.equal(await header.locator('svg,select').count(), 0);
+        assert.match(await header.innerText(), /北京时间 · 人民币（元）/);
+      }
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-      if (process.env.CAPTURE_UI) await p.screenshot({ path: 'tmp/finance-' + name + '-' + width + '.png', animations: 'disabled' });
+      if (process.env.CAPTURE_UI) {
+        await p.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        await p.screenshot({ path: 'tmp/finance-' + name + '-' + width + '.png', animations: 'disabled' });
+      }
     }
     // A tab opened before revocation still has its old menu. The next query must fail on the server.
     const url = p.url();
@@ -141,6 +179,7 @@ for (const [name, path, read] of reports.slice(0,2)) {
     const dialog=page.getByRole('dialog',{name:'导出 Excel'});
     await button(page,'导出 Excel').click();
     assert.equal(await dialog.getByRole('radio').count(),1);
+    assert.doesNotMatch(await dialog.innerText(), /hongchenggzj|测试商户/);
     const file=page.waitForEvent('download');
     await button(dialog,'继续导出').click();
     assert.match((await file).suggestedFilename(),/仅汇总\.xlsx$/);

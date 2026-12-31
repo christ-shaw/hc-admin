@@ -27,7 +27,6 @@ export function describeQuery(data: FinanceQuery) {
   return {
     start, end, grain, missing, notes, coverage: '已覆盖 ' + covered + '/' + days + ' 天',
     title: data.platform === 'rrzu' ? '人人租收支' : '赞晨租金收支',
-    owner: data.platform === 'rrzu' ? data.scope.label : data.companyId,
     grouping: grain === 'day' ? '按日' : grain === 'month' ? '按月' : '区间合计',
   };
 }

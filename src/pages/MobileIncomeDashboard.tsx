@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Building2, RefreshCw, Search } from 'lucide-react';
+import { RefreshCw, Search } from 'lucide-react';
 import { getIncomeScopes, queryMobileIncome, type IncomeQuery, type IncomeReport } from '../lib/mobileIncome';
 import { IncomeResults } from '../components/IncomeResults';
+import { singleFinanceScope } from '../lib/financeScope';
 import '../styles/mobile-income.css';
 
 type Range = Pick<IncomeQuery, 'start' | 'end'>;
@@ -88,9 +89,9 @@ function Report({ query, retry }: { query: IncomeQuery; retry: () => void }) {
   return <IncomeResults report={report} />;
 }
 
-function Dashboard({ companies }: { companies: string[] }) {
+function Dashboard({ companyId }: { companyId: string }) {
   const [query, setQuery] = useState<IncomeQuery>(() => ({
-    companyId: companies[0],
+    companyId,
     granularity: 'day',
     ...rangeFor('近7天'),
   }));
@@ -108,23 +109,7 @@ function Dashboard({ companies }: { companies: string[] }) {
     <>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">收入看板</h1>
-        <div className="flex flex-wrap items-center gap-2 text-muted">
-          <Building2 size={16} aria-hidden />
-          {companies.length === 1 ? (
-            query.companyId
-          ) : (
-            <select
-              aria-label="授权公司"
-              value={query.companyId}
-              onChange={(e) => run({ ...query, companyId: e.target.value })}
-            >
-              {companies.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          )}
-          <span className="ml-1 border-l border-line pl-3">北京时间 · 人民币（元）</span>
-        </div>
+        <span className="text-muted">北京时间 · 人民币（元）</span>
       </header>
       <form
         className="glass-card mi-filter"
@@ -201,15 +186,14 @@ function Dashboard({ companies }: { companies: string[] }) {
 }
 
 export function MobileIncomeDashboard() {
-  const [companies, setCompanies] = useState<string[]>([]);
+  const [companyId, setCompanyId] = useState('');
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     getIncomeScopes()
       .then((data) => {
-        if (!data.companies.length) throw Error('当前账号没有可查询的公司');
-        if (active) setCompanies(data.companies);
+        if (active) setCompanyId(singleFinanceScope(data.companies, id => id));
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -220,8 +204,8 @@ export function MobileIncomeDashboard() {
   }, [attempt]);
   return (
     <div className="mi-dashboard space-y-4 text-sm text-ink tabular-nums">
-      {companies.length ? (
-        <Dashboard companies={companies} />
+      {companyId ? (
+        <Dashboard companyId={companyId} />
       ) : (
         <>
           <h1 className="text-2xl font-semibold">收入看板</h1>
@@ -234,7 +218,7 @@ export function MobileIncomeDashboard() {
               }}
             />
           ) : (
-            <Loading message="正在查询授权…" />
+            <Loading message="正在加载报表…" />
           )}
         </>
       )}

@@ -5,6 +5,7 @@ import { usePermission } from '../contexts/PermissionContext';
 import { FinanceExport } from '../components/FinanceExport';
 import { cols, request, status, reason, type Day, type Scope, type Summary, type Selection, type Details } from '../lib/rrzu';
 import { beijingRange } from '../lib/zanchen';
+import { singleFinanceScope } from '../lib/financeScope';
 
 const control = 'h-9 rounded-md border border-gray-300 bg-white px-3 text-sm';
 const link = 'text-primary hover:underline disabled:opacity-50';
@@ -12,8 +13,7 @@ const cell = 'whitespace-nowrap px-3 py-3 text-left';
 const numeric = 'whitespace-nowrap px-3 py-3 text-right tabular-nums';
 const amount = (n: number | null) => (n == null ? '—' : money(n));
 export function RrzuFinance() {
-  const [scopes, setScopes] = useState<Scope[]>([]);
-  const [scope, setScope] = useState('');
+  const [scope, setScope] = useState<Scope>();
   const [error, setError] = useState('');
   const [attempt, refresh] = useState(0);
   useEffect(() => {
@@ -21,9 +21,7 @@ export function RrzuFinance() {
     request<Scope[]>('scopes')
       .then((list) => {
         if (!live) return;
-        if (!list.length) throw Error('没有授权的人人租商户');
-        setScopes(list);
-        setScope(list[0].id);
+        setScope(singleFinanceScope(list, item => item.id));
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -32,26 +30,11 @@ export function RrzuFinance() {
       live = false;
     };
   }, [attempt]);
-  const current = scopes.find((s) => s.id === scope);
   return (
     <div className="finance-report rrzu-finance space-y-3 text-sm text-ink tabular-nums">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">人人租收支</h1>
-        {current && (
-          <label>
-            授权商户　
-            <select className={control} value={scope} onChange={(e) => setScope(e.target.value)}>
-              {scopes.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </header>
-      {current ? (
-        <Report key={scope} scope={current} />
+      <h1 className="text-xl font-semibold">人人租收支</h1>
+      {scope ? (
+        <Report key={scope.id} scope={scope} />
       ) : error ? (
         <p role="alert">
           {error}{' '}
@@ -66,7 +49,7 @@ export function RrzuFinance() {
           </button>
         </p>
       ) : (
-        <p>正在查询授权…</p>
+        <p>正在加载报表…</p>
       )}
     </div>
   );

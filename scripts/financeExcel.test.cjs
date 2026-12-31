@@ -50,8 +50,12 @@ test('整月全部明细保留跨日账单快照、末页、前导零、负数�
   assert.equal(calls.filter(c=>c.action==='exportPage').length,63);
   assert.equal(calls.at(-1).action,'exportFinish');
   assert.equal(files.length,1);
-  assert.equal(files[0].filename,'人人租收支_测试_商户_20261201-20261231_按月_含明细.xlsx');
+  assert.equal(files[0].filename,'人人租收支_20261201-20261231_含明细.xlsx');
   const {收支汇总:s,收支流水:l,分期账单:b}=files[0].Sheets;
+  assert.ok(calls.every(c=>c.scope==='scope'));
+  assert.equal(s.A1.v,'人人租收支');
+  assert.equal(s.B1,undefined);
+  assert.equal(s.C2.v,'按月');
   assert.equal(s['!autofilter'].ref,'A5:K6');
   assert.equal(s.K7.v,-0.51);
   assert.equal(l.D2.v,id);
@@ -106,7 +110,7 @@ test('赞晨区间合计只列一行，101 条记录、历史未拆分、截止�
     reviewDates:[],rentReceivedCents:null,rentRefundCents:null,actualRentCents:0};
   const data={platform:'zanchen',companyId:'demo',report:{total,start,end,rows:[total],granularity:'range',
     snapshotId:'s',exportKey:'key'}};
-  const {run,files}=setup(({action,page,source,snapshotId,pageSize})=>{
+  const {run,files,calls}=setup(({action,page,source,snapshotId,pageSize})=>{
     if(action!=='exportPage')return;
     const count=source==='trade'?101:0;
     const rows=Array.from({length:Math.min(pageSize,count-(page-1)*pageSize)},(_,i)=>({
@@ -116,6 +120,11 @@ test('赞晨区间合计只列一行，101 条记录、历史未拆分、截止�
   });
   await run(data);
   const {租金汇总:s,交易流水:l,技术服务费:b}=files[0].Sheets;
+  assert.ok(calls.every(c=>c.companyId===data.companyId));
+  assert.equal(files[0].filename,'赞晨租金收支_20261201-20261231_含明细.xlsx');
+  assert.equal(s.A1.v,'赞晨租金收支');
+  assert.equal(s.B1,undefined);
+  assert.equal(s.C2.v,'区间合计');
   assert.match(s.B5.v,/部分覆盖/);
   assert.equal(s.B7.v,'未拆分');
   assert.equal(s.H7.v,0);

@@ -67,7 +67,7 @@ function ExportDialog({ data, allowDetails, close }: { data: FinanceQuery; allow
       <button type="button" aria-label="关闭导出" onClick={cancel} className="rounded p-1 text-muted hover:bg-canvas"><X size={18}/></button>
     </header>
     <div className="space-y-1 rounded-lg bg-canvas px-4 py-3">
-      <div className="break-all font-medium">{q.title} · {q.owner}</div>
+      <div className="break-all font-medium">{q.title}</div>
       <div>{q.start} 至 {q.end} · {q.grouping}</div>
       <div className="text-xs text-muted">{q.coverage} · 北京时间</div>
     </div>

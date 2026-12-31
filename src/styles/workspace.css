@@ -685,8 +685,6 @@
 .purchase-row > div:nth-child(n+4):nth-child(-n+6) { text-align: right; }
 .purchase-row > div:last-child { position: sticky; right: 0; background: inherit; border-left: 1px solid var(--hc-border); }
 .purchase-row small { font-size: 12px; display: block; color: var(--hc-muted); }
-.finance-report > header { gap: 8px; }
-.finance-report > header :is(label,select) { max-width: 100%; min-width: 0; }
 .finance-report .glass-card { border-radius: var(--hc-radius); }
 .finance-report :is(input, select) { min-height: 34px; }
 .finance-report table { font-size: 13px; }
