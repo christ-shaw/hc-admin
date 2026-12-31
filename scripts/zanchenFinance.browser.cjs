@@ -6,6 +6,7 @@ const { build } = require('esbuild');
 
 test('财务角色入口、三类明细、缺口和失效快照均使用已发布数据',async t=>{
   const {outputFiles}=await build({
+    outdir: 'tmp/zanchen-test',
     stdin:{loader:'tsx',resolveDir:path.join(__dirname,'..'),contents:`
       import {createRoot} from 'react-dom/client';
       import {PermissionProvider,usePermission} from './src/contexts/PermissionContext';
@@ -60,7 +61,8 @@ test('财务角色入口、三类明细、缺口和失效快照均使用已发�
       return {success:true,data:{start:range.start,end:range.end,source,page,pageSize,snapshotId,total:rows.length,rows}};
     });
     await page.setContent('<div id="app"></div>');
-    await page.addScriptTag({content:outputFiles[0].text});
+    await page.addStyleTag({content:outputFiles.find(f=>f.path.endsWith('.css')).text});
+    await page.addScriptTag({content:outputFiles.find(f=>f.path.endsWith('.js')).text});
     return page;
   }
   const route=['/finance/zanchen-transactions'];
@@ -100,7 +102,7 @@ test('财务角色入口、三类明细、缺口和失效快照均使用已发�
   expired=false;
   expiresAt=new Date(Date.now()-1000).toISOString();
   const count=calls.length;
-  await page.getByRole('button',{name:'查询',exact:true}).click();
+  await page.getByRole('button',{name:'刷新',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'快照已失效'}).waitFor();
   assert.deepEqual(calls.slice(count).map(c=>c.action),['summary']);
 

@@ -727,9 +727,6 @@
   mask-image: linear-gradient(var(--fade-axis), var(--fade-start, black), black 20px, black calc(100% - 20px), var(--fade-end, black));
 }
 @media (max-width: 640px) {
-  .rrzu-finance .rrzu-range { gap: 8px; padding: 12px; }
-  .rrzu-range > svg { display: none; }
-  .rrzu-range input[type="date"] { min-width: 0; width: calc(50% - 16px); padding-inline: 4px; font-size: 13px; }
   .rrzu-finance input[type="checkbox"] { min-height: 0; }
   .rrzu-days thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .rrzu-days, .rrzu-days tbody { display: block; }

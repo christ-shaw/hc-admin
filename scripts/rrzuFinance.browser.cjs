@@ -6,6 +6,7 @@ const { chromium } = require('./paijitang-local/node_modules/playwright');
 const { readFileSync } = require('node:fs');
 test('RRZU permission, coverage, details, paging, review, mobile and merchant isolation', async (t) => {
   const { outputFiles } = await build({
+    outdir: 'tmp/rrzu-test',
     stdin: {
       resolveDir: path.join(__dirname, '..'),
       loader: 'tsx',
@@ -153,7 +154,8 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
     await p.setContent('<div id="app"></div>');
     if (process.env.HC_TEST_CSS)
       await p.addStyleTag({ content: readFileSync(process.env.HC_TEST_CSS, 'utf8') });
-    await p.addScriptTag({ content: outputFiles[0].text });
+    await p.addStyleTag({content:outputFiles.find(f=>f.path.endsWith('.css')).text});
+    await p.addScriptTag({ content: outputFiles.find(f=>f.path.endsWith('.js')).text });
     return p;
   }
   const denied = await mount(['zanchen:read']);
@@ -194,8 +196,10 @@ test('RRZU permission, coverage, details, paging, review, mobile and merchant is
     .waitFor();
   assert.equal(await restricted.getByText(/查看明细|待核明细|重试核算/).count(), 0);
   assert.equal(await restricted.getByText(/R企业租|#101/).count(), 0);
-  await restricted.getByLabel('汇总方式').selectOption('day');
-  await restricted.getByRole('button', { name: '查询' }).click();
+  await restricted.getByRole('button', { name: '按月' }).click();
+  await restricted.getByText(/3,030.00/).first().waitFor();
+  assert.equal(calls.at(-1).grain, 'month');
+  await restricted.getByRole('button', { name: '按日' }).click();
   await restricted
     .getByText(/3,030.00/)
     .first()

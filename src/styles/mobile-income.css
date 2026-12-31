@@ -7,18 +7,6 @@
 .mi-dashboard h2 { font-size: 16px; font-weight: 600; }
 .mi-dashboard :is(button,summary,input,select):focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .mi-dashboard button:disabled { opacity: .5; cursor: not-allowed; }
-.mi-filter, .mi-grain, .mi-shortcuts, .mi-range, .mi-submit { display: flex; align-items: center; }
-.mi-filter { padding: 14px 16px; flex-wrap: wrap; gap: 10px 16px; }
-.mi-grain { background: #edf1f7; border-radius: 8px; padding: 3px; }
-.mi-grain button { border-radius: 6px; padding: 6px 16px; color: #596579; }
-.mi-grain button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #14223a1a; color: #2563eb; font-weight: 600; }
-.mi-shortcuts { flex-wrap: wrap; gap: 2px; }
-.mi-shortcuts button { border-radius: 6px; padding: 7px 10px; color: #495970; }
-.mi-shortcuts button:hover, .mi-shortcuts button[aria-pressed=true] { color: #2563eb; background: #edf4ff; }
-.mi-range { margin-left: auto; gap: 8px; }
-.mi-range input { min-width: 0; width: 142px; border: 1px solid #d7dfea; border-radius: 6px; height: 36px; padding: 0 8px; }
-.mi-submit { height: 36px; justify-content: center; gap: 6px; padding: 0 15px; color: white; background: #2563eb; border-radius: 6px; }
-.mi-submit:hover { background: #174cbd; }
 .mi-cards, .mi-panels { display: grid; gap: 16px; }
 .mi-cards { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .mi-card { color: #596579; padding: 12px 16px; overflow-wrap: anywhere; }
@@ -60,8 +48,6 @@
 .mi-periods tbody th { background: white; }
 .mi-periods tbody tr:hover > * { background: #f5f9ff; }
 @container (max-width: 960px) {
-  .mi-filter { justify-content: space-between; }
-  .mi-range { margin: 0; }
   .mi-card { padding: 14px; }
   .mi-panels { grid-template-columns: minmax(0,1fr) minmax(340px,1fr); }
 }
@@ -72,12 +58,7 @@
   .mi-card strong { font-size: clamp(17px,4.5cqw,24px); }
 }
 @container (max-width: 480px) {
-  .mi-filter, .mi-panel, .mi-card { padding: 12px; }
-  .mi-shortcuts { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
-  .mi-shortcuts button { padding: 6px 4px; font-size: 13px; }
-  .mi-range { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; }
-  .mi-range input { width: 100%; padding: 0 3px; font-size: 12px; }
-  .mi-submit { grid-column: 1/-1; }
+  .mi-panel, .mi-card { padding: 12px; }
   .mi-card svg { display: none; }
   .mi-comparison :is(th,td) { padding: 9px 2px; font-size: 12px; }
   .mi-comparison { table-layout: fixed; }

@@ -1,0 +1,26 @@
+.mi-filter, .mi-grain, .mi-shortcuts, .mi-range, .mi-submit { display: flex; align-items: center; }
+.mi-filter { padding: 14px 16px; flex-wrap: wrap; gap: 10px 16px; }
+.mi-grain { background: #edf1f7; border-radius: 8px; padding: 3px; }
+.mi-grain button { border-radius: 6px; padding: 6px 16px; color: #596579; }
+.mi-grain button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #14223a1a; color: #2563eb; font-weight: 600; }
+.mi-shortcuts { flex-wrap: wrap; gap: 2px; }
+.mi-shortcuts button { border-radius: 6px; padding: 7px 10px; color: #495970; }
+.mi-shortcuts button:hover, .mi-shortcuts button[aria-pressed=true] { color: #2563eb; background: #edf4ff; }
+.mi-range { margin-left: auto; gap: 8px; }
+.mi-range input { min-width: 0; width: 142px; border: 1px solid #d7dfea; border-radius: 6px; height: 36px; padding: 0 8px; }
+.mi-submit { height: 36px; justify-content: center; gap: 6px; padding: 0 15px; color: white; background: #2563eb; border-radius: 6px; }
+.mi-submit:hover { background: #174cbd; }
+.finance-report { container-type: inline-size; min-width: 0; }
+.finance-report :is(.mi-filter, .mi-grain) button:disabled { opacity: .5; cursor: not-allowed; }
+@container (max-width: 960px) {
+  .mi-filter { justify-content: space-between; }
+  .mi-range { margin: 0; }
+}
+@container (max-width: 540px) {
+  .mi-filter { padding: 12px; }
+  .mi-shortcuts { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+  .mi-shortcuts button { padding: 6px 4px; font-size: 13px; }
+  .mi-range { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; }
+  .mi-range input { width: 100%; padding: 0 3px; font-size: 12px; }
+  .mi-range button { grid-column: 1/-1; justify-content: center; }
+}

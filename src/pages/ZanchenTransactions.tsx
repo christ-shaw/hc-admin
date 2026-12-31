@@ -1,8 +1,10 @@
 import { formatCents as money } from '../utils/format';
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown, CircleAlert, Search } from 'lucide-react';
+import { CalendarDays, ChevronDown, CircleAlert } from 'lucide-react';
 import { usePermission } from '../contexts/PermissionContext';
-import { beijingRange, columns, displayTime, metricSource, request,
+import { FinanceDateFilter, RentGrouping, useDateDraft } from '../components/FinanceFilters';
+import { beijingRange } from '../lib/financeDates';
+import { columns, displayTime, metricSource, request,
   type Grain, type Period, type Report, type Selection } from '../lib/zanchen';
 import { FinanceExport } from '../components/FinanceExport';
 import { DICT_CODES, useDictionaries } from '../contexts/DictionaryContext';
@@ -11,11 +13,7 @@ import { ZanchenCalculations } from '../components/ZanchenCalculations';
 import { RentOverlapReview } from '../components/RentOverlapReview';
 import { singleFinanceScope } from '../lib/financeScope';
 
-const grains = { month:'按月', day:'按日', range:'区间合计' } as const;
 const labels = { month:'月份', day:'日期', range:'期间' };
-const presets = ['本月','上月','昨日'] as const;
-const inputStyle = 'h-9 min-w-0 rounded-md border border-gray-300 bg-white px-2 text-sm focus:border-primary';
-const buttonStyle = 'inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-white hover:bg-primary-hover disabled:opacity-50';
 
 export function ZanchenTransactions() {
   const { can } = usePermission();
@@ -49,18 +47,14 @@ export function ZanchenTransactions() {
 function RentReport({companyId,allowDetails,canCalculate,canReview}:{canCalculate:boolean;companyId:string;allowDetails:boolean;canReview:boolean}) {
   const {can} = usePermission();
   const {getLabel} = useDictionaries();
-  const [dates,setDates] = useState(()=>beijingRange('本月'));
-  const [grain,setGrain] = useState<Grain>('month');
-  const [query,setQuery] = useState(()=>({...dates,granularity:grain}));
+  const [query,setQuery] = useState(()=>({...beijingRange('近7天'),granularity:'day' as Grain}));
+  const dates = useDateDraft(query);
+  const {dirty} = dates;
   const [report,setReport] = useState<Report>();
   const [error,setError] = useState('');
   const [selection,setSelection] = useState<Selection>({source:'trade'});
   const [detailRevision,setDetailRevision] = useState(0);
   const detailRef = useRef<HTMLDivElement>(null);
-  const {start,end} = dates;
-  const invalid = !start || !end || start > end ? '请选择有效的起止日期' :
-    Date.parse(end)-Date.parse(start) >= 366*86400000 ? '单次最多查询 366 天' : '';
-  const dirty = start !== query.start || end !== query.end;
   useEffect(()=>{
     let live = true;
     request<Report>('summary',{companyId,...query}).then(data=>{
@@ -68,13 +62,11 @@ function RentReport({companyId,allowDetails,canCalculate,canReview}:{canCalculat
     }).catch(e=>{ if (live) setError(e.message); });
     return ()=>{ live=false; };
   },[companyId,query]);
-  function run(range=dates, granularity=grain) {
-    setDates(range);
-    setGrain(granularity);
+  function run(next=query) {
     setReport(undefined);
     setSelection({source:'trade'});
     setError('');
-    setQuery({...range,granularity});
+    setQuery({...next});
   }
   function select(next:Selection) {
     setSelection(next);
@@ -86,45 +78,28 @@ function RentReport({companyId,allowDetails,canCalculate,canReview}:{canCalculat
   }
   const canDrill = !!(allowDetails && report?.snapshotId && report.total.coveredDays);
   return <>
-    <section className="glass-card overflow-hidden" aria-label="租金汇总查询">
-      <form className="flex flex-wrap items-center gap-3 p-4" onSubmit={e=>{e.preventDefault(); if (!invalid) run();}}>
-        <div className="inline-flex rounded-md bg-canvas p-1" role="group" aria-label="汇总方式">
-          {(Object.keys(grains) as Grain[]).map(key=><button type="button" key={key} aria-pressed={grain===key}
-            className={'rounded px-3 py-1 font-medium '+(grain===key?'bg-white text-primary shadow-sm':'text-muted hover:text-primary')}
-            onClick={()=>{if (invalid) setGrain(key); else run(dates,key);}}>{grains[key]}</button>)}
-        </div>
-        <div className="flex items-center gap-2">
-          <input type="date" aria-label="开始日期" value={start} className={inputStyle}
-            onChange={e=>setDates({...dates,start:e.target.value})} />
-          <span className="text-muted">至</span>
-          <input type="date" aria-label="结束日期" value={end} className={inputStyle}
-            onChange={e=>setDates({...dates,end:e.target.value})} />
-        </div>
-        <button className={buttonStyle} disabled={!!invalid}><Search size={16}/>查询</button>
+    <FinanceDateFilter query={query} dates={dates} onApply={range=>run({...query,...range})}>
         {can('zanchen:export') && (
           <FinanceExport
-            data={report && !invalid && !dirty && grain===query.granularity && !error ? {
+            data={report && !dirty && !error ? {
               platform:'zanchen', companyId, report, merchantName:code=>getLabel(DICT_CODES.salesChannel,code),
             } : undefined}
             allowDetails={allowDetails && !!report?.snapshotId}
           />
         )}
-        <div className="flex items-center gap-1">
-          {presets.map(label=>{
-            const range=beijingRange(label);
-            const selected=start===range.start && end===range.end;
-            return <button type="button" key={label} aria-pressed={selected} onClick={()=>run(range)}
-              className={'rounded px-2 py-1 hover:bg-blue-50 '+(selected?'font-medium text-primary':'text-muted')}>{label}</button>;
-          })}
+    </FinanceDateFilter>
+    <section className="glass-card overflow-hidden" aria-label="租金汇总查询">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="font-semibold">租金汇总</h2>
+          <span className="text-muted">{query.start} 至 {query.end}</span>
         </div>
-      </form>
-      {(invalid || dirty || query.granularity !== grain) && <p role="status" className="query-draft mx-5 mb-4">
-        {invalid || '日期已修改，请点击查询。'} 上次查询为 {query.start} 至 {query.end}
-      </p>}
+        <RentGrouping value={query.granularity} onChange={granularity=>run({...query,granularity})} />
+      </div>
       {error ? <p role="alert" className="px-5 pb-5 text-danger">{error}</p> :
         !report ? <p className="p-6 text-center text-muted" role="status">正在读取已发布租金…</p> : <>
           <Coverage total={report.total} />
-          <Summary report={report} onSelect={canDrill && !invalid && !dirty && grain===query.granularity ? openDetail : undefined}/>
+          <Summary report={report} onSelect={canDrill && !dirty ? openDetail : undefined}/>
           <div className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line px-5 py-3 text-xs text-muted">
             <span>平台收租金 = 租金收款 − 租金退款</span>
             <span>实收租金 = 平台收租金 + 线下收租金 − 支付服务费支出 − 大订单服务费</span>
@@ -132,13 +107,13 @@ function RentReport({companyId,allowDetails,canCalculate,canReview}:{canCalculat
           </div>
         </>}
     </section>
-    {!invalid && !dirty && grain===query.granularity && report && canDrill && !!report.overlaps?.length &&
+    {!dirty && report && canDrill && !!report.overlaps?.length &&
       <RentOverlapReview key={report.snapshotId} companyId={companyId} report={report}
         canReview={canReview} refresh={()=>run()} />}
-    {!invalid && !dirty && grain===query.granularity && report &&
+    {!dirty && report &&
       <ZanchenCalculations companyId={companyId} days={report.calculations || []}
         allowDetails={allowDetails} canCalculate={canCalculate} refresh={()=>run()}/>}
-    {!invalid && !dirty && grain===query.granularity && report && canDrill &&
+    {!dirty && report && canDrill &&
       <div ref={detailRef}>
         <RentDetails key={detailRevision} companyId={companyId} report={report}
           selection={selection} onSelect={select} />

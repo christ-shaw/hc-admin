@@ -1,3 +1,4 @@
+import type { FinanceGrain } from './financeDates';
 import { callFunction } from './cloudbase';
 
 export async function request<T>(action: string, params: Record<string, unknown> = {}) {
@@ -54,7 +55,7 @@ export type Detail = {
 };
 export type Details = { snapshotId:string; source:Source; start:string; end:string; pageSize:number; rows:Detail[]; page:number; total:number };
 
-export type Grain = 'month' | 'day' | 'range';
+export type Grain = FinanceGrain;
 export type Source = 'trade' | 'bill' | 'hc';
 export type Metric = Exclude<typeof columns[number][0], 'actualRentCents'>;
 export const metricSource: Record<Metric,Source> = {
@@ -63,14 +64,6 @@ export const metricSource: Record<Metric,Source> = {
 export type Selection = { source:Source; period?:string; metric?:Metric };
 export type DetailFilter = Selection & { keyword:string; state:'all'|'included'|'excluded'|'overlap' };
 export const pageSize = 20;
-
-export function beijingRange(preset:'本月'|'上月'|'昨日', now = Date.now()) {
-  const today = new Date(now + 8*3600000).toISOString().slice(0,10);
-  const first = today.slice(0,7)+'-01';
-  if (preset === '本月') return { start:first, end:today };
-  const end = new Date(Date.parse(preset === '昨日' ? today : first) - 86400000).toISOString().slice(0,10);
-  return { start:preset === '昨日' ? end : end.slice(0,7)+'-01', end };
-}
 
 function matches(row:Detail, {keyword,state}:DetailFilter) {
   if (state === 'excluded' && row.included) return false;

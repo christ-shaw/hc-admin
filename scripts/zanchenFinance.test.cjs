@@ -34,10 +34,26 @@ function load(callFunction) {
   return api;
 }
 
+function loadDates() {
+  const api={};
+  const dates=ts.transpileModule(fs.readFileSync(require.resolve('../src/lib/financeDates.ts'),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+  }).outputText;
+  new Function('exports',dates)(api);
+  return api;
+}
+
 test('北京时间月初、跨年和闰月日期快捷选项', ()=>{
-  const {beijingRange}=load();
+  const {beijingRange,validRange}=loadDates();
   const jan=Date.parse('2026-12-31T16:00:00Z');
-  assert.deepEqual(beijingRange('本月',jan),{start:'2027-01-01',end:'2027-01-01'});
+  assert.equal(validRange(beijingRange('本月',jan)),false);
+  assert.deepEqual(beijingRange('本月',jan+86400000),{start:'2027-01-01',end:'2027-01-01'});
+  assert.deepEqual(beijingRange('近7天',jan),{start:'2026-12-25',end:'2026-12-31'});
+  assert.deepEqual(beijingRange('近30天',jan),{start:'2026-12-02',end:'2026-12-31'});
+  assert.deepEqual(beijingRange('近3个月',jan),{start:'2026-10-01',end:'2026-12-31'});
+  assert.equal(validRange({start:'2024-01-01',end:'2024-12-31'}),true);
+  assert.equal(validRange({start:'2024-01-01',end:'2025-01-01'}),false);
+  assert.equal(validRange({start:'2025-02-29',end:'2025-03-01'}),false);
   assert.deepEqual(beijingRange('昨日',jan),{start:'2026-12-31',end:'2026-12-31'});
   assert.deepEqual(beijingRange('上月',jan),{start:'2026-12-01',end:'2026-12-31'});
   assert.deepEqual(beijingRange('上月',Date.parse('2024-03-01')),{start:'2024-02-01',end:'2024-02-29'});

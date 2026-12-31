@@ -1,13 +1,12 @@
 import { formatCents as money } from '../utils/format';
 import { useEffect, useState } from 'react';
-import { CalendarDays, RefreshCw } from 'lucide-react';
+import { FinanceDateFilter, RentGrouping, useDateDraft } from '../components/FinanceFilters';
 import { usePermission } from '../contexts/PermissionContext';
 import { FinanceExport } from '../components/FinanceExport';
 import { cols, request, status, reason, type Day, type Scope, type Summary, type Selection, type Details } from '../lib/rrzu';
-import { beijingRange } from '../lib/zanchen';
+import { beijingRange, type FinanceGrain } from '../lib/financeDates';
 import { singleFinanceScope } from '../lib/financeScope';
 
-const control = 'h-9 rounded-md border border-gray-300 bg-white px-3 text-sm';
 const link = 'text-primary hover:underline disabled:opacity-50';
 const cell = 'whitespace-nowrap px-3 py-3 text-left';
 const numeric = 'whitespace-nowrap px-3 py-3 text-right tabular-nums';
@@ -57,20 +56,14 @@ export function RrzuFinance() {
 
 function Report({ scope }: { scope: Scope }) {
   const { can } = usePermission();
-  const [range, setRange] = useState(() => beijingRange('本月'));
-  const [grain, setGrain] = useState('month');
-  const [query, setQuery] = useState({ ...range, grain });
+  const [query, setQuery] = useState(() => ({ ...beijingRange('近7天'), grain: 'day' as FinanceGrain }));
+  const dates = useDateDraft(query);
+  const { dirty } = dates;
   const [result, setResult] = useState<Summary>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [selected, select] = useState<Selection>();
   const [exceptions, setExceptions] = useState(false);
-  const invalid =
-    !range.start ||
-    !range.end ||
-    range.end < range.start ||
-    Date.parse(range.end) - Date.parse(range.start) >= 366 * 86400000;
-  const dirty = query.start !== range.start || query.end !== range.end || query.grain !== grain;
   function run(next = query) {
     setError('');
     select(undefined);
@@ -105,69 +98,14 @@ function Report({ scope }: { scope: Scope }) {
   const total = result?.total;
   return (
     <>
-      <form
-        className="rrzu-range glass-card flex flex-wrap items-center gap-3 p-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!invalid && !busy) run({ ...range, grain });
-        }}
-      >
-        <CalendarDays size={18} className="text-muted" />
-        <input
-          className={control}
-          aria-label="开始日期"
-          type="date"
-          value={range.start}
-          onChange={(e) => setRange({ ...range, start: e.target.value })}
-        />
-        至
-        <input
-          className={control}
-          aria-label="结束日期"
-          type="date"
-          value={range.end}
-          onChange={(e) => setRange({ ...range, end: e.target.value })}
-        />
-        <select
-          className={control}
-          aria-label="汇总方式"
-          value={grain}
-          onChange={(e) => setGrain(e.target.value)}
-        >
-          <option value="month">按月</option>
-          <option value="day">按日</option>
-          <option value="range">区间合计</option>
-        </select>
-        <button
-          disabled={invalid || busy}
-          className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-white disabled:opacity-50"
-        >
-          <RefreshCw size={15} />
-          {dirty ? '查询' : '刷新'}
-        </button>
+      <FinanceDateFilter query={query} dates={dates} busy={busy} onApply={(range) => run({ ...query, ...range })}>
         {can('rrzu:export') && (
           <FinanceExport
-            data={result && !dirty && !invalid && !busy && !error ? { platform: 'rrzu', scope, query, report: result } : undefined}
+            data={result && !dirty && !busy && !error ? { platform: 'rrzu', scope, query, report: result } : undefined}
             allowDetails={scope.detail && can('rrzu:detail')}
           />
         )}
-        {(['本月', '上月', '昨日'] as const).map((name) => (
-          <button
-            type="button"
-            key={name}
-            className={link}
-            disabled={busy}
-            onClick={() => {
-              const next = beijingRange(name);
-              setRange(next);
-              run({ ...next, grain });
-            }}
-          >
-            {name}
-          </button>
-        ))}
-        {invalid && <span className="text-danger">请选择 366 天以内的有效日期区间</span>}
-      </form>
+      </FinanceDateFilter>
       {error && (
         <p role="alert" className="text-danger">
           {error}
@@ -190,6 +128,7 @@ function Report({ scope }: { scope: Scope }) {
                 已发布 {total.covered} 天　待核对 {total.review} 天　处理中 {total.pending} 天　未交付{' '}
                 {total.missing} 天
               </div>
+              <RentGrouping value={query.grain} busy={busy} onChange={(grain) => run({ ...query, grain })} />
             </div>
             <p className="px-4 pb-2 text-xs text-muted sm:hidden">左右滑动查看各项收支</p>
             <div className="overflow-x-auto">
@@ -280,6 +219,7 @@ function Report({ scope }: { scope: Scope }) {
                                   <button
                                     key={v + i}
                                     className={link}
+                                    disabled={dirty || busy}
                                     onClick={() =>
                                       select({
                                         day: d.day,
@@ -295,7 +235,7 @@ function Report({ scope }: { scope: Scope }) {
                                 ),
                             )}
                           {scope.calculate && ['retry', 'review'].includes(d.status) && (
-                            <button className={link} disabled={busy} onClick={() => retry(d)}>
+                            <button className={link} disabled={dirty || busy} onClick={() => retry(d)}>
                               重试核算
                             </button>
                           )}
@@ -309,7 +249,7 @@ function Report({ scope }: { scope: Scope }) {
               <p className="p-4 text-muted">没有待核对或重试的账日</p>
             )}
           </section>
-          {selected && (
+          {!dirty && selected && (
             <Detail key={JSON.stringify(selected)} scope={scope.id} selected={selected} select={select} />
           )}
         </>

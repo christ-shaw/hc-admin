@@ -23,6 +23,9 @@ async function verifyDownloads(page, platform) {
   for (const [width,height] of [[1536,864],[1920,1080],[2560,1440],[3840,2160]]) {
     const details = width === 1920 || width === 3840;
     await page.setViewportSize({width,height});
+    const grouping = width === 1536 ? '按日' : width === 2560 ? '区间合计' : '按月';
+    await page.getByRole('group',{name:'汇总方式'}).getByRole('button',{name:grouping}).click();
+    assert.ok(await page.locator('.mi-filter').evaluate(el => el.scrollWidth <= el.clientWidth));
     await button.click();
     await dialog.getByText(/2026-12-14 至 2026-12-15/).waitFor();
     await dialog.getByText(title,{exact:true}).waitFor();
@@ -40,7 +43,7 @@ async function verifyDownloads(page, platform) {
     assert.deepEqual(wb.SheetNames,details ? names : names.slice(0,1));
     const summary = XLSX.utils.sheet_to_json(wb.Sheets[names[0]],{header:1});
     assert.deepEqual(summary[0],[title]);
-    assert.equal(summary[1][2],'按月');
+    assert.equal(summary[1][2],grouping);
     assert.ok(summary.some(row=>row[0]==='缺失日期' && row[1]==='2026-12-14'));
     assert.equal(summary.at(-1).at(-1),rrzu ? 3030 : 229);
     if (details) {

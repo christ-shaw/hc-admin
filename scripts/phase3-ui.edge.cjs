@@ -321,8 +321,7 @@ test('赞晨租金收支编辑日期保留上次汇总，暂时关闭明细入�
 
 test('人人租区间合计只显示一行，账日左对齐、金额右对齐',async t=>{
   const p=await screen(t,'finance/rrzu-transactions',fixture);
-  await p.getByLabel('汇总方式').selectOption('range');
-  await button(p,'查询').click();
+  await button(p,'区间合计').click();
   const rows=p.getByRole('region',{name:'净入账汇总'}).locator('tbody tr');
   await rows.first().waitFor();
   assert.equal(await rows.count(),1);

@@ -120,7 +120,7 @@ for (const [name, path, read, label] of reports) {
     // A tab opened before revocation still has its old menu. The next query must fail on the server.
     const url = p.url();
     permissions.data.actionPermissions.pop();
-    await button(p, name === 'manageZanchenTransactions' ? '查询' : '刷新').click();
+    await button(p, '刷新').click();
     await p.getByText(/未授权/).first().waitFor();
     await p.locator('[aria-label="' + label + '"]:visible').waitFor({ state: 'hidden' });
     assert.equal(calls.at(-1).action, 'summary');
@@ -187,5 +187,55 @@ for (const [name, path, read] of reports.slice(0,2)) {
     permissions.data.actionPermissions.pop();
     await button(dialog,'继续导出').click();
     await dialog.getByRole('alert').filter({hasText:/未授权|无租金导出权限/}).waitFor();
+  });
+}
+
+for (const [name,path,read,label] of reports.filter(([name]) => name !== 'mobileIncomeDashboard')) {
+  test(label + '快捷日期独立于汇总方式，切换汇总保留待查询日期', async t => {
+    const permissions = role(['/', path], [read]);
+    const main = handler(name, permissions.data);
+    const queries = [];
+    const p = await screen(t, path.slice(1), async (fn, data) => {
+      if (fn === 'getUserRole') return permissions;
+      if (fn !== name) return;
+      const result = await main(data);
+      if (data.action === 'summary') queries.push([data.start, data.end, data.grain ?? data.granularity]);
+      return result;
+    }, '', desktop);
+    const report = p.locator('[aria-label="' + label + '"]:visible').first();
+    const shortcuts = p.getByRole('group', { name:'快捷日期' });
+    const grouping = p.getByRole('group', { name:'汇总方式' });
+    const pressed = group => group.locator('[aria-pressed=true]').allInnerTexts();
+    await report.waitFor();
+    assert.equal(await p.locator('.mi-filter .mi-grain').count(), 0);
+    assert.deepEqual(await pressed(shortcuts), ['近7天']);
+    assert.deepEqual(await pressed(grouping), ['按日']);
+    await p.clock.setFixedTime(new Date('2026-12-31T02:00:00Z'));
+    await button(grouping, '按月').click();
+    await report.waitFor();
+    assert.deepEqual(queries.at(-1), [...queries[0].slice(0,2), 'month']);
+    for (const [preset,start,end = '2026-12-30'] of [
+      ['昨日','2026-12-30'], ['近7天','2026-12-24'], ['近30天','2026-12-01'],
+      ['本月','2026-12-01'], ['上月','2026-11-01','2026-11-30'], ['近3个月','2026-10-01'],
+    ]) {
+      await button(shortcuts, preset).click();
+      await report.waitFor();
+      assert.deepEqual(queries.at(-1), [start,end,'month']);
+      assert.deepEqual(await pressed(shortcuts), [preset]);
+      assert.deepEqual(await pressed(grouping), ['按月']);
+    }
+    const start = p.getByLabel('开始日期', {exact:true});
+    await start.fill('2026-11-09');
+    await button(grouping, '区间合计').click();
+    await report.waitFor();
+    assert.deepEqual(queries.at(-1), ['2026-10-01','2026-12-30','range']);
+    assert.equal(await start.inputValue(), '2026-11-09');
+    assert.deepEqual(await pressed(shortcuts), []);
+    await button(p, '查询').click();
+    await report.waitFor();
+    assert.deepEqual(queries.at(-1), ['2026-11-09','2026-12-30','range']);
+    await start.fill('2025-01-01');
+    assert.ok(await button(p, '查询').isDisabled());
+    await p.locator('.mi-filter [role=alert]').waitFor();
   });
 }
