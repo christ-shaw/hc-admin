@@ -120,9 +120,11 @@ for (const [name, path, read, label] of reports) {
     // A tab opened before revocation still has its old menu. The next query must fail on the server.
     const url = p.url();
     permissions.data.actionPermissions.pop();
-    await button(p, '刷新').click();
+    const dashboard = name === 'mobileIncomeDashboard';
+    await button(dashboard ? p.getByRole('region', { name: label }) : p, '刷新').click();
     await p.getByText(/未授权/).first().waitFor();
     await p.locator('[aria-label="' + label + '"]:visible').waitFor({ state: 'hidden' });
+    if (dashboard) assert.equal(await p.getByRole('region', { name:'收入趋势' }).count(), 0);
     assert.equal(calls.at(-1).action, 'summary');
     assert.equal(calls.at(-1).success, false);
     assert.match(calls.at(-1).error, /未授权/);

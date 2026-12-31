@@ -3,20 +3,22 @@ import { RefreshCw, Search } from 'lucide-react';
 import { beijingRange, presets, validRange, type FinanceGrain, type FinanceRange, type Preset } from '../lib/financeDates';
 import '../styles/finance-filters.css';
 
-export function useDateDraft({ start, end }: FinanceRange) {
+export function useDateDraft({ start, end }: FinanceRange, initialPreset: Preset = '近7天') {
   const [draft, setDraft] = useState({ start, end });
-  return { draft, setDraft, dirty: draft.start !== start || draft.end !== end };
+  const [shortcut, setShortcut] = useState<Preset | null>(initialPreset);
+  return { draft, setDraft, shortcut, setShortcut, dirty: draft.start !== start || draft.end !== end };
 }
 
-export function FinanceDateFilter({ query, dates, onApply, busy = false, children }: {
+export function FinanceDateFilter({ query, dates, onApply, busy = false, children, options = presets, prefix = '' }: {
   query: FinanceRange;
   dates: ReturnType<typeof useDateDraft>;
-  onApply: (range: FinanceRange) => void;
+  onApply: (range: FinanceRange, preset?: Preset | null) => void;
+  options?: readonly Preset[];
+  prefix?: string;
   busy?: boolean;
   children?: ReactNode;
 }) {
-  const { draft, setDraft, dirty } = dates;
-  const [shortcut, setShortcut] = useState<Preset | null>('近7天');
+  const { draft, setDraft, dirty, shortcut, setShortcut } = dates;
   const valid = validRange(draft);
   return (
     <form
@@ -25,11 +27,11 @@ export function FinanceDateFilter({ query, dates, onApply, busy = false, childre
         e.preventDefault();
         if (!valid || busy) return;
         if (dirty) setShortcut(null);
-        onApply(draft);
+        onApply(draft, dirty ? null : undefined);
       }}
     >
       <div role="group" aria-label="快捷日期" className="mi-shortcuts">
-        {presets.map((name) => {
+        {options.map((name) => {
           const range = beijingRange(name);
           return (
             <button
@@ -43,7 +45,7 @@ export function FinanceDateFilter({ query, dates, onApply, busy = false, childre
                 if (!validRange(next)) return;
                 setShortcut(name);
                 setDraft(next);
-                onApply(next);
+                onApply(next, name);
               }}
             >
               {name}
@@ -53,7 +55,7 @@ export function FinanceDateFilter({ query, dates, onApply, busy = false, childre
       </div>
       <div className="mi-range">
         <input
-          aria-label="开始日期"
+          aria-label={prefix + '开始日期'}
           type="date"
           disabled={busy}
           required
@@ -62,7 +64,7 @@ export function FinanceDateFilter({ query, dates, onApply, busy = false, childre
         />
         <span className="text-muted">至</span>
         <input
-          aria-label="结束日期"
+          aria-label={prefix + '结束日期'}
           type="date"
           disabled={busy}
           required

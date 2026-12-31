@@ -1,5 +1,5 @@
 import { formatCents as money } from '../utils/format';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { AlertCircle, ChevronDown, CircleDollarSign, Landmark, ReceiptText, Wallet } from 'lucide-react';
 import {
   Bar,
@@ -25,7 +25,7 @@ const income = (m: IncomeMetrics) => (m.state === 'complete' ? m.actualRentCents
 const offline = (m: IncomeMetrics) => (m.knownNetCents == null ? null : m.offlineRentCents);
 const interval = (p: IncomePeriod) => (p.start === p.end ? p.start : p.start + ' 至 ' + p.end);
 
-function Status({ state }: { state: IncomeState }) {
+export function Status({ state }: { state: IncomeState }) {
   return <span className={'mi-status mi-' + state}>{labels[state]}</span>;
 }
 function Net({ value }: { value: IncomeMetrics }) {
@@ -67,7 +67,7 @@ function Overview({ total }: { total: IncomePeriod }) {
     },
   ];
   return (
-    <section className="mi-cards" aria-label="收入总览">
+    <div className="mi-cards">
       {cards.map(({ title, amount, icon: Icon, description }) => (
         <div key={title} className="glass-card mi-card">
           <div className="flex items-center justify-between">
@@ -78,7 +78,7 @@ function Overview({ total }: { total: IncomePeriod }) {
           <div className="text-xs">{description}</div>
         </div>
       ))}
-    </section>
+    </div>
   );
 }
 
@@ -170,12 +170,7 @@ function IncomeBar({
   return <Rectangle x={x} y={y} width={width} height={height} fill={fill} radius={[3, 3, 0, 0]} />;
 }
 
-type ResultsProps = {
-  report: IncomeReport;
-  onGroup: (granularity: IncomeReport['granularity']) => void;
-};
-
-function Trend({ report, onGroup }: ResultsProps) {
+function Trend({ report }: { report: IncomeReport }) {
   const daily = report.granularity === 'day';
   const data = report.rows.map((p) => ({
     period: p.period,
@@ -186,23 +181,12 @@ function Trend({ report, onGroup }: ResultsProps) {
   const dense = data.length > 31;
   const showYear = !daily || report.start.slice(0, 4) !== report.end.slice(0, 4);
   return (
-    <section className="glass-card mi-panel" aria-label="收入趋势">
+    <div className="glass-card mi-panel">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2>收入趋势</h2>
-          <div role="group" aria-label="趋势和明细汇总方式" className="mi-grain">
-            {(['day', 'month'] as const).map((grain) => (
-              <button
-                key={grain}
-                type="button"
-                aria-pressed={report.granularity === grain}
-                onClick={() => onGroup(grain)}
-              >
-                {grain === 'day' ? '按日' : '按月'}
-              </button>
-            ))}
-          </div>
-        </div>
+        <span className="text-xs text-muted">收入 = 线上净收入 + 线下租金
+          {hasAmounts && report.total.combined.state !== 'complete' ? '，含暂计金额' : ''}
+          {!dense && data.some((d) => d.zanchen === 0 || d.rrzu === 0) && ' · 空心圆表示零收入'}
+        </span>
         <div className="flex gap-4 text-xs text-muted">
           {platforms.map((p) => (
             <span key={p.key}>
@@ -212,7 +196,7 @@ function Trend({ report, onGroup }: ResultsProps) {
           ))}
         </div>
       </div>
-      <div className="mt-4 h-[218px]">
+      <div className="mi-chart mt-3">
         {hasAmounts ? (
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} barGap={3}>
@@ -288,12 +272,7 @@ function Trend({ report, onGroup }: ResultsProps) {
           <p className="grid h-full place-items-center text-muted">所选期间暂无收入数据</p>
         )}
       </div>
-      <p className="mt-2 text-xs text-muted">
-        收入 = 线上净收入 + 线下租金
-        {hasAmounts && report.total.combined.state !== 'complete' ? '，含暂计金额' : ''}
-        {!dense && data.some((d) => d.zanchen === 0 || d.rrzu === 0) && ' · 空心圆表示零收入'}
-      </p>
-    </section>
+    </div>
   );
 }
 
@@ -305,47 +284,29 @@ function Comparison({ total }: { total: IncomePeriod }) {
     ['线下租金', 'offlineRentCents'],
   ] as const;
   return (
-    <section className="glass-card mi-panel" aria-label="平台对比">
-      <h2>平台对比</h2>
+    <section className="glass-card overflow-x-auto" aria-label="平台对比">
       <table className="mi-comparison">
         <thead>
           <tr>
-            <th>收入构成</th>
-            {platforms.map((p) => (
-              <th key={p.key}>
-                <i className="mi-dot" style={{ background: p.color }} />
-                {p.label}
-              </th>
-            ))}
+            <th scope="col">平台对比</th>
+            {metrics.map(([name]) => <th key={name} scope="col">{name}</th>)}
+            <th scope="col">收入合计</th>
+            <th scope="col">已确认天数</th>
           </tr>
         </thead>
         <tbody>
-          {metrics.map(([name, field]) => (
-            <tr key={field}>
-              <th scope="row">{name}</th>
-              {platforms.map((p) => (
-                <td key={p.key}>
-                  {money(field === 'offlineRentCents' ? offline(total[p.key]) : total[p.key][field])}
+          {platforms.map(({ key, color, label }) => (
+            <tr key={key}>
+              <th scope="row"><i className="mi-dot" style={{ background: color }} />{label}</th>
+              {metrics.map(([, field]) => (
+                <td key={field}>
+                  {money(field === 'offlineRentCents' ? offline(total[key]) : total[key][field])}
                 </td>
               ))}
+              <td className="mi-total"><Net value={total[key]} /></td>
+              <td>{total[key].completeDays} / {total.days}</td>
             </tr>
           ))}
-          <tr className="mi-total">
-            <th scope="row">收入合计</th>
-            {platforms.map((p) => (
-              <td key={p.key}>
-                <Net value={total[p.key]} />
-              </td>
-            ))}
-          </tr>
-          <tr>
-            <th scope="row">已确认天数</th>
-            {platforms.map((p) => (
-              <td key={p.key}>
-                {total[p.key].completeDays} / {total.days}
-              </td>
-            ))}
-          </tr>
         </tbody>
       </table>
     </section>
@@ -425,21 +386,20 @@ function PeriodTable({ report }: { report: IncomeReport }) {
   );
 }
 
-export function IncomeResults({ report, onGroup }: ResultsProps) {
+export const IncomeResults = memo(function IncomeResults({ report, overview }: {
+  report: IncomeReport;
+  overview: boolean;
+}) {
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <h2>收入总览</h2>
-        <span className="text-muted">{interval(report.total)}</span>
-        <Status state={report.total.combined.state} />
-      </div>
-      <Overview total={report.total} />
+      {overview && <Overview total={report.total} />}
       <Coverage report={report} />
-      <div className="mi-panels">
-        <Trend report={report} onGroup={onGroup} />
-        <Comparison total={report.total} />
-      </div>
-      <PeriodTable report={report} />
+      {overview ? <Comparison total={report.total} /> : (
+        <>
+          <Trend report={report} />
+          <PeriodTable report={report} />
+        </>
+      )}
     </>
   );
-}
+});

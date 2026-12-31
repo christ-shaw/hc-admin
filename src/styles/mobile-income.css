@@ -7,7 +7,9 @@
 .mi-dashboard h2 { font-size: 16px; font-weight: 600; }
 .mi-dashboard :is(button,summary,input,select):focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .mi-dashboard button:disabled { opacity: .5; cursor: not-allowed; }
-.mi-cards, .mi-panels { display: grid; gap: 16px; }
+.mi-section + .mi-section { margin-top: 24px; }
+.mi-chart { height: clamp(240px, 30vh, 420px); }
+.mi-cards { display: grid; gap: 16px; }
 .mi-cards { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .mi-card { color: #596579; padding: 12px 16px; overflow-wrap: anywhere; }
 .mi-card strong { display: block; color: #1f2733; font-size: clamp(19px,2.25cqw,24px); line-height: 1.25; margin: 6px 0; letter-spacing: -.02em; }
@@ -28,16 +30,15 @@
 .mi-alert[open] summary svg:last-child { transform: rotate(180deg); }
 .mi-alert :is(th,td) { padding: 5px 2px; }
 .mi-alert th { position: sticky; top: 0; background: #fffaee; }
-.mi-panels { grid-template-columns: minmax(0,1.6fr) minmax(365px,1fr); }
 .mi-panel { padding: 18px 20px; min-width: 0; }
 .mi-dot { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }
 .mi-comparison, .mi-periods { width: 100%; text-align: right; font-size: 13px; }
-.mi-comparison { margin-top: 9px; }
+.mi-comparison { white-space: nowrap; }
+.mi-comparison thead { background: #f2f6fc; }
 .mi-dashboard :is(.mi-comparison,.mi-periods) th { font-weight: 500; color: #596579; }
 .mi-dashboard :is(.mi-comparison,.mi-periods) th:first-child { text-align: left; }
-.mi-comparison :is(th,td) { padding: 8px 6px; border-bottom: 1px solid #edf0f4; overflow-wrap: anywhere; }
+.mi-comparison :is(th,td) { padding: 9px 16px; border-bottom: 1px solid #edf0f4; }
 .mi-comparison th:first-child { white-space: nowrap; }
-.mi-comparison tr:last-child td { color: #596579; }
 .mi-comparison tbody tr:last-child > * { border: 0; }
 .mi-comparison .mi-total { background: #f1f6ff; font-weight: 600; color: #2563eb; }
 .mi-periods { white-space: nowrap; }
@@ -49,20 +50,15 @@
 .mi-periods tbody tr:hover > * { background: #f5f9ff; }
 @container (max-width: 960px) {
   .mi-card { padding: 14px; }
-  .mi-panels { grid-template-columns: minmax(0,1fr) minmax(340px,1fr); }
 }
 @container (max-width: 765px) {
   .mi-cards { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
-  .mi-panels { grid-template-columns: minmax(0,1fr); }
   .mi-panel { padding: 14px; }
   .mi-card strong { font-size: clamp(17px,4.5cqw,24px); }
 }
 @container (max-width: 480px) {
   .mi-panel, .mi-card { padding: 12px; }
   .mi-card svg { display: none; }
-  .mi-comparison :is(th,td) { padding: 9px 2px; font-size: 12px; }
-  .mi-comparison { table-layout: fixed; }
-  .mi-comparison th:first-child { width: 66px; }
   .mi-periods :is(th,td) { padding: 10px 8px; font-size: 12px; }
   .mi-alert { padding: 0 10px; font-size: 12px; }
   .mi-alert summary { display: grid; grid-template-columns: auto 1fr auto; gap: 5px; }
