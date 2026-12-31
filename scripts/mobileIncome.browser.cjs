@@ -208,8 +208,30 @@ test('收入看板使用管理权限和只读接口，按北京账日汇总并�
   assert.match(await p.locator('.mi-comparison').innerText(), /7,953.67.*3,030.00/s);
   await button('近30天').click();
   await waitRows(30);
-  await button('按月').click();
+  const trend = p.getByRole('region', { name: '收入趋势' });
+  const shortcuts = p.getByRole('group', { name: '快捷日期' });
+  const selectedDates = shortcuts.locator('button[aria-pressed=true]');
+  const totalBefore = await p.locator('.mi-card strong').allInnerTexts();
+  assert.equal(await p.locator('.mi-filter .mi-grain').count(), 0);
+  assert.equal(await trend.getByRole('button', { name: '按日' }).getAttribute('aria-pressed'), 'true');
+  await trend.getByRole('button', { name: '按月' }).click();
   await waitRows(2);
+  assert.equal(calls.at(-1).start, '2026-11-28');
+  assert.equal(calls.at(-1).end, '2026-12-27');
+  assert.deepEqual(await selectedDates.allInnerTexts(), ['近30天']);
+  assert.deepEqual(await p.locator('.mi-card strong').allInnerTexts(), totalBefore);
+  assert.match(await rows.first().innerText(), /12-01 至 12-27/);
+  assert.match(await rows.last().innerText(), /11-28 至 11-30/);
+  for (const [width, height] of [[1536,864], [1920,1080], [2560,1440], [3840,2160]]) {
+    await p.setViewportSize({ width, height });
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const range = await shortcuts.boundingBox();
+    const group = await trend.getByRole('group', { name: '趋势和明细汇总方式' }).boundingBox();
+    assert.ok(group.y > range.y + range.height && group.x + group.width <= width);
+    await snap('last30-' + width);
+  }
+  await p.setViewportSize({ width: 1220, height: 1000 });
   assert.equal(calls.at(-1).granularity, 'month');
   assert.match(await rows.last().innerText(), /2026-11/);
   await button('近3个月').click();
@@ -217,6 +239,14 @@ test('收入看板使用管理权限和只读接口，按北京账日汇总并�
   assert.equal(calls.at(-1).start, '2026-10-01');
   await snap('monthly');
   const start = p.getByLabel('开始日期');
+  await start.fill('2026-10-05');
+  await button('按日').click();
+  await waitRows(88);
+  assert.equal(calls.at(-1).start, '2026-10-01');
+  assert.equal(await start.inputValue(), '2026-10-05');
+  assert.equal(await selectedDates.count(), 0);
+  await button('按月').click();
+  await waitRows(3);
   await start.fill('2025-01-01');
   await p.getByRole('alert').waitFor();
   assert.ok(await button('查询').isDisabled());
@@ -250,6 +280,17 @@ test('收入看板使用管理权限和只读接口，按北京账日汇总并�
   release();
   await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   assert.equal(await rows.count(), 1);
+  await button('近7天').click();
+  await waitRows(7);
+  // On December 31 the month-to-yesterday and last 30 days presets coincide.
+  await p.clock.setFixedTime(new Date('2026-12-31T02:00:00Z'));
+  for (const name of ['近30天', '本月']) {
+    await button(name).click();
+    await waitRows(30);
+    assert.equal(calls.at(-1).start, '2026-12-01');
+    assert.equal(calls.at(-1).end, '2026-12-30');
+    assert.deepEqual(await selectedDates.allInnerTexts(), [name]);
+  }
   await button('近7天').click();
   await waitRows(7);
   for (const width of [1000, 768, 390, 320]) {

@@ -170,7 +170,12 @@ function IncomeBar({
   return <Rectangle x={x} y={y} width={width} height={height} fill={fill} radius={[3, 3, 0, 0]} />;
 }
 
-function Trend({ report }: { report: IncomeReport }) {
+type ResultsProps = {
+  report: IncomeReport;
+  onGroup: (granularity: IncomeReport['granularity']) => void;
+};
+
+function Trend({ report, onGroup }: ResultsProps) {
   const daily = report.granularity === 'day';
   const data = report.rows.map((p) => ({
     period: p.period,
@@ -183,7 +188,21 @@ function Trend({ report }: { report: IncomeReport }) {
   return (
     <section className="glass-card mi-panel" aria-label="收入趋势">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>收入趋势</h2>
+        <div className="flex flex-wrap items-center gap-3">
+          <h2>收入趋势</h2>
+          <div role="group" aria-label="趋势和明细汇总方式" className="mi-grain">
+            {(['day', 'month'] as const).map((grain) => (
+              <button
+                key={grain}
+                type="button"
+                aria-pressed={report.granularity === grain}
+                onClick={() => onGroup(grain)}
+              >
+                {grain === 'day' ? '按日' : '按月'}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex gap-4 text-xs text-muted">
           {platforms.map((p) => (
             <span key={p.key}>
@@ -406,7 +425,7 @@ function PeriodTable({ report }: { report: IncomeReport }) {
   );
 }
 
-export function IncomeResults({ report }: { report: IncomeReport }) {
+export function IncomeResults({ report, onGroup }: ResultsProps) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -417,7 +436,7 @@ export function IncomeResults({ report }: { report: IncomeReport }) {
       <Overview total={report.total} />
       <Coverage report={report} />
       <div className="mi-panels">
-        <Trend report={report} />
+        <Trend report={report} onGroup={onGroup} />
         <Comparison total={report.total} />
       </div>
       <PeriodTable report={report} />

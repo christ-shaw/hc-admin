@@ -59,7 +59,11 @@ function Loading({ message, retry }: { message: string; retry?: () => void }) {
   );
 }
 
-function Report({ query, retry }: { query: IncomeQuery; retry: () => void }) {
+function Report({ query, retry, onGroup }: {
+  query: IncomeQuery;
+  retry: () => void;
+  onGroup: (granularity: IncomeQuery['granularity']) => void;
+}) {
   const [report, setReport] = useState<IncomeReport>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -86,7 +90,7 @@ function Report({ query, retry }: { query: IncomeQuery; retry: () => void }) {
   }, [query]);
   if (error) return <Loading message={error} retry={retry} />;
   if (!report) return <Loading message="正在读取收入数据…" />;
-  return <IncomeResults report={report} />;
+  return <IncomeResults report={report} onGroup={onGroup} />;
 }
 
 function Dashboard({ companyId }: { companyId: string }) {
@@ -96,10 +100,12 @@ function Dashboard({ companyId }: { companyId: string }) {
     ...rangeFor('近7天'),
   }));
   const [draft, setDraft] = useState<Range>({ start: query.start, end: query.end });
+  const [shortcut, setShortcut] = useState<Preset | null>('近7天');
   const [revision, setRevision] = useState(0);
   const dirty = draft.start !== query.start || draft.end !== query.end;
   const valid = validRange(draft);
-  function run(next: IncomeQuery) {
+  function run(next: IncomeQuery, preset: Preset | null) {
+    setShortcut(preset);
     setDraft({ start: next.start, end: next.end });
     setQuery(next);
     setRevision((n) => n + 1);
@@ -115,22 +121,9 @@ function Dashboard({ companyId }: { companyId: string }) {
         className="glass-card mi-filter"
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid) run({ ...query, ...draft });
+          if (valid) run({ ...query, ...draft }, dirty ? null : shortcut);
         }}
       >
-        <div role="group" aria-label="汇总方式" className="mi-grain">
-          {(['day', 'month'] as const).map((g) => (
-            <button
-              type="button"
-              key={g}
-              aria-pressed={query.granularity === g}
-              disabled={!valid}
-              onClick={() => run({ ...query, ...draft, granularity: g })}
-            >
-              {g === 'day' ? '按日' : '按月'}
-            </button>
-          ))}
-        </div>
         <div role="group" aria-label="快捷日期" className="mi-shortcuts">
           {presets.map((name) => {
             const range = rangeFor(name);
@@ -140,8 +133,11 @@ function Dashboard({ companyId }: { companyId: string }) {
                 type="button"
                 disabled={range.start > range.end}
                 title={name === '本月' ? '本月截至昨日' : undefined}
-                aria-pressed={draft.start === range.start && draft.end === range.end}
-                onClick={() => run({ ...query, ...range })}
+                aria-pressed={shortcut === name && draft.start === range.start && draft.end === range.end}
+                onClick={() => {
+                  const next = rangeFor(name);
+                  if (validRange(next)) run({ ...query, ...next }, name);
+                }}
               >
                 {name}
               </button>
@@ -180,7 +176,16 @@ function Dashboard({ companyId }: { companyId: string }) {
           </p>
         )}
       </form>
-      <Report key={revision} query={query} retry={() => run(query)} />
+      <Report
+        key={revision}
+        query={query}
+        retry={() => setRevision((n) => n + 1)}
+        onGroup={(granularity) => {
+          if (granularity === query.granularity) return;
+          setQuery({ ...query, granularity });
+          setRevision((n) => n + 1);
+        }}
+      />
     </>
   );
 }
